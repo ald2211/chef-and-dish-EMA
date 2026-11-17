@@ -12,7 +12,7 @@ interface StockBalanceDocument {
 }
 
 interface StockMovementDocument {
-  operation: 'ADJUSTMENT' | 'LOAD' | 'UNLOAD';
+  operation: 'ADJUSTMENT' | 'LOAD' | 'UNLOAD' | 'RECONCILIATION';
   idempotencyKey: string;
   itemId: Types.ObjectId;
   locationId: Types.ObjectId;
@@ -25,6 +25,8 @@ interface StockMovementDocument {
   tripId?: Types.ObjectId;
   outstandingBefore?: number;
   outstandingAfter?: number;
+  damagedDelta?: number;
+  missingDelta?: number;
   createdAt: Date;
 }
 
@@ -48,6 +50,28 @@ interface EventOutstandingDocument {
   itemId: Types.ObjectId;
   locationId: Types.ObjectId;
   quantity: number;
+}
+
+interface EventStockStateDocument {
+  eventId: Types.ObjectId;
+  finalized: boolean;
+  revision: number;
+}
+
+interface ReconciliationLineDocument {
+  itemId: Types.ObjectId;
+  locationId: Types.ObjectId;
+  quantity: number;
+  damagedQuantity: number;
+  missingQuantity: number;
+}
+
+interface StockReconciliationDocument {
+  eventId: Types.ObjectId;
+  idempotencyKey: string;
+  actorClerkUserId: string;
+  lines: ReconciliationLineDocument[];
+  createdAt: Date;
 }
 
 const stockBalanceSchema = new Schema<StockBalanceDocument>(
@@ -75,7 +99,7 @@ const stockMovementSchema = new Schema<StockMovementDocument>(
   {
     operation: {
       type: String,
-      enum: ['ADJUSTMENT', 'LOAD', 'UNLOAD'],
+      enum: ['ADJUSTMENT', 'LOAD', 'UNLOAD', 'RECONCILIATION'],
       required: true,
       immutable: true
     },
@@ -96,6 +120,8 @@ const stockMovementSchema = new Schema<StockMovementDocument>(
     tripId: { type: Schema.Types.ObjectId, immutable: true },
     outstandingBefore: { type: Number, immutable: true, min: 0 },
     outstandingAfter: { type: Number, immutable: true, min: 0 },
+    damagedDelta: { type: Number, immutable: true, validate: Number.isSafeInteger },
+    missingDelta: { type: Number, immutable: true, validate: Number.isSafeInteger },
     createdAt: { type: Date, required: true, immutable: true }
   },
   { versionKey: false }
@@ -139,6 +165,41 @@ const eventOutstandingSchema = new Schema<EventOutstandingDocument>(
 );
 eventOutstandingSchema.index({ eventId: 1, itemId: 1, locationId: 1 }, { unique: true });
 
+const eventStockStateSchema = new Schema<EventStockStateDocument>(
+  {
+    eventId: { type: Schema.Types.ObjectId, required: true, immutable: true },
+    finalized: { type: Boolean, required: true, default: false },
+    revision: { type: Number, required: true, default: 0, validate: Number.isSafeInteger }
+  },
+  { versionKey: false }
+);
+eventStockStateSchema.index({ eventId: 1 }, { unique: true });
+
+const stockReconciliationSchema = new Schema<StockReconciliationDocument>(
+  {
+    eventId: { type: Schema.Types.ObjectId, required: true, immutable: true },
+    idempotencyKey: { type: String, required: true, immutable: true },
+    actorClerkUserId: { type: String, required: true, immutable: true },
+    lines: {
+      type: [
+        {
+          itemId: { type: Schema.Types.ObjectId, required: true },
+          locationId: { type: Schema.Types.ObjectId, required: true },
+          quantity: { type: Number, required: true, validate: Number.isSafeInteger },
+          damagedQuantity: { type: Number, required: true, validate: Number.isSafeInteger },
+          missingQuantity: { type: Number, required: true, validate: Number.isSafeInteger }
+        }
+      ],
+      required: true,
+      immutable: true
+    },
+    createdAt: { type: Date, required: true, immutable: true }
+  },
+  { versionKey: false }
+);
+stockReconciliationSchema.index({ eventId: 1 }, { unique: true });
+stockReconciliationSchema.index({ idempotencyKey: 1 }, { unique: true });
+
 export const StockBalanceModel = model<StockBalanceDocument>('StockBalance', stockBalanceSchema);
 export const StockMovementModel = model<StockMovementDocument>(
   'StockMovement',
@@ -148,4 +209,12 @@ export const StockTripModel = model<StockTripDocument>('StockTrip', stockTripSch
 export const EventOutstandingModel = model<EventOutstandingDocument>(
   'EventOutstanding',
   eventOutstandingSchema
+);
+export const EventStockStateModel = model<EventStockStateDocument>(
+  'EventStockState',
+  eventStockStateSchema
+);
+export const StockReconciliationModel = model<StockReconciliationDocument>(
+  'StockReconciliation',
+  stockReconciliationSchema
 );

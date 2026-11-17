@@ -19,7 +19,7 @@ export interface StockAdjustment {
 
 export interface StockMovement extends StockAdjustment {
   id: string;
-  operation: 'ADJUSTMENT' | 'LOAD' | 'UNLOAD';
+  operation: 'ADJUSTMENT' | 'LOAD' | 'UNLOAD' | 'RECONCILIATION';
   availableBefore: number;
   availableAfter: number;
   createdAt: string;
@@ -27,6 +27,8 @@ export interface StockMovement extends StockAdjustment {
   tripId?: string;
   outstandingBefore?: number;
   outstandingAfter?: number;
+  damagedDelta?: number;
+  missingDelta?: number;
 }
 
 export interface StockTripLine {
@@ -59,6 +61,40 @@ export interface StockTripRequest {
 
 export type StockLoadRequest = Omit<StockTripRequest, 'operation'>;
 export type StockUnloadRequest = Omit<StockTripRequest, 'operation'>;
+
+export interface OutstandingStock {
+  itemId: string;
+  locationId: string;
+  quantity: number;
+}
+
+export interface ReconciliationLine extends OutstandingStock {
+  damagedQuantity: number;
+  missingQuantity: number;
+}
+
+export interface ReconciliationAllocation {
+  itemId: string;
+  locationId: string;
+  damagedQuantity: number;
+  missingQuantity: number;
+}
+
+export interface StockReconciliation {
+  id: string;
+  eventId: string;
+  idempotencyKey: string;
+  actorClerkUserId: string;
+  lines: ReconciliationLine[];
+  createdAt: string;
+}
+
+export interface ReconciliationRequest {
+  eventId: string;
+  idempotencyKey: string;
+  actorClerkUserId: string;
+  lines: ReconciliationAllocation[];
+}
 
 export interface StockBalancePage {
   balances: StockBalance[];

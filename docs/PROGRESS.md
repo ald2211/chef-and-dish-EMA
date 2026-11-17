@@ -67,3 +67,11 @@
 - Each line atomically decrements event/location outstanding and out-on-event quantities, increments available, and writes immutable movement history. Concurrent unloads cannot exceed dispatched outstanding quantities.
 - API typecheck, lint, and OpenAPI validation passed; tests were not run.
 - Next: reconciliation for returned, damaged, and missing event stock before any shortage is finalized.
+
+## Phase 8 — Event stock reconciliation
+
+- Added admin-only, idempotent event reconciliation. Each outstanding item/location must be fully allocated to damaged or confirmed missing; empty events can be explicitly finalized.
+- Reconciliation atomically closes outstanding quantities, updates damaged/missing balances, stores the reconciliation record, and writes immutable movement history. A transactional event state gate prevents new LOAD trips after finalization; UNLOAD and reconciliation remain transactionally serialized.
+- Missing quantities are recorded as confirmed missing only; customer billing or internal loss classification remains for the billing/policy phase.
+- Updated the OpenAPI contract. API typecheck and OpenAPI validation passed; lint initially found two unused imports, now removed. Tests were not run.
+- Next: continue the next planned business phase after reconciliation.

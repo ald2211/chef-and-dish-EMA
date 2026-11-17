@@ -5,7 +5,8 @@ import type {
   StockBalancePage,
   StockMovement,
   StockMovementPage,
-  StockTrip
+  StockTrip,
+  StockReconciliation
 } from '../domain/stock.js';
 import {
   IdempotencyRaceError,
@@ -18,7 +19,9 @@ import {
   EventOutstandingModel,
   StockBalanceModel,
   StockMovementModel,
-  StockTripModel
+  StockTripModel,
+  EventStockStateModel,
+  StockReconciliationModel
 } from './stock-models.js';
 
 interface BalanceRow {
@@ -34,7 +37,7 @@ interface BalanceRow {
 
 interface MovementRow {
   _id: Types.ObjectId;
-  operation: 'ADJUSTMENT' | 'LOAD' | 'UNLOAD';
+  operation: 'ADJUSTMENT' | 'LOAD' | 'UNLOAD' | 'RECONCILIATION';
   idempotencyKey: string;
   itemId: Types.ObjectId;
   locationId: Types.ObjectId;
@@ -47,6 +50,8 @@ interface MovementRow {
   tripId?: Types.ObjectId;
   outstandingBefore?: number;
   outstandingAfter?: number;
+  damagedDelta?: number;
+  missingDelta?: number;
   createdAt: Date;
 }
 
@@ -62,7 +67,25 @@ interface TripRow {
 }
 
 interface OutstandingRow {
+  eventId: Types.ObjectId;
+  itemId: Types.ObjectId;
+  locationId: Types.ObjectId;
   quantity: number;
+}
+
+interface ReconciliationRow {
+  _id: Types.ObjectId;
+  eventId: Types.ObjectId;
+  idempotencyKey: string;
+  actorClerkUserId: string;
+  lines: Array<{
+    itemId: Types.ObjectId;
+    locationId: Types.ObjectId;
+    quantity: number;
+    damagedQuantity: number;
+    missingQuantity: number;
+  }>;
+  createdAt: Date;
 }
 
 function toBalance(row: BalanceRow): StockBalance {
@@ -93,6 +116,8 @@ function toMovement(row: MovementRow): StockMovement {
     ...(row.tripId ? { tripId: row.tripId.toHexString() } : {}),
     ...(row.outstandingBefore !== undefined ? { outstandingBefore: row.outstandingBefore } : {}),
     ...(row.outstandingAfter !== undefined ? { outstandingAfter: row.outstandingAfter } : {}),
+    ...(row.damagedDelta !== undefined ? { damagedDelta: row.damagedDelta } : {}),
+    ...(row.missingDelta !== undefined ? { missingDelta: row.missingDelta } : {}),
     createdAt: row.createdAt.toISOString()
   };
 }
@@ -108,6 +133,23 @@ function toTrip(row: TripRow): StockTrip {
     lines: row.lines.map((line) => ({
       itemId: line.itemId.toHexString(),
       quantity: line.quantity
+    })),
+    createdAt: row.createdAt.toISOString()
+  };
+}
+
+function toReconciliation(row: ReconciliationRow): StockReconciliation {
+  return {
+    id: row._id.toHexString(),
+    eventId: row.eventId.toHexString(),
+    idempotencyKey: row.idempotencyKey,
+    actorClerkUserId: row.actorClerkUserId,
+    lines: row.lines.map((line) => ({
+      itemId: line.itemId.toHexString(),
+      locationId: line.locationId.toHexString(),
+      quantity: line.quantity,
+      damagedQuantity: line.damagedQuantity,
+      missingQuantity: line.missingQuantity
     })),
     createdAt: row.createdAt.toISOString()
   };
@@ -148,6 +190,20 @@ export class MongooseStockUnitOfWork implements StockUnitOfWork {
               Boolean(
                 await LocationModel.exists({ _id: new Types.ObjectId(locationId) }).session(session)
               ),
+            beginEventLoad: async (eventId) => {
+              const eventObjectId = new Types.ObjectId(eventId);
+              const existing = await EventStockStateModel.findOne({ eventId: eventObjectId })
+                .session(session)
+                .lean<{ finalized: boolean }>()
+                .exec();
+              if (existing?.finalized) return false;
+              const state = await EventStockStateModel.findOneAndUpdate(
+                { eventId: eventObjectId, finalized: false },
+                { $inc: { revision: 1 }, $setOnInsert: { eventId: eventObjectId, finalized: false } },
+                { upsert: true, new: true, runValidators: true, session }
+              ).lean<{ finalized: boolean; revision: number }>().exec();
+              return Boolean(state && !state.finalized);
+            },
             adjustAvailable: async (itemId, locationId, quantityDelta) => {
               const itemObjectId = new Types.ObjectId(itemId);
               const locationObjectId = new Types.ObjectId(locationId);
@@ -277,9 +333,118 @@ export class MongooseStockUnitOfWork implements StockUnitOfWork {
                 outstandingAfter: outstandingRow.quantity
               };
             },
+            beginEventReconciliation: async (eventId) => {
+              const eventObjectId = new Types.ObjectId(eventId);
+              const existing = await EventStockStateModel.findOne({ eventId: eventObjectId })
+                .session(session)
+                .lean<{ finalized: boolean }>()
+                .exec();
+              if (existing?.finalized) return false;
+              const state = await EventStockStateModel.findOneAndUpdate(
+                { eventId: eventObjectId, finalized: false },
+                {
+                  $set: { finalized: true },
+                  $inc: { revision: 1 },
+                  $setOnInsert: { eventId: eventObjectId }
+                },
+                { upsert: true, new: true, runValidators: true, session }
+              ).lean<{ finalized: boolean; revision: number }>().exec();
+              return Boolean(state?.finalized);
+            },
+            listOutstanding: async (eventId) => {
+              const rows = await EventOutstandingModel.find({
+                eventId: new Types.ObjectId(eventId),
+                quantity: { $gt: 0 }
+              })
+                .session(session)
+                .lean<OutstandingRow[]>()
+                .exec();
+              return rows.map((row) => ({
+                itemId: row.itemId.toHexString(),
+                locationId: row.locationId.toHexString(),
+                quantity: row.quantity
+              }));
+            },
+            finalizeOutstanding: async (eventId, line) => {
+              const eventObjectId = new Types.ObjectId(eventId);
+              const itemObjectId = new Types.ObjectId(line.itemId);
+              const locationObjectId = new Types.ObjectId(line.locationId);
+              const outstandingRow = await EventOutstandingModel.findOneAndUpdate(
+                {
+                  eventId: eventObjectId,
+                  itemId: itemObjectId,
+                  locationId: locationObjectId,
+                  quantity: line.quantity
+                },
+                { $set: { quantity: 0 } },
+                { new: true, runValidators: true, session }
+              )
+                .lean<OutstandingRow>()
+                .exec();
+              if (!outstandingRow) {
+                throw new AppError(
+                  409,
+                  'OUTSTANDING_STOCK_CHANGED',
+                  'Event stock changed while reconciliation was being finalized.'
+                );
+              }
+              const balanceRow = await StockBalanceModel.findOneAndUpdate(
+                {
+                  itemId: itemObjectId,
+                  locationId: locationObjectId,
+                  outOnEvent: { $gte: line.quantity }
+                },
+                {
+                  $inc: {
+                    outOnEvent: -line.quantity,
+                    damaged: line.damagedQuantity,
+                    missing: line.missingQuantity
+                  }
+                },
+                { new: true, runValidators: true, session }
+              )
+                .lean<BalanceRow>()
+                .exec();
+              if (!balanceRow) throw new Error('Event stock balance could not be reconciled.');
+              return toBalance(balanceRow);
+            },
+            findReconciliation: async (idempotencyKey) => {
+              const row = await StockReconciliationModel.findOne({ idempotencyKey })
+                .session(session)
+                .lean<ReconciliationRow>()
+                .exec();
+              return row ? toReconciliation(row) : null;
+            },
+            findReconciliationByEvent: async (eventId) => {
+              const row = await StockReconciliationModel.findOne({ eventId: new Types.ObjectId(eventId) })
+                .session(session)
+                .lean<ReconciliationRow>()
+                .exec();
+              return row ? toReconciliation(row) : null;
+            },
+            insertReconciliation: async (reconciliation) => {
+              const rows = await StockReconciliationModel.create(
+                [{
+                  ...reconciliation,
+                  eventId: new Types.ObjectId(reconciliation.eventId),
+                  createdAt: new Date()
+                }],
+                { session }
+              );
+              const row = rows[0];
+              if (!row) throw new Error('Stock reconciliation could not be recorded.');
+              return toReconciliation({
+                _id: row._id,
+                eventId: row.eventId,
+                idempotencyKey: row.idempotencyKey,
+                actorClerkUserId: row.actorClerkUserId,
+                lines: row.lines,
+                createdAt: row.createdAt
+              });
+            },
             insertMovement: async (movement) => {
               const rows = await StockMovementModel.create(
-                [{ ...movement, createdAt: new Date() }],
+                [{ ...movement, operation: movement.operation ?? 'ADJUSTMENT', createdAt: new Date() }],
                 { session }
               );
               const row = rows[0];
@@ -308,6 +473,8 @@ export class MongooseStockUnitOfWork implements StockUnitOfWork {
                 ...(row.outstandingAfter !== undefined
                   ? { outstandingAfter: row.outstandingAfter }
                   : {}),
+                ...(row.damagedDelta !== undefined ? { damagedDelta: row.damagedDelta } : {}),
+                ...(row.missingDelta !== undefined ? { missingDelta: row.missingDelta } : {}),
                 createdAt: row.createdAt
               });
             },
@@ -357,6 +524,20 @@ export class MongooseStockUnitOfWork implements StockUnitOfWork {
     return row ? toTrip(row) : null;
   }
 
+  async findReconciliation(idempotencyKey: string): Promise<StockReconciliation | null> {
+    const row = await StockReconciliationModel.findOne({ idempotencyKey })
+      .lean<ReconciliationRow>()
+      .exec();
+    return row ? toReconciliation(row) : null;
+  }
+
+  async findReconciliationByEvent(eventId: string): Promise<StockReconciliation | null> {
+    const row = await StockReconciliationModel.findOne({ eventId: new Types.ObjectId(eventId) })
+      .lean<ReconciliationRow>()
+      .exec();
+    return row ? toReconciliation(row) : null;
+  }
+
   async listBalances(locationId: string, limit: number, after?: string): Promise<StockBalancePage> {
     const filter = after
       ? { locationId: new Types.ObjectId(locationId), _id: { $gt: new Types.ObjectId(after) } }
@@ -378,7 +559,7 @@ export class MongooseStockUnitOfWork implements StockUnitOfWork {
     after?: string
   ): Promise<StockMovementPage> {
     const filter = {
-      operation: { $in: ['ADJUSTMENT', 'LOAD', 'UNLOAD'] as const },
+      operation: { $in: ['ADJUSTMENT', 'LOAD', 'UNLOAD', 'RECONCILIATION'] as const },
       locationId: new Types.ObjectId(locationId),
       ...(itemId ? { itemId: new Types.ObjectId(itemId) } : {}),
       ...(after ? { _id: { $gt: new Types.ObjectId(after) } } : {})

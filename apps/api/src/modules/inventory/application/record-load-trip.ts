@@ -56,6 +56,10 @@ export async function recordLoadTrip(
       const existing = await transaction.findTrip('LOAD', request.idempotencyKey);
       if (existing) return { trip: returnExisting(existing, request), replayed: true };
 
+      if (!(await transaction.beginEventLoad(request.eventId))) {
+        throw new AppError(409, 'EVENT_STOCK_FINALIZED', 'Stock movement is closed for this event.');
+      }
+
       if (!(await transaction.locationExists(request.locationId))) {
         throw new AppError(404, 'LOCATION_NOT_FOUND', 'Stock location not found.');
       }

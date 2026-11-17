@@ -14,6 +14,7 @@ import { listItems } from '../application/list-items.js';
 import { adjustStock } from '../application/adjust-stock.js';
 import { recordLoadTrip } from '../application/record-load-trip.js';
 import { recordUnloadTrip } from '../application/record-unload-trip.js';
+import { reconcileEventStock } from '../application/reconcile-event-stock.js';
 import type { StockUnitOfWork } from '../application/stock-unit-of-work.js';
 import { MongooseLocationRepository } from '../infrastructure/mongoose-location-repository.js';
 import { MongooseItemRepository } from '../infrastructure/mongoose-item-repository.js';
@@ -122,6 +123,24 @@ const eventTripSchema = z
       })
   })
   .strict();
+const reconciliationSchema = z.object({
+  lines: z.array(z.object({
+    itemId: z.string().regex(/^[0-9a-fA-F]{24}$/).transform((id) => id.toLowerCase()),
+    locationId: z.string().regex(/^[0-9a-fA-F]{24}$/).transform((id) => id.toLowerCase()),
+    damagedQuantity: z.number().int().safe().nonnegative(),
+    missingQuantity: z.number().int().safe().nonnegative()
+  }).strict()).max(100).superRefine((lines, context) => {
+    const pairs = new Set<string>();
+    for (const [index, line] of lines.entries()) {
+      const key = `${line.itemId}:${line.locationId}`;
+      if (pairs.has(key)) {
+        context.addIssue({ code: 'custom', path: [index], message: 'Each item and location may appear only once.' });
+      }
+      pairs.add(key);
+    }
+  })
+}).strict();
+const eventIdSchema = z.string().regex(/^[0-9a-fA-F]{24}$/);
 
 async function authenticatedUser(request: Request): Promise<IdentityUser> {
   if (!env.clerkConfigured)
@@ -204,6 +223,22 @@ inventoryRouter.post('/unload-trips', async (request, response) => {
     stockUnitOfWork
   );
   response.status(result.replayed ? 200 : 201).json({ data: result.trip });
+});
+
+inventoryRouter.post('/events/:eventId/reconciliation', async (request, response) => {
+  const actor = await authenticatedUser(request);
+  requireAdmin(actor);
+  const eventId = eventIdSchema.parse(request.params.eventId);
+  await getEvent(eventId, actor.role, actor.clerkUserId, events);
+  const input = reconciliationSchema.parse(request.body);
+  const idempotencyKey = idempotencyKeySchema.parse(request.get('Idempotency-Key'));
+  const result = await reconcileEventStock({
+    eventId,
+    ...input,
+    idempotencyKey,
+    actorClerkUserId: actor.clerkUserId
+  }, stockUnitOfWork);
+  response.status(result.replayed ? 200 : 201).json({ data: result.reconciliation });
 });
 
 inventoryRouter.get('/balances', async (request, response) => {
