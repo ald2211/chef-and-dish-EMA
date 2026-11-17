@@ -1,0 +1,97 @@
+import { getAuth } from '@clerk/express';
+import { Router, type Request } from 'express';
+import { z } from 'zod';
+import { MongooseCustomerRepository } from '../../customers/infrastructure/mongoose-customer-repository.js';
+import { MongooseEventRepository } from '../../events/infrastructure/mongoose-event-repository.js';
+import { container } from '../../../container/register.js';
+import { env } from '../../../shared/config/env.js';
+import { AppError } from '../../../shared/errors/app-error.js';
+import { resolveIdentity } from '../../identity/application/resolve-identity.js';
+import type { IdentityUser } from '../../identity/domain/user.js';
+import { MongooseUserRepository } from '../../identity/infrastructure/mongoose-user-repository.js';
+import type { StockUnitOfWork } from '../../inventory/application/stock-unit-of-work.js';
+import { createInvoiceDraft } from '../application/create-invoice-draft.js';
+import { issueInvoice } from '../application/issue-invoice.js';
+import { MongooseInvoiceRepository } from '../infrastructure/mongoose-invoice-repository.js';
+
+export const billingRouter = Router();
+const users = new MongooseUserRepository();
+const customers = new MongooseCustomerRepository();
+const events = new MongooseEventRepository();
+const invoices = new MongooseInvoiceRepository();
+const stock = container.resolve<StockUnitOfWork>('stockUnitOfWork');
+const objectIdSchema = z.string().regex(/^[0-9a-fA-F]{24}$/).transform((id) => id.toLowerCase());
+const rateBps = z.number().int().safe().min(0).max(10000);
+const invoiceRequestSchema = z.object({
+  customerId: objectIdSchema,
+  eventId: objectIdSchema.optional(),
+  taxRateBps: rateBps,
+  lines: z.array(z.object({
+    description: z.string().trim().min(1).max(240),
+    quantity: z.number().int().safe().positive(),
+    unitRateMinor: z.number().int().safe().nonnegative(),
+    discountRateBps: rateBps.default(0),
+    shortageSource: z.object({ itemId: objectIdSchema, locationId: objectIdSchema }).strict().optional()
+  }).strict()).min(1).max(100).superRefine((lines, context) => {
+    const sources = new Set<string>();
+    for (const [index, line] of lines.entries()) {
+      if (!line.shortageSource) continue;
+      const key = `${line.shortageSource.itemId.toLowerCase()}:${line.shortageSource.locationId.toLowerCase()}`;
+      if (sources.has(key)) {
+        context.addIssue({ code: 'custom', path: [index, 'shortageSource'], message: 'Each confirmed shortage may appear only once per invoice.' });
+      }
+      sources.add(key);
+    }
+  })
+}).strict();
+const invoiceIdempotencyKeySchema = z.string().min(8).max(128).regex(/^[\x21-\x7E]+$/);
+
+async function authenticatedUser(request: Request): Promise<IdentityUser> {
+  if (!env.clerkConfigured) throw new AppError(503, 'AUTH_NOT_CONFIGURED', 'Authentication is not configured.');
+  const { userId } = getAuth(request);
+  if (!userId) throw new AppError(401, 'UNAUTHENTICATED', 'Authentication is required.');
+  return resolveIdentity(userId, env.initialAdminClerkUserIds, users);
+}
+
+function requireAdmin(user: IdentityUser): void {
+  if (user.role !== 'ADMIN') throw new AppError(403, 'ADMIN_REQUIRED', 'Administrator access is required.');
+}
+
+billingRouter.post('/', async (request, response) => {
+  const actor = await authenticatedUser(request);
+  requireAdmin(actor);
+  const input = invoiceRequestSchema.parse(request.body);
+  const invoice = await createInvoiceDraft({
+    customerId: input.customerId,
+    ...(input.eventId ? { eventId: input.eventId } : {}),
+    taxRateBps: input.taxRateBps,
+    lines: input.lines.map((line) => ({
+      description: line.description,
+      quantity: line.quantity,
+      unitRateMinor: line.unitRateMinor,
+      discountRateBps: line.discountRateBps,
+      ...(line.shortageSource ? { shortageSource: line.shortageSource } : {})
+    })),
+    actorClerkUserId: actor.clerkUserId
+  }, invoices, customers, events, stock);
+  response.status(201).json({ data: invoice });
+});
+
+billingRouter.get('/:invoiceId', async (request, response) => {
+  const actor = await authenticatedUser(request);
+  requireAdmin(actor);
+  const invoiceId = objectIdSchema.parse(request.params.invoiceId);
+  const invoice = await invoices.findById(invoiceId);
+  if (!invoice) throw new AppError(404, 'INVOICE_NOT_FOUND', 'Invoice not found.');
+  response.status(200).json({ data: invoice });
+});
+
+billingRouter.post('/:invoiceId/issue', async (request, response) => {
+  const actor = await authenticatedUser(request);
+  requireAdmin(actor);
+  const invoiceId = objectIdSchema.parse(request.params.invoiceId);
+  if (request.body !== undefined) z.object({}).strict().parse(request.body);
+  const idempotencyKey = invoiceIdempotencyKeySchema.parse(request.get('Idempotency-Key'));
+  const result = await issueInvoice(invoiceId, idempotencyKey, actor.clerkUserId, invoices);
+  response.status(result.replayed ? 200 : 201).json({ data: result.invoice });
+});

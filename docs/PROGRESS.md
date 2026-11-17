@@ -76,10 +76,11 @@
 - Updated the OpenAPI contract. API typecheck and OpenAPI validation passed; lint initially found two unused imports, now removed. Tests were not run.
 - Next: continue the next planned business phase after reconciliation.
 
-## Phase 9 — Billing foundation (in progress)
+## Phase 9 — Customers and invoices
 
-- Added admin-only customer creation and cursor-paginated listing with bounded name, billing email, phone, and address fields. Customer data is not included in request logs.
-- User chose INR and one invoice-wide tax rate. Confirmed missing stock may be charged based on an explicit admin decision per event.
-- Invoice creation and issuance are pending the invoice number format decision; no invoice records have been issued.
+- Added admin-only customer creation and cursor-paginated listing with bounded name, billing email, phone, and address fields. Customer data is not included in request logs (`131a9c4`).
+- User chose INR, one invoice-wide tax rate, and yearly invoice numbers in `INV-YYYY-000001` format. Confirmed missing stock may be charged by an explicit admin decision per event.
+- Added admin-only invoice drafts with immutable line/amount snapshots, integer paise calculations, line discounts, and invoice-wide tax. Shortage lines must match an event’s confirmed missing quantity and can be issued only once for each item/location/event source.
+- Issuance assigns a yearly sequence inside a MongoDB transaction, stores the issuing actor and timestamp, and requires an idempotency key. Issued invoice contents are immutable.
 - API typecheck, lint, and OpenAPI validation passed; tests were not run.
-- Next: add draft/finalized invoices with immutable snapshots, idempotent finalization, and per-event approved shortage quantities after invoice numbering is chosen.
+- Next: add idempotent invoice payment records with overpayment protection.

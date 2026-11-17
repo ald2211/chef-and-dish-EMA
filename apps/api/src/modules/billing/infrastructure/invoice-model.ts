@@ -1,0 +1,90 @@
+import { model, Schema } from 'mongoose';
+import type { Types } from 'mongoose';
+
+interface InvoiceShortageSourceDocument {
+  itemId: Types.ObjectId;
+  locationId: Types.ObjectId;
+}
+
+interface InvoiceLineDocument {
+  description: string;
+  quantity: number;
+  unitRateMinor: number;
+  discountRateBps: number;
+  lineSubtotalMinor: number;
+  discountMinor: number;
+  shortageSource?: InvoiceShortageSourceDocument;
+}
+
+interface InvoiceDocument {
+  customerId: Types.ObjectId;
+  eventId?: Types.ObjectId;
+  currency: 'INR';
+  status: 'DRAFT' | 'ISSUED';
+  lines: InvoiceLineDocument[];
+  subtotalMinor: number;
+  discountMinor: number;
+  taxRateBps: number;
+  taxMinor: number;
+  totalMinor: number;
+  invoiceNumber?: string;
+  finalizationIdempotencyKey?: string;
+  createdByClerkUserId: string;
+  issuedByClerkUserId?: string;
+  createdAt: Date;
+  issuedAt?: Date;
+}
+
+const shortageSourceSchema = new Schema<InvoiceShortageSourceDocument>({
+  itemId: { type: Schema.Types.ObjectId, required: true },
+  locationId: { type: Schema.Types.ObjectId, required: true }
+}, { _id: false, strict: 'throw' });
+
+const invoiceLineSchema = new Schema<InvoiceLineDocument>({
+  description: { type: String, required: true, trim: true, maxlength: 240 },
+  quantity: { type: Number, required: true, min: 1, validate: Number.isSafeInteger },
+  unitRateMinor: { type: Number, required: true, min: 0, validate: Number.isSafeInteger },
+  discountRateBps: { type: Number, required: true, min: 0, max: 10000, validate: Number.isSafeInteger },
+  lineSubtotalMinor: { type: Number, required: true, min: 0, validate: Number.isSafeInteger },
+  discountMinor: { type: Number, required: true, min: 0, validate: Number.isSafeInteger },
+  shortageSource: { type: shortageSourceSchema }
+}, { _id: false, strict: 'throw' });
+
+const invoiceSchema = new Schema<InvoiceDocument>({
+  customerId: { type: Schema.Types.ObjectId, required: true, immutable: true },
+  eventId: { type: Schema.Types.ObjectId, immutable: true },
+  currency: { type: String, required: true, enum: ['INR'], immutable: true },
+  status: { type: String, required: true, enum: ['DRAFT', 'ISSUED'], default: 'DRAFT' },
+  lines: { type: [invoiceLineSchema], required: true, immutable: true },
+  subtotalMinor: { type: Number, required: true, min: 0, validate: Number.isSafeInteger, immutable: true },
+  discountMinor: { type: Number, required: true, min: 0, validate: Number.isSafeInteger, immutable: true },
+  taxRateBps: { type: Number, required: true, min: 0, max: 10000, validate: Number.isSafeInteger, immutable: true },
+  taxMinor: { type: Number, required: true, min: 0, validate: Number.isSafeInteger, immutable: true },
+  totalMinor: { type: Number, required: true, min: 0, validate: Number.isSafeInteger, immutable: true },
+  invoiceNumber: { type: String },
+  finalizationIdempotencyKey: { type: String },
+  createdByClerkUserId: { type: String, required: true, immutable: true },
+  issuedByClerkUserId: { type: String },
+  createdAt: { type: Date, required: true, immutable: true },
+  issuedAt: { type: Date }
+}, { versionKey: false, strict: 'throw' });
+
+invoiceSchema.index({ finalizationIdempotencyKey: 1 }, { unique: true, sparse: true });
+invoiceSchema.index({ customerId: 1, createdAt: -1 });
+invoiceSchema.index(
+  { eventId: 1, 'lines.shortageSource.itemId': 1, 'lines.shortageSource.locationId': 1 },
+  { unique: true, partialFilterExpression: { status: 'ISSUED', 'lines.shortageSource.itemId': { $exists: true } } }
+);
+
+interface InvoiceSequenceDocument {
+  year: number;
+  value: number;
+}
+
+const invoiceSequenceSchema = new Schema<InvoiceSequenceDocument>({
+  year: { type: Number, required: true, unique: true },
+  value: { type: Number, required: true, min: 0 }
+}, { versionKey: false });
+
+export const InvoiceModel = model<InvoiceDocument>('Invoice', invoiceSchema);
+export const InvoiceSequenceModel = model<InvoiceSequenceDocument>('InvoiceSequence', invoiceSequenceSchema);

@@ -33,6 +33,11 @@ export class MongooseCustomerRepository implements CustomerRepository {
     });
   }
 
+  async find(id: string): Promise<Customer | null> {
+    const row = await CustomerModel.findById(new Types.ObjectId(id)).lean<CustomerRow>().exec();
+    return row ? toCustomer(row) : null;
+  }
+
   async list(limit: number, after?: string): Promise<CustomerPage> {
     const filter = after ? { _id: { $gt: new Types.ObjectId(after) } } : {};
     const rows = await CustomerModel.find(filter).sort({ _id: 1 }).limit(limit + 1).lean<CustomerRow[]>().exec();
