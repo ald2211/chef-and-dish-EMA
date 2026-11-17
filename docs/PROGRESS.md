@@ -107,3 +107,11 @@
 - Reports use existing modules' application repositories and bounded aggregate/page queries. Added indexes for event-based report lookups; report values retain explicit INR where monetary.
 - API typecheck, lint, OpenAPI validation, and diff whitespace checks passed; tests were not run.
 - Next: add user-facing web flows for the implemented admin and driver operations.
+
+## Phase 13 — Web operations (first slice)
+
+- Replaced the placeholder page with a Clerk-backed role gate using the server-resolved `/me` identity. Added an admin overview with event creation, driver assignment, and paginated event audit sections for stock, billing, payments, reconciliation, and workforce activity.
+- Added a driver trip form for assigned events with multiple item lines, LOAD/UNLOAD selection, original-load-location return guidance, and an idempotency key retained for retries. API responses are validated with Zod and successful writes invalidate or refresh relevant TanStack Query data.
+- Added responsive workspace styling without new dependencies. The API remains authoritative for role and event authorization.
+- Verification: web typecheck passed; lint passed after removing one unused import; production build completed with Vite's existing dependency-comment and large-chunk warnings. Tests were not run.
+- Next: extend the admin web flows for inventory adjustments, reconciliation, customers/invoices/payments, and workforce ledger operations.
