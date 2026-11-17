@@ -89,6 +89,40 @@ export const openApiDocument = {
         '503': { description: 'Authentication is not configured', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
       } }
     },
+    '/inventory/stock-adjustments': { post: { summary: 'Adjust available stock (admin only; idempotency required)', security: [{ bearerAuth: [] }], parameters: [{ name: 'Idempotency-Key', in: 'header', required: true, schema: { type: 'string', minLength: 8, maxLength: 128 } }], requestBody: { required: true, content: { 'application/json': { schema: { $ref: '#/components/schemas/StockAdjustmentRequest' } } } }, responses: {
+      '201': { description: 'Stock adjustment recorded', content: { 'application/json': { schema: { type: 'object', required: ['data'], properties: { data: { $ref: '#/components/schemas/StockMovement' } } } } } },
+      '200': { description: 'Idempotent replay returned the existing adjustment', content: { 'application/json': { schema: { type: 'object', required: ['data'], properties: { data: { $ref: '#/components/schemas/StockMovement' } } } } } },
+      '400': { description: 'Request validation failed or idempotency key is missing', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+      '401': { description: 'Authentication is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+      '403': { description: 'Administrator access is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+      '404': { description: 'Inventory item or location not found', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+      '409': { description: 'Idempotency key was reused with a different request', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+      '422': { description: 'Adjustment would make available stock negative', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+      '503': { description: 'Authentication is not configured', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
+    } } },
+    '/inventory/balances': { get: { summary: 'List stock state balances for a location (admin only)', security: [{ bearerAuth: [] }], parameters: [
+      { name: 'locationId', in: 'query', required: true, schema: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' } },
+      { name: 'limit', in: 'query', required: false, schema: { type: 'integer', minimum: 1, maximum: 100, default: 50 } },
+      { name: 'after', in: 'query', required: false, schema: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' } }
+    ], responses: {
+      '200': { description: 'Stock balance page', content: { 'application/json': { schema: { $ref: '#/components/schemas/StockBalancePage' } } } },
+      '400': { description: 'Invalid query', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+      '401': { description: 'Authentication is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+      '403': { description: 'Administrator access is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+      '503': { description: 'Authentication is not configured', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
+    } } },
+    '/inventory/movements': { get: { summary: 'List immutable stock adjustment history for a location (admin only)', security: [{ bearerAuth: [] }], parameters: [
+      { name: 'locationId', in: 'query', required: true, schema: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' } },
+      { name: 'itemId', in: 'query', required: false, schema: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' } },
+      { name: 'limit', in: 'query', required: false, schema: { type: 'integer', minimum: 1, maximum: 100, default: 50 } },
+      { name: 'after', in: 'query', required: false, schema: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' } }
+    ], responses: {
+      '200': { description: 'Stock movement page', content: { 'application/json': { schema: { $ref: '#/components/schemas/StockMovementPage' } } } },
+      '400': { description: 'Invalid query', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+      '401': { description: 'Authentication is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+      '403': { description: 'Administrator access is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+      '503': { description: 'Authentication is not configured', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
+    } } },
     '/health/live': { get: { summary: 'Liveness probe', responses: { '200': { description: 'Process is alive' } } } },
     '/health/ready': { get: { summary: 'Readiness probe', responses: { '200': { description: 'Dependencies ready' }, '503': { description: 'Dependencies unavailable' } } } }
   },
@@ -106,6 +140,11 @@ export const openApiDocument = {
       CreateStockLocationRequest: { type: 'object', additionalProperties: false, required: ['code', 'name'], properties: { code: { type: 'string', pattern: '^[A-Z0-9][A-Z0-9_-]{0,31}$' }, name: { type: 'string', minLength: 1, maxLength: 120 } } },
       StockLocation: { type: 'object', required: ['id', 'code', 'name'], properties: { id: { type: 'string' }, code: { type: 'string' }, name: { type: 'string' } } },
       StockLocationPage: { type: 'object', required: ['data', 'pagination'], properties: { data: { type: 'array', items: { $ref: '#/components/schemas/StockLocation' } }, pagination: { type: 'object', required: ['nextCursor'], properties: { nextCursor: { type: ['string', 'null'] } } } } },
+      StockAdjustmentRequest: { type: 'object', additionalProperties: false, required: ['itemId', 'locationId', 'quantityDelta', 'reason'], properties: { itemId: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' }, locationId: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' }, quantityDelta: { type: 'integer', not: { const: 0 } }, reason: { type: 'string', minLength: 1, maxLength: 240 } } },
+      StockMovement: { type: 'object', required: ['id', 'operation', 'idempotencyKey', 'itemId', 'locationId', 'quantityDelta', 'reason', 'actorClerkUserId', 'availableBefore', 'availableAfter', 'createdAt'], properties: { id: { type: 'string' }, operation: { type: 'string', const: 'ADJUSTMENT' }, idempotencyKey: { type: 'string' }, itemId: { type: 'string' }, locationId: { type: 'string' }, quantityDelta: { type: 'integer' }, reason: { type: 'string' }, actorClerkUserId: { type: 'string' }, availableBefore: { type: 'integer', minimum: 0 }, availableAfter: { type: 'integer', minimum: 0 }, createdAt: { type: 'string', format: 'date-time' } } },
+      StockBalance: { type: 'object', required: ['itemId', 'locationId', 'available', 'reserved', 'outOnEvent', 'damaged', 'missing'], properties: { itemId: { type: 'string' }, locationId: { type: 'string' }, available: { type: 'integer', minimum: 0 }, reserved: { type: 'integer', minimum: 0 }, outOnEvent: { type: 'integer', minimum: 0 }, damaged: { type: 'integer', minimum: 0 }, missing: { type: 'integer', minimum: 0 } } },
+      StockBalancePage: { type: 'object', required: ['data', 'pagination'], properties: { data: { type: 'array', items: { $ref: '#/components/schemas/StockBalance' } }, pagination: { type: 'object', required: ['nextCursor'], properties: { nextCursor: { type: ['string', 'null'] } } } } },
+      StockMovementPage: { type: 'object', required: ['data', 'pagination'], properties: { data: { type: 'array', items: { $ref: '#/components/schemas/StockMovement' } }, pagination: { type: 'object', required: ['nextCursor'], properties: { nextCursor: { type: ['string', 'null'] } } } } },
       ErrorEnvelope: { type: 'object', required: ['error'], properties: { error: { type: 'object', required: ['code', 'message', 'requestId'], properties: { code: { type: 'string' }, message: { type: 'string' }, requestId: { type: 'string' } } } } }
     }
   }

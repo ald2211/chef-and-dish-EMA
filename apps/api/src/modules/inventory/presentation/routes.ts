@@ -2,6 +2,7 @@ import { getAuth } from '@clerk/express';
 import { Router, type Request } from 'express';
 import { z } from 'zod';
 import { env } from '../../../shared/config/env.js';
+import { container } from '../../../container/register.js';
 import { AppError } from '../../../shared/errors/app-error.js';
 import { resolveIdentity } from '../../identity/application/resolve-identity.js';
 import type { IdentityUser } from '../../identity/domain/user.js';
@@ -10,6 +11,8 @@ import { createItem } from '../application/create-item.js';
 import { createLocation } from '../application/create-location.js';
 import { listLocations } from '../application/list-locations.js';
 import { listItems } from '../application/list-items.js';
+import { adjustStock } from '../application/adjust-stock.js';
+import type { StockUnitOfWork } from '../application/stock-unit-of-work.js';
 import { MongooseLocationRepository } from '../infrastructure/mongoose-location-repository.js';
 import { MongooseItemRepository } from '../infrastructure/mongoose-item-repository.js';
 
@@ -18,29 +21,84 @@ export const inventoryRouter = Router();
 const users = new MongooseUserRepository();
 const items = new MongooseItemRepository();
 const locations = new MongooseLocationRepository();
-const createItemSchema = z.object({
-  sku: z.string().trim().toUpperCase().regex(/^[A-Z0-9][A-Z0-9_-]{0,39}$/),
-  name: z.string().trim().min(1).max(160),
-  unit: z.string().trim().min(1).max(40)
-}).strict();
-const listItemsQuery = z.object({
-  limit: z.coerce.number().int().min(1).max(100).default(50),
-  after: z.string().regex(/^[0-9a-fA-F]{24}$/).optional()
-}).strict();
-const createLocationSchema = z.object({
-  code: z.string().trim().toUpperCase().regex(/^[A-Z0-9][A-Z0-9_-]{0,31}$/),
-  name: z.string().trim().min(1).max(120)
-}).strict();
+const stockUnitOfWork = container.resolve<StockUnitOfWork>('stockUnitOfWork');
+const createItemSchema = z
+  .object({
+    sku: z
+      .string()
+      .trim()
+      .toUpperCase()
+      .regex(/^[A-Z0-9][A-Z0-9_-]{0,39}$/),
+    name: z.string().trim().min(1).max(160),
+    unit: z.string().trim().min(1).max(40)
+  })
+  .strict();
+const listItemsQuery = z
+  .object({
+    limit: z.coerce.number().int().min(1).max(100).default(50),
+    after: z
+      .string()
+      .regex(/^[0-9a-fA-F]{24}$/)
+      .optional()
+  })
+  .strict();
+const createLocationSchema = z
+  .object({
+    code: z
+      .string()
+      .trim()
+      .toUpperCase()
+      .regex(/^[A-Z0-9][A-Z0-9_-]{0,31}$/),
+    name: z.string().trim().min(1).max(120)
+  })
+  .strict();
+const stockAdjustmentSchema = z
+  .object({
+    itemId: z.string().regex(/^[0-9a-fA-F]{24}$/),
+    locationId: z.string().regex(/^[0-9a-fA-F]{24}$/),
+    quantityDelta: z
+      .number()
+      .int()
+      .safe()
+      .refine((quantity) => quantity !== 0),
+    reason: z.string().trim().min(1).max(240)
+  })
+  .strict();
+const balanceQuery = z
+  .object({
+    locationId: z.string().regex(/^[0-9a-fA-F]{24}$/),
+    limit: z.coerce.number().int().min(1).max(100).default(50),
+    after: z
+      .string()
+      .regex(/^[0-9a-fA-F]{24}$/)
+      .optional()
+  })
+  .strict();
+const movementQuery = balanceQuery
+  .extend({
+    itemId: z
+      .string()
+      .regex(/^[0-9a-fA-F]{24}$/)
+      .optional()
+  })
+  .strict();
+const idempotencyKeySchema = z
+  .string()
+  .min(8)
+  .max(128)
+  .regex(/^[\x21-\x7E]+$/);
 
 async function authenticatedUser(request: Request): Promise<IdentityUser> {
-  if (!env.clerkConfigured) throw new AppError(503, 'AUTH_NOT_CONFIGURED', 'Authentication is not configured.');
+  if (!env.clerkConfigured)
+    throw new AppError(503, 'AUTH_NOT_CONFIGURED', 'Authentication is not configured.');
   const { userId } = getAuth(request);
   if (!userId) throw new AppError(401, 'UNAUTHENTICATED', 'Authentication is required.');
   return resolveIdentity(userId, env.initialAdminClerkUserIds, users);
 }
 
 function requireAdmin(user: IdentityUser): void {
-  if (user.role !== 'ADMIN') throw new AppError(403, 'ADMIN_REQUIRED', 'Administrator access is required.');
+  if (user.role !== 'ADMIN')
+    throw new AppError(403, 'ADMIN_REQUIRED', 'Administrator access is required.');
 }
 
 inventoryRouter.get('/items', async (request, response) => {
@@ -71,4 +129,37 @@ inventoryRouter.post('/locations', async (request, response) => {
   const input = createLocationSchema.parse(request.body);
   const location = await createLocation(input, locations);
   response.status(201).json({ data: location });
+});
+
+inventoryRouter.post('/stock-adjustments', async (request, response) => {
+  const actor = await authenticatedUser(request);
+  requireAdmin(actor);
+  const input = stockAdjustmentSchema.parse(request.body);
+  const idempotencyKey = idempotencyKeySchema.parse(request.get('Idempotency-Key'));
+  const result = await adjustStock(
+    { ...input, idempotencyKey, actorClerkUserId: actor.clerkUserId },
+    stockUnitOfWork
+  );
+  response.status(result.replayed ? 200 : 201).json({ data: result.movement });
+});
+
+inventoryRouter.get('/balances', async (request, response) => {
+  const actor = await authenticatedUser(request);
+  requireAdmin(actor);
+  const query = balanceQuery.parse(request.query);
+  const page = await stockUnitOfWork.listBalances(query.locationId, query.limit, query.after);
+  response.status(200).json({ data: page.balances, pagination: { nextCursor: page.nextCursor } });
+});
+
+inventoryRouter.get('/movements', async (request, response) => {
+  const actor = await authenticatedUser(request);
+  requireAdmin(actor);
+  const query = movementQuery.parse(request.query);
+  const page = await stockUnitOfWork.listMovements(
+    query.locationId,
+    query.itemId,
+    query.limit,
+    query.after
+  );
+  response.status(200).json({ data: page.movements, pagination: { nextCursor: page.nextCursor } });
 });

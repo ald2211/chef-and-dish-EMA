@@ -46,3 +46,10 @@
 - Atlas Free clusters are documented as three-node replica sets; MongoDB transactions are supported on replica sets. Actual deployment/connection transaction support still requires verification before production.
 - API typecheck, lint, and OpenAPI validation passed; tests were not run.
 - Next: implement immutable idempotent stock adjustments and per-item/location state balances in a MongoDB transaction.
+
+## Phase 5 â€” Stock adjustments
+
+- Added admin-only, idempotent stock adjustments with immutable movement records and available/reserved/out-on-event/damaged/missing balances scoped to each item and location.
+- Balance updates and movement inserts run in one MongoDB transaction. Negative available stock is rejected atomically; repeated keys replay the original result and mismatched reuse returns 409.
+- API typecheck, lint, and OpenAPI validation passed; tests were not run.
+- Next: record LOAD/UNLOAD trips against assigned events, preserving outstanding dispatch and return limits.
