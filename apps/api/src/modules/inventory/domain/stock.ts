@@ -19,7 +19,7 @@ export interface StockAdjustment {
 
 export interface StockMovement extends StockAdjustment {
   id: string;
-  operation: 'ADJUSTMENT' | 'LOAD';
+  operation: 'ADJUSTMENT' | 'LOAD' | 'UNLOAD';
   availableBefore: number;
   availableAfter: number;
   createdAt: string;
@@ -34,9 +34,9 @@ export interface StockTripLine {
   quantity: number;
 }
 
-export interface StockLoadTrip {
+export interface StockTrip {
   id: string;
-  operation: 'LOAD';
+  operation: 'LOAD' | 'UNLOAD';
   idempotencyKey: string;
   eventId: string;
   locationId: string;
@@ -45,13 +45,20 @@ export interface StockLoadTrip {
   createdAt: string;
 }
 
-export interface StockLoadRequest {
+export type StockLoadTrip = StockTrip & { operation: 'LOAD' };
+export type StockUnloadTrip = StockTrip & { operation: 'UNLOAD' };
+
+export interface StockTripRequest {
+  operation: 'LOAD' | 'UNLOAD';
   idempotencyKey: string;
   eventId: string;
   locationId: string;
   actorClerkUserId: string;
   lines: StockTripLine[];
 }
+
+export type StockLoadRequest = Omit<StockTripRequest, 'operation'>;
+export type StockUnloadRequest = Omit<StockTripRequest, 'operation'>;
 
 export interface StockBalancePage {
   balances: StockBalance[];

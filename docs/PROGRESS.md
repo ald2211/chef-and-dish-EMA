@@ -59,4 +59,11 @@
 - Added idempotent multi-item LOAD trips. Admins may load any event; drivers may load only events assigned to their verified Clerk identity.
 - Each trip atomically transfers available units to out-on-event, updates per-event/item/location outstanding quantities, and writes immutable movement lines. Duplicate items per trip are rejected; insufficient stock aborts the entire trip.
 - API typecheck, lint, and OpenAPI validation passed; tests were not run.
-- Next: UNLOAD trips with outstanding quantity limits and return-location handling.
+- UNLOAD with outstanding quantity limits is implemented in Phase 7.
+
+## Phase 7 â€” UNLOAD trips
+
+- User chose that returns go to the original load location. Added idempotent multi-item UNLOAD trips, restricted by the same event authorization as LOAD.
+- Each line atomically decrements event/location outstanding and out-on-event quantities, increments available, and writes immutable movement history. Concurrent unloads cannot exceed dispatched outstanding quantities.
+- API typecheck, lint, and OpenAPI validation passed; tests were not run.
+- Next: reconciliation for returned, damaged, and missing event stock before any shortage is finalized.

@@ -13,6 +13,7 @@ import { listLocations } from '../application/list-locations.js';
 import { listItems } from '../application/list-items.js';
 import { adjustStock } from '../application/adjust-stock.js';
 import { recordLoadTrip } from '../application/record-load-trip.js';
+import { recordUnloadTrip } from '../application/record-unload-trip.js';
 import type { StockUnitOfWork } from '../application/stock-unit-of-work.js';
 import { MongooseLocationRepository } from '../infrastructure/mongoose-location-repository.js';
 import { MongooseItemRepository } from '../infrastructure/mongoose-item-repository.js';
@@ -91,7 +92,7 @@ const idempotencyKeySchema = z
   .min(8)
   .max(128)
   .regex(/^[\x21-\x7E]+$/);
-const loadTripSchema = z
+const eventTripSchema = z
   .object({
     eventId: z.string().regex(/^[0-9a-fA-F]{24}$/),
     locationId: z.string().regex(/^[0-9a-fA-F]{24}$/),
@@ -179,7 +180,7 @@ inventoryRouter.post('/stock-adjustments', async (request, response) => {
 
 inventoryRouter.post('/load-trips', async (request, response) => {
   const actor = await authenticatedUser(request);
-  const input = loadTripSchema.parse(request.body);
+  const input = eventTripSchema.parse(request.body);
   await getEvent(input.eventId, actor.role, actor.clerkUserId, events);
   const idempotencyKey = idempotencyKeySchema.parse(request.get('Idempotency-Key'));
   const result = await recordLoadTrip(
@@ -188,6 +189,18 @@ inventoryRouter.post('/load-trips', async (request, response) => {
       idempotencyKey,
       actorClerkUserId: actor.clerkUserId
     },
+    stockUnitOfWork
+  );
+  response.status(result.replayed ? 200 : 201).json({ data: result.trip });
+});
+
+inventoryRouter.post('/unload-trips', async (request, response) => {
+  const actor = await authenticatedUser(request);
+  const input = eventTripSchema.parse(request.body);
+  await getEvent(input.eventId, actor.role, actor.clerkUserId, events);
+  const idempotencyKey = idempotencyKeySchema.parse(request.get('Idempotency-Key'));
+  const result = await recordUnloadTrip(
+    { ...input, idempotencyKey, actorClerkUserId: actor.clerkUserId },
     stockUnitOfWork
   );
   response.status(result.replayed ? 200 : 201).json({ data: result.trip });

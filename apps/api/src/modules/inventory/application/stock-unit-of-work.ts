@@ -3,12 +3,12 @@ import type {
   StockBalancePage,
   StockMovement,
   StockMovementPage,
-  StockLoadTrip
+  StockTrip
 } from '../domain/stock.js';
 
 export interface StockTransaction {
   findMovement(idempotencyKey: string): Promise<StockMovement | null>;
-  findLoadTrip(idempotencyKey: string): Promise<StockLoadTrip | null>;
+  findTrip(operation: 'LOAD' | 'UNLOAD', idempotencyKey: string): Promise<StockTrip | null>;
   itemExists(itemId: string): Promise<boolean>;
   locationExists(locationId: string): Promise<boolean>;
   adjustAvailable(itemId: string, locationId: string, quantityDelta: number): Promise<StockBalance>;
@@ -18,18 +18,22 @@ export interface StockTransaction {
     locationId: string,
     quantity: number
   ): Promise<{ balance: StockBalance; outstandingBefore: number; outstandingAfter: number }>;
+  unloadFromEvent(
+    eventId: string,
+    itemId: string,
+    locationId: string,
+    quantity: number
+  ): Promise<{ balance: StockBalance; outstandingBefore: number; outstandingAfter: number }>;
   insertMovement(
     movement: Omit<StockMovement, 'id' | 'createdAt' | 'operation'>
   ): Promise<StockMovement>;
-  insertLoadTrip(
-    trip: Omit<StockLoadTrip, 'id' | 'createdAt' | 'operation'>
-  ): Promise<StockLoadTrip>;
+  insertTrip(trip: Omit<StockTrip, 'id' | 'createdAt'>): Promise<StockTrip>;
 }
 
 export interface StockUnitOfWork {
   execute<T>(work: (transaction: StockTransaction) => Promise<T>): Promise<T>;
   findMovement(idempotencyKey: string): Promise<StockMovement | null>;
-  findLoadTrip(idempotencyKey: string): Promise<StockLoadTrip | null>;
+  findTrip(operation: 'LOAD' | 'UNLOAD', idempotencyKey: string): Promise<StockTrip | null>;
   listBalances(locationId: string, limit: number, after?: string): Promise<StockBalancePage>;
   listMovements(
     locationId: string,

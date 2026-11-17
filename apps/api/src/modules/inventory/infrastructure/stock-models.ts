@@ -12,7 +12,7 @@ interface StockBalanceDocument {
 }
 
 interface StockMovementDocument {
-  operation: 'ADJUSTMENT' | 'LOAD';
+  operation: 'ADJUSTMENT' | 'LOAD' | 'UNLOAD';
   idempotencyKey: string;
   itemId: Types.ObjectId;
   locationId: Types.ObjectId;
@@ -34,7 +34,7 @@ interface StockTripLineDocument {
 }
 
 interface StockTripDocument {
-  operation: 'LOAD';
+  operation: 'LOAD' | 'UNLOAD';
   idempotencyKey: string;
   eventId: Types.ObjectId;
   locationId: Types.ObjectId;
@@ -73,7 +73,12 @@ stockBalanceSchema.index({ locationId: 1, _id: 1 });
 
 const stockMovementSchema = new Schema<StockMovementDocument>(
   {
-    operation: { type: String, enum: ['ADJUSTMENT', 'LOAD'], required: true, immutable: true },
+    operation: {
+      type: String,
+      enum: ['ADJUSTMENT', 'LOAD', 'UNLOAD'],
+      required: true,
+      immutable: true
+    },
     idempotencyKey: { type: String, required: true, immutable: true },
     itemId: { type: Schema.Types.ObjectId, required: true, immutable: true },
     locationId: { type: Schema.Types.ObjectId, required: true, immutable: true },
@@ -101,7 +106,7 @@ stockMovementSchema.index({ locationId: 1, itemId: 1, _id: 1 });
 
 const stockTripSchema = new Schema<StockTripDocument>(
   {
-    operation: { type: String, enum: ['LOAD'], required: true, immutable: true },
+    operation: { type: String, enum: ['LOAD', 'UNLOAD'], required: true, immutable: true },
     idempotencyKey: { type: String, required: true, immutable: true },
     eventId: { type: Schema.Types.ObjectId, required: true, immutable: true },
     locationId: { type: Schema.Types.ObjectId, required: true, immutable: true },
