@@ -49,6 +49,26 @@ export const openApiDocument = {
       '422': { description: 'Selected account is not an active driver', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
       '503': { description: 'Authentication is not configured', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
     } } },
+    '/inventory/items': {
+      get: { summary: 'List inventory catalog items', security: [{ bearerAuth: [] }], parameters: [
+        { name: 'limit', in: 'query', required: false, schema: { type: 'integer', minimum: 1, maximum: 100, default: 50 } },
+        { name: 'after', in: 'query', required: false, schema: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' }, description: 'Cursor returned by the previous page.' }
+      ], responses: {
+        '200': { description: 'Inventory items page', content: { 'application/json': { schema: { $ref: '#/components/schemas/InventoryItemPage' } } } },
+        '400': { description: 'Invalid pagination query', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+        '401': { description: 'Authentication is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+        '403': { description: 'Account is not provisioned or is inactive', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+        '503': { description: 'Authentication is not configured', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
+      } },
+      post: { summary: 'Create a catalog item (admin only)', security: [{ bearerAuth: [] }], requestBody: { required: true, content: { 'application/json': { schema: { $ref: '#/components/schemas/CreateInventoryItemRequest' } } } }, responses: {
+        '201': { description: 'Inventory item created', content: { 'application/json': { schema: { type: 'object', required: ['data'], properties: { data: { $ref: '#/components/schemas/InventoryItem' } } } } } },
+        '400': { description: 'Request validation failed', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+        '401': { description: 'Authentication is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+        '403': { description: 'Account is not provisioned or is not an administrator', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+        '409': { description: 'SKU already exists', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+        '503': { description: 'Authentication is not configured', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
+      } }
+    },
     '/health/live': { get: { summary: 'Liveness probe', responses: { '200': { description: 'Process is alive' } } } },
     '/health/ready': { get: { summary: 'Readiness probe', responses: { '200': { description: 'Dependencies ready' }, '503': { description: 'Dependencies unavailable' } } } }
   },
@@ -60,6 +80,9 @@ export const openApiDocument = {
       DriverResponse: { type: 'object', required: ['data'], properties: { data: { type: 'object', required: ['clerkUserId', 'role'], properties: { clerkUserId: { type: 'string' }, role: { type: 'string', const: 'DRIVER' } } } } },
       CreateEventRequest: { type: 'object', additionalProperties: false, required: ['name', 'startsAt', 'location'], properties: { name: { type: 'string', minLength: 1, maxLength: 160 }, startsAt: { type: 'string', format: 'date-time' }, location: { type: 'string', minLength: 1, maxLength: 240 } } },
       Event: { type: 'object', required: ['id', 'name', 'startsAt', 'location', 'assignedDriverClerkUserIds'], properties: { id: { type: 'string' }, name: { type: 'string' }, startsAt: { type: 'string', format: 'date-time' }, location: { type: 'string' }, assignedDriverClerkUserIds: { type: 'array', items: { type: 'string' } } } },
+      CreateInventoryItemRequest: { type: 'object', additionalProperties: false, required: ['sku', 'name', 'unit'], properties: { sku: { type: 'string', pattern: '^[A-Z0-9][A-Z0-9_-]{0,39}$' }, name: { type: 'string', minLength: 1, maxLength: 160 }, unit: { type: 'string', minLength: 1, maxLength: 40 } } },
+      InventoryItem: { type: 'object', required: ['id', 'sku', 'name', 'unit'], properties: { id: { type: 'string' }, sku: { type: 'string' }, name: { type: 'string' }, unit: { type: 'string' } } },
+      InventoryItemPage: { type: 'object', required: ['data', 'pagination'], properties: { data: { type: 'array', items: { $ref: '#/components/schemas/InventoryItem' } }, pagination: { type: 'object', required: ['nextCursor'], properties: { nextCursor: { type: ['string', 'null'] } } } } },
       ErrorEnvelope: { type: 'object', required: ['error'], properties: { error: { type: 'object', required: ['code', 'message', 'requestId'], properties: { code: { type: 'string' }, message: { type: 'string' }, requestId: { type: 'string' } } } } }
     }
   }
