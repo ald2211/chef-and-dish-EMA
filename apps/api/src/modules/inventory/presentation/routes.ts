@@ -7,13 +7,17 @@ import { resolveIdentity } from '../../identity/application/resolve-identity.js'
 import type { IdentityUser } from '../../identity/domain/user.js';
 import { MongooseUserRepository } from '../../identity/infrastructure/mongoose-user-repository.js';
 import { createItem } from '../application/create-item.js';
+import { createLocation } from '../application/create-location.js';
+import { listLocations } from '../application/list-locations.js';
 import { listItems } from '../application/list-items.js';
+import { MongooseLocationRepository } from '../infrastructure/mongoose-location-repository.js';
 import { MongooseItemRepository } from '../infrastructure/mongoose-item-repository.js';
 
 export const inventoryRouter = Router();
 
 const users = new MongooseUserRepository();
 const items = new MongooseItemRepository();
+const locations = new MongooseLocationRepository();
 const createItemSchema = z.object({
   sku: z.string().trim().toUpperCase().regex(/^[A-Z0-9][A-Z0-9_-]{0,39}$/),
   name: z.string().trim().min(1).max(160),
@@ -22,6 +26,10 @@ const createItemSchema = z.object({
 const listItemsQuery = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(50),
   after: z.string().regex(/^[0-9a-fA-F]{24}$/).optional()
+}).strict();
+const createLocationSchema = z.object({
+  code: z.string().trim().toUpperCase().regex(/^[A-Z0-9][A-Z0-9_-]{0,31}$/),
+  name: z.string().trim().min(1).max(120)
 }).strict();
 
 async function authenticatedUser(request: Request): Promise<IdentityUser> {
@@ -48,4 +56,19 @@ inventoryRouter.post('/items', async (request, response) => {
   const input = createItemSchema.parse(request.body);
   const item = await createItem(input, items);
   response.status(201).json({ data: item });
+});
+
+inventoryRouter.get('/locations', async (request, response) => {
+  await authenticatedUser(request);
+  const query = listItemsQuery.parse(request.query);
+  const page = await listLocations(query.limit, query.after, locations);
+  response.status(200).json({ data: page.locations, pagination: { nextCursor: page.nextCursor } });
+});
+
+inventoryRouter.post('/locations', async (request, response) => {
+  const actor = await authenticatedUser(request);
+  requireAdmin(actor);
+  const input = createLocationSchema.parse(request.body);
+  const location = await createLocation(input, locations);
+  response.status(201).json({ data: location });
 });

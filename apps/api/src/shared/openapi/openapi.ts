@@ -69,6 +69,26 @@ export const openApiDocument = {
         '503': { description: 'Authentication is not configured', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
       } }
     },
+    '/inventory/locations': {
+      get: { summary: 'List stock locations', security: [{ bearerAuth: [] }], parameters: [
+        { name: 'limit', in: 'query', required: false, schema: { type: 'integer', minimum: 1, maximum: 100, default: 50 } },
+        { name: 'after', in: 'query', required: false, schema: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' }, description: 'Cursor returned by the previous page.' }
+      ], responses: {
+        '200': { description: 'Stock locations page', content: { 'application/json': { schema: { $ref: '#/components/schemas/StockLocationPage' } } } },
+        '400': { description: 'Invalid pagination query', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+        '401': { description: 'Authentication is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+        '403': { description: 'Account is not provisioned or is inactive', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+        '503': { description: 'Authentication is not configured', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
+      } },
+      post: { summary: 'Create a stock location (admin only)', security: [{ bearerAuth: [] }], requestBody: { required: true, content: { 'application/json': { schema: { $ref: '#/components/schemas/CreateStockLocationRequest' } } } }, responses: {
+        '201': { description: 'Stock location created', content: { 'application/json': { schema: { type: 'object', required: ['data'], properties: { data: { $ref: '#/components/schemas/StockLocation' } } } } } },
+        '400': { description: 'Request validation failed', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+        '401': { description: 'Authentication is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+        '403': { description: 'Account is not provisioned or is not an administrator', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+        '409': { description: 'Location code already exists', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+        '503': { description: 'Authentication is not configured', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
+      } }
+    },
     '/health/live': { get: { summary: 'Liveness probe', responses: { '200': { description: 'Process is alive' } } } },
     '/health/ready': { get: { summary: 'Readiness probe', responses: { '200': { description: 'Dependencies ready' }, '503': { description: 'Dependencies unavailable' } } } }
   },
@@ -83,6 +103,9 @@ export const openApiDocument = {
       CreateInventoryItemRequest: { type: 'object', additionalProperties: false, required: ['sku', 'name', 'unit'], properties: { sku: { type: 'string', pattern: '^[A-Z0-9][A-Z0-9_-]{0,39}$' }, name: { type: 'string', minLength: 1, maxLength: 160 }, unit: { type: 'string', minLength: 1, maxLength: 40 } } },
       InventoryItem: { type: 'object', required: ['id', 'sku', 'name', 'unit'], properties: { id: { type: 'string' }, sku: { type: 'string' }, name: { type: 'string' }, unit: { type: 'string' } } },
       InventoryItemPage: { type: 'object', required: ['data', 'pagination'], properties: { data: { type: 'array', items: { $ref: '#/components/schemas/InventoryItem' } }, pagination: { type: 'object', required: ['nextCursor'], properties: { nextCursor: { type: ['string', 'null'] } } } } },
+      CreateStockLocationRequest: { type: 'object', additionalProperties: false, required: ['code', 'name'], properties: { code: { type: 'string', pattern: '^[A-Z0-9][A-Z0-9_-]{0,31}$' }, name: { type: 'string', minLength: 1, maxLength: 120 } } },
+      StockLocation: { type: 'object', required: ['id', 'code', 'name'], properties: { id: { type: 'string' }, code: { type: 'string' }, name: { type: 'string' } } },
+      StockLocationPage: { type: 'object', required: ['data', 'pagination'], properties: { data: { type: 'array', items: { $ref: '#/components/schemas/StockLocation' } }, pagination: { type: 'object', required: ['nextCursor'], properties: { nextCursor: { type: ['string', 'null'] } } } } },
       ErrorEnvelope: { type: 'object', required: ['error'], properties: { error: { type: 'object', required: ['code', 'message', 'requestId'], properties: { code: { type: 'string' }, message: { type: 'string' }, requestId: { type: 'string' } } } } }
     }
   }

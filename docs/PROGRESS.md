@@ -39,3 +39,10 @@
 - Catalog items store SKU, name, and display unit only. Stock quantities and locations remain deferred until their policy is decided.
 - API typecheck, lint, and OpenAPI validation passed; tests were not run.
 - Next: add stock balances and movements only after deciding stock locations, quantity precision, and MongoDB transaction support.
+
+## Phase 4 â€” Stock locations
+
+- User chose multiple named stock locations and whole-unit stock quantities. Added admin-only location creation and authenticated cursor-paginated location listing; location codes are normalized and unique.
+- Atlas Free clusters are documented as three-node replica sets; MongoDB transactions are supported on replica sets. Actual deployment/connection transaction support still requires verification before production.
+- API typecheck, lint, and OpenAPI validation passed; tests were not run.
+- Next: implement immutable idempotent stock adjustments and per-item/location state balances in a MongoDB transaction.
