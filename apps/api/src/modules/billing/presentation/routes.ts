@@ -12,6 +12,7 @@ import { MongooseUserRepository } from '../../identity/infrastructure/mongoose-u
 import type { StockUnitOfWork } from '../../inventory/application/stock-unit-of-work.js';
 import { createInvoiceDraft } from '../application/create-invoice-draft.js';
 import { issueInvoice } from '../application/issue-invoice.js';
+import { recordInvoicePayment } from '../application/record-invoice-payment.js';
 import { MongooseInvoiceRepository } from '../infrastructure/mongoose-invoice-repository.js';
 
 export const billingRouter = Router();
@@ -45,6 +46,15 @@ const invoiceRequestSchema = z.object({
   })
 }).strict();
 const invoiceIdempotencyKeySchema = z.string().min(8).max(128).regex(/^[\x21-\x7E]+$/);
+const paymentSchema = z.object({
+  amountMinor: z.number().int().safe().positive(),
+  paymentMethod: z.string().trim().toUpperCase().regex(/^[A-Z][A-Z0-9_-]{1,31}$/),
+  reference: z.string().trim().min(1).max(120).optional()
+}).strict();
+const paymentListQuerySchema = z.object({
+  limit: z.coerce.number().int().min(1).max(100).default(50),
+  after: objectIdSchema.optional()
+}).strict();
 
 async function authenticatedUser(request: Request): Promise<IdentityUser> {
   if (!env.clerkConfigured) throw new AppError(503, 'AUTH_NOT_CONFIGURED', 'Authentication is not configured.');
@@ -94,4 +104,31 @@ billingRouter.post('/:invoiceId/issue', async (request, response) => {
   const idempotencyKey = invoiceIdempotencyKeySchema.parse(request.get('Idempotency-Key'));
   const result = await issueInvoice(invoiceId, idempotencyKey, actor.clerkUserId, invoices);
   response.status(result.replayed ? 200 : 201).json({ data: result.invoice });
+});
+
+billingRouter.post('/:invoiceId/payments', async (request, response) => {
+  const actor = await authenticatedUser(request);
+  requireAdmin(actor);
+  const invoiceId = objectIdSchema.parse(request.params.invoiceId);
+  const input = paymentSchema.parse(request.body);
+  const idempotencyKey = invoiceIdempotencyKeySchema.parse(request.get('Idempotency-Key'));
+  const result = await recordInvoicePayment({
+    invoiceId,
+    idempotencyKey,
+    amountMinor: input.amountMinor,
+    paymentMethod: input.paymentMethod,
+    ...(input.reference ? { reference: input.reference } : {}),
+    recordedByClerkUserId: actor.clerkUserId
+  }, invoices);
+  response.status(result.replayed ? 200 : 201).json({ data: result.payment, invoice: result.invoice });
+});
+
+billingRouter.get('/:invoiceId/payments', async (request, response) => {
+  const actor = await authenticatedUser(request);
+  requireAdmin(actor);
+  const invoiceId = objectIdSchema.parse(request.params.invoiceId);
+  if (!(await invoices.findById(invoiceId))) throw new AppError(404, 'INVOICE_NOT_FOUND', 'Invoice not found.');
+  const query = paymentListQuerySchema.parse(request.query);
+  const page = await invoices.listPayments(invoiceId, query.limit, query.after);
+  response.status(200).json({ data: page.payments, pagination: { nextCursor: page.nextCursor } });
 });

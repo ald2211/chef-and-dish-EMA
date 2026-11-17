@@ -27,6 +27,7 @@ interface InvoiceDocument {
   taxRateBps: number;
   taxMinor: number;
   totalMinor: number;
+  paidMinor: number;
   invoiceNumber?: string;
   finalizationIdempotencyKey?: string;
   createdByClerkUserId: string;
@@ -61,6 +62,7 @@ const invoiceSchema = new Schema<InvoiceDocument>({
   taxRateBps: { type: Number, required: true, min: 0, max: 10000, validate: Number.isSafeInteger, immutable: true },
   taxMinor: { type: Number, required: true, min: 0, validate: Number.isSafeInteger, immutable: true },
   totalMinor: { type: Number, required: true, min: 0, validate: Number.isSafeInteger, immutable: true },
+  paidMinor: { type: Number, required: true, min: 0, validate: Number.isSafeInteger, default: 0 },
   invoiceNumber: { type: String },
   finalizationIdempotencyKey: { type: String },
   createdByClerkUserId: { type: String, required: true, immutable: true },
@@ -88,3 +90,27 @@ const invoiceSequenceSchema = new Schema<InvoiceSequenceDocument>({
 
 export const InvoiceModel = model<InvoiceDocument>('Invoice', invoiceSchema);
 export const InvoiceSequenceModel = model<InvoiceSequenceDocument>('InvoiceSequence', invoiceSequenceSchema);
+
+interface InvoicePaymentDocument {
+  invoiceId: Types.ObjectId;
+  idempotencyKey: string;
+  amountMinor: number;
+  paymentMethod: string;
+  reference?: string;
+  recordedByClerkUserId: string;
+  createdAt: Date;
+}
+
+const invoicePaymentSchema = new Schema<InvoicePaymentDocument>({
+  invoiceId: { type: Schema.Types.ObjectId, required: true, immutable: true },
+  idempotencyKey: { type: String, required: true, unique: true, immutable: true },
+  amountMinor: { type: Number, required: true, min: 1, validate: Number.isSafeInteger, immutable: true },
+  paymentMethod: { type: String, required: true, trim: true, uppercase: true, maxlength: 32, immutable: true },
+  reference: { type: String, trim: true, maxlength: 120, immutable: true },
+  recordedByClerkUserId: { type: String, required: true, immutable: true },
+  createdAt: { type: Date, required: true, immutable: true }
+}, { versionKey: false, strict: 'throw' });
+
+invoicePaymentSchema.index({ invoiceId: 1, _id: 1 });
+
+export const InvoicePaymentModel = model<InvoicePaymentDocument>('InvoicePayment', invoicePaymentSchema);

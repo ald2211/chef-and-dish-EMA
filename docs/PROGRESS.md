@@ -83,4 +83,11 @@
 - Added admin-only invoice drafts with immutable line/amount snapshots, integer paise calculations, line discounts, and invoice-wide tax. Shortage lines must match an event’s confirmed missing quantity and can be issued only once for each item/location/event source.
 - Issuance assigns a yearly sequence inside a MongoDB transaction, stores the issuing actor and timestamp, and requires an idempotency key. Issued invoice contents are immutable.
 - API typecheck, lint, and OpenAPI validation passed; tests were not run.
-- Next: add idempotent invoice payment records with overpayment protection.
+- Next: record payments against issued invoices.
+
+## Phase 10 — Invoice payments
+
+- Added admin-only payment recording and cursor-paginated payment history. Each record stores its amount in paise, normalized method, optional reference, actor, and idempotency key.
+- Payment records and the invoice paid balance update atomically. Payments are limited to issued invoices; conditional balance updates prevent concurrent overpayment. Invoice responses report paid, due, and payment status.
+- API typecheck, lint, and OpenAPI validation passed; tests were not run.
+- Next: workforce earnings and payment ledger, after confirming wage policy.

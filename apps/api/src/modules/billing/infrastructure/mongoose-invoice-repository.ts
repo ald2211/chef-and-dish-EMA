@@ -1,8 +1,9 @@
 import mongoose, { Types } from 'mongoose';
 import { AppError } from '../../../shared/errors/app-error.js';
 import type { Invoice, NewInvoice } from '../domain/invoice.js';
-import type { InvoiceRepository } from '../application/invoice-repository.js';
-import { InvoiceModel, InvoiceSequenceModel } from './invoice-model.js';
+import type { InvoicePayment, PaymentPage } from '../domain/invoice.js';
+import type { InvoiceRepository, NewInvoicePayment } from '../application/invoice-repository.js';
+import { InvoiceModel, InvoicePaymentModel, InvoiceSequenceModel } from './invoice-model.js';
 
 interface InvoiceRow {
   _id: Types.ObjectId;
@@ -24,6 +25,7 @@ interface InvoiceRow {
   taxRateBps: number;
   taxMinor: number;
   totalMinor: number;
+  paidMinor?: number;
   invoiceNumber?: string;
   finalizationIdempotencyKey?: string;
   createdByClerkUserId: string;
@@ -32,7 +34,19 @@ interface InvoiceRow {
   issuedAt?: Date;
 }
 
+interface PaymentRow {
+  _id: Types.ObjectId;
+  invoiceId: Types.ObjectId;
+  idempotencyKey: string;
+  amountMinor: number;
+  paymentMethod: string;
+  reference?: string;
+  recordedByClerkUserId: string;
+  createdAt: Date;
+}
+
 function toInvoice(row: InvoiceRow): Invoice {
+  const paidMinor = row.paidMinor ?? 0;
   return {
     id: row._id.toHexString(),
     customerId: row.customerId.toHexString(),
@@ -56,11 +70,29 @@ function toInvoice(row: InvoiceRow): Invoice {
     taxRateBps: row.taxRateBps,
     taxMinor: row.taxMinor,
     totalMinor: row.totalMinor,
+    paidMinor,
+    dueMinor: row.totalMinor - paidMinor,
+    paymentStatus: row.status === 'DRAFT'
+      ? 'NOT_PAYABLE'
+      : paidMinor === 0 ? 'UNPAID' : paidMinor === row.totalMinor ? 'PAID' : 'PARTIALLY_PAID',
     ...(row.invoiceNumber ? { invoiceNumber: row.invoiceNumber } : {}),
     createdByClerkUserId: row.createdByClerkUserId,
     ...(row.issuedByClerkUserId ? { issuedByClerkUserId: row.issuedByClerkUserId } : {}),
     createdAt: row.createdAt.toISOString(),
     ...(row.issuedAt ? { issuedAt: row.issuedAt.toISOString() } : {})
+  };
+}
+
+function toPayment(row: PaymentRow): InvoicePayment {
+  return {
+    id: row._id.toHexString(),
+    invoiceId: row.invoiceId.toHexString(),
+    idempotencyKey: row.idempotencyKey,
+    amountMinor: row.amountMinor,
+    paymentMethod: row.paymentMethod,
+    ...(row.reference ? { reference: row.reference } : {}),
+    recordedByClerkUserId: row.recordedByClerkUserId,
+    createdAt: row.createdAt.toISOString()
   };
 }
 
@@ -106,6 +138,7 @@ export class MongooseInvoiceRepository implements InvoiceRepository {
       taxRateBps: row.taxRateBps,
       taxMinor: row.taxMinor,
       totalMinor: row.totalMinor,
+      paidMinor: row.paidMinor,
       createdByClerkUserId: row.createdByClerkUserId,
       createdAt: row.createdAt
     });
@@ -119,6 +152,82 @@ export class MongooseInvoiceRepository implements InvoiceRepository {
   async findByFinalizationKey(key: string): Promise<Invoice | null> {
     const row = await InvoiceModel.findOne({ finalizationIdempotencyKey: key }).lean<InvoiceRow>().exec();
     return row ? toInvoice(row) : null;
+  }
+
+  async findPaymentByIdempotencyKey(key: string): Promise<InvoicePayment | null> {
+    const row = await InvoicePaymentModel.findOne({ idempotencyKey: key }).lean<PaymentRow>().exec();
+    return row ? toPayment(row) : null;
+  }
+
+  async recordPayment(payment: NewInvoicePayment): Promise<{ payment: InvoicePayment; invoice: Invoice }> {
+    const session = await mongoose.startSession();
+    try {
+      let result: { payment: InvoicePayment; invoice: Invoice } | null = null;
+      await session.withTransaction(async () => {
+        const duplicate = await InvoicePaymentModel.findOne({ idempotencyKey: payment.idempotencyKey })
+          .session(session).lean<PaymentRow>().exec();
+        if (duplicate) throw new AppError(409, 'PAYMENT_ALREADY_RECORDED', 'This payment idempotency key was already recorded.');
+
+        const invoice = await InvoiceModel.findById(new Types.ObjectId(payment.invoiceId))
+          .session(session).lean<InvoiceRow>().exec();
+        if (!invoice) throw new AppError(404, 'INVOICE_NOT_FOUND', 'Invoice not found.');
+        if (invoice.status !== 'ISSUED') throw new AppError(409, 'INVOICE_NOT_ISSUED', 'Payments can only be recorded for issued invoices.');
+        const paidMinor = invoice.paidMinor ?? 0;
+        const dueMinor = invoice.totalMinor - paidMinor;
+        if (payment.amountMinor > dueMinor) {
+          throw new AppError(422, 'PAYMENT_EXCEEDS_BALANCE', 'Payment amount exceeds the invoice balance due.');
+        }
+        const updatedInvoice = await InvoiceModel.findOneAndUpdate(
+          {
+            _id: invoice._id,
+            status: 'ISSUED',
+            $or: [{ paidMinor }, { paidMinor: { $exists: false } }]
+          },
+          { $inc: { paidMinor: payment.amountMinor } },
+          { new: true, runValidators: true, session }
+        ).lean<InvoiceRow>().exec();
+        if (!updatedInvoice) throw new AppError(409, 'PAYMENT_BALANCE_CHANGED', 'Invoice balance changed; retry with a new idempotency key.');
+
+        const [paymentRow] = await InvoicePaymentModel.create([{
+          invoiceId: invoice._id,
+          idempotencyKey: payment.idempotencyKey,
+          amountMinor: payment.amountMinor,
+          paymentMethod: payment.paymentMethod,
+          ...(payment.reference ? { reference: payment.reference } : {}),
+          recordedByClerkUserId: payment.recordedByClerkUserId,
+          createdAt: new Date()
+        }], { session });
+        if (!paymentRow) throw new AppError(500, 'PAYMENT_WRITE_FAILED', 'Payment could not be recorded.');
+        result = {
+          payment: toPayment({
+            _id: paymentRow._id,
+            invoiceId: paymentRow.invoiceId,
+            idempotencyKey: paymentRow.idempotencyKey,
+            amountMinor: paymentRow.amountMinor,
+            paymentMethod: paymentRow.paymentMethod,
+            ...(paymentRow.reference ? { reference: paymentRow.reference } : {}),
+            recordedByClerkUserId: paymentRow.recordedByClerkUserId,
+            createdAt: paymentRow.createdAt
+          }),
+          invoice: toInvoice(updatedInvoice)
+        };
+      });
+      if (!result) throw new AppError(500, 'PAYMENT_WRITE_FAILED', 'Payment could not be recorded.');
+      return result;
+    } finally {
+      await session.endSession();
+    }
+  }
+
+  async listPayments(invoiceId: string, limit: number, after?: string): Promise<PaymentPage> {
+    const filter = {
+      invoiceId: new Types.ObjectId(invoiceId),
+      ...(after ? { _id: { $gt: new Types.ObjectId(after) } } : {})
+    };
+    const rows = await InvoicePaymentModel.find(filter).sort({ _id: 1 }).limit(limit + 1).lean<PaymentRow[]>().exec();
+    const hasMore = rows.length > limit;
+    const payments = rows.slice(0, limit).map(toPayment);
+    return { payments, nextCursor: hasMore ? payments.at(-1)?.id ?? null : null };
   }
 
   async issue(id: string, key: string, actorClerkUserId: string): Promise<Invoice> {

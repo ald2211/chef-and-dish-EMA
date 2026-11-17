@@ -23,6 +23,9 @@ export interface Invoice {
   taxRateBps: number;
   taxMinor: number;
   totalMinor: number;
+  paidMinor: number;
+  dueMinor: number;
+  paymentStatus: 'NOT_PAYABLE' | 'UNPAID' | 'PARTIALLY_PAID' | 'PAID';
   invoiceNumber?: string;
   createdByClerkUserId: string;
   issuedByClerkUserId?: string;
@@ -40,4 +43,20 @@ export interface NewInvoice {
   taxMinor: number;
   totalMinor: number;
   createdByClerkUserId: string;
+}
+
+export interface InvoicePayment {
+  id: string;
+  invoiceId: string;
+  idempotencyKey: string;
+  amountMinor: number;
+  paymentMethod: string;
+  reference?: string;
+  recordedByClerkUserId: string;
+  createdAt: string;
+}
+
+export interface PaymentPage {
+  payments: InvoicePayment[];
+  nextCursor: string | null;
 }
