@@ -12,15 +12,19 @@ import { createLocation } from '../application/create-location.js';
 import { listLocations } from '../application/list-locations.js';
 import { listItems } from '../application/list-items.js';
 import { adjustStock } from '../application/adjust-stock.js';
+import { recordLoadTrip } from '../application/record-load-trip.js';
 import type { StockUnitOfWork } from '../application/stock-unit-of-work.js';
 import { MongooseLocationRepository } from '../infrastructure/mongoose-location-repository.js';
 import { MongooseItemRepository } from '../infrastructure/mongoose-item-repository.js';
+import { MongooseEventRepository } from '../../events/infrastructure/mongoose-event-repository.js';
+import { getEvent } from '../../events/application/get-event.js';
 
 export const inventoryRouter = Router();
 
 const users = new MongooseUserRepository();
 const items = new MongooseItemRepository();
 const locations = new MongooseLocationRepository();
+const events = new MongooseEventRepository();
 const stockUnitOfWork = container.resolve<StockUnitOfWork>('stockUnitOfWork');
 const createItemSchema = z
   .object({
@@ -87,6 +91,36 @@ const idempotencyKeySchema = z
   .min(8)
   .max(128)
   .regex(/^[\x21-\x7E]+$/);
+const loadTripSchema = z
+  .object({
+    eventId: z.string().regex(/^[0-9a-fA-F]{24}$/),
+    locationId: z.string().regex(/^[0-9a-fA-F]{24}$/),
+    lines: z
+      .array(
+        z
+          .object({
+            itemId: z.string().regex(/^[0-9a-fA-F]{24}$/),
+            quantity: z.number().int().safe().positive()
+          })
+          .strict()
+      )
+      .min(1)
+      .max(100)
+      .superRefine((lines, context) => {
+        const itemIds = new Set<string>();
+        for (const [index, line] of lines.entries()) {
+          if (itemIds.has(line.itemId)) {
+            context.addIssue({
+              code: 'custom',
+              path: [index, 'itemId'],
+              message: 'Each item may appear only once per trip.'
+            });
+          }
+          itemIds.add(line.itemId);
+        }
+      })
+  })
+  .strict();
 
 async function authenticatedUser(request: Request): Promise<IdentityUser> {
   if (!env.clerkConfigured)
@@ -141,6 +175,22 @@ inventoryRouter.post('/stock-adjustments', async (request, response) => {
     stockUnitOfWork
   );
   response.status(result.replayed ? 200 : 201).json({ data: result.movement });
+});
+
+inventoryRouter.post('/load-trips', async (request, response) => {
+  const actor = await authenticatedUser(request);
+  const input = loadTripSchema.parse(request.body);
+  await getEvent(input.eventId, actor.role, actor.clerkUserId, events);
+  const idempotencyKey = idempotencyKeySchema.parse(request.get('Idempotency-Key'));
+  const result = await recordLoadTrip(
+    {
+      ...input,
+      idempotencyKey,
+      actorClerkUserId: actor.clerkUserId
+    },
+    stockUnitOfWork
+  );
+  response.status(result.replayed ? 200 : 201).json({ data: result.trip });
 });
 
 inventoryRouter.get('/balances', async (request, response) => {

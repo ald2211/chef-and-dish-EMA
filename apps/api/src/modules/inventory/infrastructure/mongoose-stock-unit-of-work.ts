@@ -4,7 +4,8 @@ import type {
   StockBalance,
   StockBalancePage,
   StockMovement,
-  StockMovementPage
+  StockMovementPage,
+  StockLoadTrip
 } from '../domain/stock.js';
 import {
   IdempotencyRaceError,
@@ -13,7 +14,12 @@ import {
 } from '../application/stock-unit-of-work.js';
 import { ItemModel } from './item-model.js';
 import { LocationModel } from './location-model.js';
-import { StockBalanceModel, StockMovementModel } from './stock-models.js';
+import {
+  EventOutstandingModel,
+  StockBalanceModel,
+  StockMovementModel,
+  StockTripModel
+} from './stock-models.js';
 
 interface BalanceRow {
   _id: Types.ObjectId;
@@ -28,7 +34,7 @@ interface BalanceRow {
 
 interface MovementRow {
   _id: Types.ObjectId;
-  operation: 'ADJUSTMENT';
+  operation: 'ADJUSTMENT' | 'LOAD';
   idempotencyKey: string;
   itemId: Types.ObjectId;
   locationId: Types.ObjectId;
@@ -37,7 +43,26 @@ interface MovementRow {
   actorClerkUserId: string;
   availableBefore: number;
   availableAfter: number;
+  eventId?: Types.ObjectId;
+  tripId?: Types.ObjectId;
+  outstandingBefore?: number;
+  outstandingAfter?: number;
   createdAt: Date;
+}
+
+interface TripRow {
+  _id: Types.ObjectId;
+  operation: 'LOAD';
+  idempotencyKey: string;
+  eventId: Types.ObjectId;
+  locationId: Types.ObjectId;
+  actorClerkUserId: string;
+  lines: Array<{ itemId: Types.ObjectId; quantity: number }>;
+  createdAt: Date;
+}
+
+interface OutstandingRow {
+  quantity: number;
 }
 
 function toBalance(row: BalanceRow): StockBalance {
@@ -64,6 +89,26 @@ function toMovement(row: MovementRow): StockMovement {
     actorClerkUserId: row.actorClerkUserId,
     availableBefore: row.availableBefore,
     availableAfter: row.availableAfter,
+    ...(row.eventId ? { eventId: row.eventId.toHexString() } : {}),
+    ...(row.tripId ? { tripId: row.tripId.toHexString() } : {}),
+    ...(row.outstandingBefore !== undefined ? { outstandingBefore: row.outstandingBefore } : {}),
+    ...(row.outstandingAfter !== undefined ? { outstandingAfter: row.outstandingAfter } : {}),
+    createdAt: row.createdAt.toISOString()
+  };
+}
+
+function toTrip(row: TripRow): StockLoadTrip {
+  return {
+    id: row._id.toHexString(),
+    operation: row.operation,
+    idempotencyKey: row.idempotencyKey,
+    eventId: row.eventId.toHexString(),
+    locationId: row.locationId.toHexString(),
+    actorClerkUserId: row.actorClerkUserId,
+    lines: row.lines.map((line) => ({
+      itemId: line.itemId.toHexString(),
+      quantity: line.quantity
+    })),
     createdAt: row.createdAt.toISOString()
   };
 }
@@ -89,6 +134,13 @@ export class MongooseStockUnitOfWork implements StockUnitOfWork {
                 .lean<MovementRow>()
                 .exec();
               return row ? toMovement(row) : null;
+            },
+            findLoadTrip: async (idempotencyKey) => {
+              const row = await StockTripModel.findOne({ operation: 'LOAD', idempotencyKey })
+                .session(session)
+                .lean<TripRow>()
+                .exec();
+              return row ? toTrip(row) : null;
             },
             itemExists: async (itemId) =>
               Boolean(await ItemModel.exists({ _id: new Types.ObjectId(itemId) }).session(session)),
@@ -133,9 +185,58 @@ export class MongooseStockUnitOfWork implements StockUnitOfWork {
               }
               return toBalance(row);
             },
+            loadForEvent: async (eventId, itemId, locationId, quantity) => {
+              const eventObjectId = new Types.ObjectId(eventId);
+              const itemObjectId = new Types.ObjectId(itemId);
+              const locationObjectId = new Types.ObjectId(locationId);
+              const balanceRow = await StockBalanceModel.findOneAndUpdate(
+                {
+                  itemId: itemObjectId,
+                  locationId: locationObjectId,
+                  available: { $gte: quantity }
+                },
+                { $inc: { available: -quantity, outOnEvent: quantity } },
+                { new: true, runValidators: true, session }
+              )
+                .lean<BalanceRow>()
+                .exec();
+              if (!balanceRow) {
+                throw new AppError(
+                  422,
+                  'INSUFFICIENT_AVAILABLE_STOCK',
+                  'The load exceeds available stock.'
+                );
+              }
+              const outstandingRow = await EventOutstandingModel.findOneAndUpdate(
+                { eventId: eventObjectId, itemId: itemObjectId, locationId: locationObjectId },
+                {
+                  $inc: { quantity },
+                  $setOnInsert: {
+                    eventId: eventObjectId,
+                    itemId: itemObjectId,
+                    locationId: locationObjectId
+                  }
+                },
+                { upsert: true, new: true, runValidators: true, session }
+              )
+                .lean<OutstandingRow>()
+                .exec();
+              if (!outstandingRow) {
+                throw new AppError(
+                  500,
+                  'OUTSTANDING_STOCK_WRITE_FAILED',
+                  'Event stock could not be recorded.'
+                );
+              }
+              return {
+                balance: toBalance(balanceRow),
+                outstandingBefore: outstandingRow.quantity - quantity,
+                outstandingAfter: outstandingRow.quantity
+              };
+            },
             insertMovement: async (movement) => {
               const rows = await StockMovementModel.create(
-                [{ ...movement, operation: 'ADJUSTMENT', createdAt: new Date() }],
+                [{ ...movement, createdAt: new Date() }],
                 { session }
               );
               const row = rows[0];
@@ -156,6 +257,36 @@ export class MongooseStockUnitOfWork implements StockUnitOfWork {
                 actorClerkUserId: row.actorClerkUserId,
                 availableBefore: row.availableBefore,
                 availableAfter: row.availableAfter,
+                ...(row.eventId ? { eventId: row.eventId } : {}),
+                ...(row.tripId ? { tripId: row.tripId } : {}),
+                ...(row.outstandingBefore !== undefined
+                  ? { outstandingBefore: row.outstandingBefore }
+                  : {}),
+                ...(row.outstandingAfter !== undefined
+                  ? { outstandingAfter: row.outstandingAfter }
+                  : {}),
+                createdAt: row.createdAt
+              });
+            },
+            insertLoadTrip: async (trip) => {
+              const [row] = await StockTripModel.create(
+                [{ ...trip, operation: 'LOAD', createdAt: new Date() }],
+                { session }
+              );
+              if (!row)
+                throw new AppError(
+                  500,
+                  'STOCK_TRIP_WRITE_FAILED',
+                  'Load trip could not be recorded.'
+                );
+              return toTrip({
+                _id: row._id,
+                operation: row.operation,
+                idempotencyKey: row.idempotencyKey,
+                eventId: row.eventId,
+                locationId: row.locationId,
+                actorClerkUserId: row.actorClerkUserId,
+                lines: row.lines,
                 createdAt: row.createdAt
               });
             }
@@ -179,6 +310,13 @@ export class MongooseStockUnitOfWork implements StockUnitOfWork {
     return row ? toMovement(row) : null;
   }
 
+  async findLoadTrip(idempotencyKey: string): Promise<StockLoadTrip | null> {
+    const row = await StockTripModel.findOne({ operation: 'LOAD', idempotencyKey })
+      .lean<TripRow>()
+      .exec();
+    return row ? toTrip(row) : null;
+  }
+
   async listBalances(locationId: string, limit: number, after?: string): Promise<StockBalancePage> {
     const filter = after
       ? { locationId: new Types.ObjectId(locationId), _id: { $gt: new Types.ObjectId(after) } }
@@ -200,7 +338,7 @@ export class MongooseStockUnitOfWork implements StockUnitOfWork {
     after?: string
   ): Promise<StockMovementPage> {
     const filter = {
-      operation: 'ADJUSTMENT' as const,
+      operation: { $in: ['ADJUSTMENT', 'LOAD'] as const },
       locationId: new Types.ObjectId(locationId),
       ...(itemId ? { itemId: new Types.ObjectId(itemId) } : {}),
       ...(after ? { _id: { $gt: new Types.ObjectId(after) } } : {})

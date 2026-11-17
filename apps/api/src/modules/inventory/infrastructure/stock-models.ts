@@ -12,7 +12,7 @@ interface StockBalanceDocument {
 }
 
 interface StockMovementDocument {
-  operation: 'ADJUSTMENT';
+  operation: 'ADJUSTMENT' | 'LOAD';
   idempotencyKey: string;
   itemId: Types.ObjectId;
   locationId: Types.ObjectId;
@@ -21,7 +21,33 @@ interface StockMovementDocument {
   actorClerkUserId: string;
   availableBefore: number;
   availableAfter: number;
+  eventId?: Types.ObjectId;
+  tripId?: Types.ObjectId;
+  outstandingBefore?: number;
+  outstandingAfter?: number;
   createdAt: Date;
+}
+
+interface StockTripLineDocument {
+  itemId: Types.ObjectId;
+  quantity: number;
+}
+
+interface StockTripDocument {
+  operation: 'LOAD';
+  idempotencyKey: string;
+  eventId: Types.ObjectId;
+  locationId: Types.ObjectId;
+  actorClerkUserId: string;
+  lines: StockTripLineDocument[];
+  createdAt: Date;
+}
+
+interface EventOutstandingDocument {
+  eventId: Types.ObjectId;
+  itemId: Types.ObjectId;
+  locationId: Types.ObjectId;
+  quantity: number;
 }
 
 const stockBalanceSchema = new Schema<StockBalanceDocument>(
@@ -47,7 +73,7 @@ stockBalanceSchema.index({ locationId: 1, _id: 1 });
 
 const stockMovementSchema = new Schema<StockMovementDocument>(
   {
-    operation: { type: String, enum: ['ADJUSTMENT'], required: true, immutable: true },
+    operation: { type: String, enum: ['ADJUSTMENT', 'LOAD'], required: true, immutable: true },
     idempotencyKey: { type: String, required: true, immutable: true },
     itemId: { type: Schema.Types.ObjectId, required: true, immutable: true },
     locationId: { type: Schema.Types.ObjectId, required: true, immutable: true },
@@ -61,6 +87,10 @@ const stockMovementSchema = new Schema<StockMovementDocument>(
     actorClerkUserId: { type: String, required: true, immutable: true },
     availableBefore: { type: Number, required: true, immutable: true, min: 0 },
     availableAfter: { type: Number, required: true, immutable: true, min: 0 },
+    eventId: { type: Schema.Types.ObjectId, immutable: true },
+    tripId: { type: Schema.Types.ObjectId, immutable: true },
+    outstandingBefore: { type: Number, immutable: true, min: 0 },
+    outstandingAfter: { type: Number, immutable: true, min: 0 },
     createdAt: { type: Date, required: true, immutable: true }
   },
   { versionKey: false }
@@ -69,8 +99,48 @@ stockMovementSchema.index({ operation: 1, idempotencyKey: 1 }, { unique: true })
 stockMovementSchema.index({ locationId: 1, _id: 1 });
 stockMovementSchema.index({ locationId: 1, itemId: 1, _id: 1 });
 
+const stockTripSchema = new Schema<StockTripDocument>(
+  {
+    operation: { type: String, enum: ['LOAD'], required: true, immutable: true },
+    idempotencyKey: { type: String, required: true, immutable: true },
+    eventId: { type: Schema.Types.ObjectId, required: true, immutable: true },
+    locationId: { type: Schema.Types.ObjectId, required: true, immutable: true },
+    actorClerkUserId: { type: String, required: true, immutable: true },
+    lines: {
+      type: [
+        {
+          itemId: { type: Schema.Types.ObjectId, required: true },
+          quantity: { type: Number, required: true, validate: Number.isSafeInteger }
+        }
+      ],
+      required: true,
+      immutable: true
+    },
+    createdAt: { type: Date, required: true, immutable: true }
+  },
+  { versionKey: false }
+);
+stockTripSchema.index({ operation: 1, idempotencyKey: 1 }, { unique: true });
+stockTripSchema.index({ eventId: 1, createdAt: -1 });
+
+const eventOutstandingSchema = new Schema<EventOutstandingDocument>(
+  {
+    eventId: { type: Schema.Types.ObjectId, required: true, immutable: true },
+    itemId: { type: Schema.Types.ObjectId, required: true, immutable: true },
+    locationId: { type: Schema.Types.ObjectId, required: true, immutable: true },
+    quantity: { type: Number, required: true, min: 0, default: 0, validate: Number.isSafeInteger }
+  },
+  { timestamps: true, versionKey: false }
+);
+eventOutstandingSchema.index({ eventId: 1, itemId: 1, locationId: 1 }, { unique: true });
+
 export const StockBalanceModel = model<StockBalanceDocument>('StockBalance', stockBalanceSchema);
 export const StockMovementModel = model<StockMovementDocument>(
   'StockMovement',
   stockMovementSchema
+);
+export const StockTripModel = model<StockTripDocument>('StockTrip', stockTripSchema);
+export const EventOutstandingModel = model<EventOutstandingDocument>(
+  'EventOutstanding',
+  eventOutstandingSchema
 );

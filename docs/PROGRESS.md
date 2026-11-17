@@ -52,4 +52,11 @@
 - Added admin-only, idempotent stock adjustments with immutable movement records and available/reserved/out-on-event/damaged/missing balances scoped to each item and location.
 - Balance updates and movement inserts run in one MongoDB transaction. Negative available stock is rejected atomically; repeated keys replay the original result and mismatched reuse returns 409.
 - API typecheck, lint, and OpenAPI validation passed; tests were not run.
-- Next: record LOAD/UNLOAD trips against assigned events, preserving outstanding dispatch and return limits.
+- LOAD trip recording is implemented in Phase 6; UNLOAD remains next.
+
+## Phase 6 â€” LOAD trips
+
+- Added idempotent multi-item LOAD trips. Admins may load any event; drivers may load only events assigned to their verified Clerk identity.
+- Each trip atomically transfers available units to out-on-event, updates per-event/item/location outstanding quantities, and writes immutable movement lines. Duplicate items per trip are rejected; insufficient stock aborts the entire trip.
+- API typecheck, lint, and OpenAPI validation passed; tests were not run.
+- Next: UNLOAD trips with outstanding quantity limits and return-location handling.
