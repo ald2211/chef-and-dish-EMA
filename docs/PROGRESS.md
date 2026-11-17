@@ -90,4 +90,15 @@
 - Added admin-only payment recording and cursor-paginated payment history. Each record stores its amount in paise, normalized method, optional reference, actor, and idempotency key.
 - Payment records and the invoice paid balance update atomically. Payments are limited to issued invoices; conditional balance updates prevent concurrent overpayment. Invoice responses report paid, due, and payment status.
 - API typecheck, lint, and OpenAPI validation passed; tests were not run.
-- Next: workforce earnings and payment ledger, after confirming wage policy.
+- User chose manually recorded per-event earnings, INR, and explicit deduction approval (`docs/decisions/0002-worker-ledger-policy.md`).
+- Next: implement the workforce earnings ledger.
+
+## Phase 11 — Workforce earnings ledger
+
+- Added admin-only worker records and paginated worker ledger history. Workers are managed records without sign-in accounts.
+- Earnings are manually entered per event in INR paise. Additions, advances, worker payments, and pending deductions are ledger entries; deductions require an explicit approval or rejection entry.
+- Balance totals are updated with immutable ledger entries in MongoDB transactions. Advances, payments, and approved deductions cannot exceed the current payable balance; all writes require idempotency keys.
+- Added worker and ledger OpenAPI contracts and indexes for idempotency and single deduction decisions. API typecheck, lint, OpenAPI validation, and diff whitespace checks passed; tests were not run.
+- Next: reporting and audit views over the recorded event, inventory, invoice, payment, and workforce records.
+- User chose manually recorded per-event earnings, INR, and explicit deduction approval (`docs/decisions/0002-worker-ledger-policy.md`).
+- Next: workforce worker records and earnings ledger.

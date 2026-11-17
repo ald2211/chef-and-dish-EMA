@@ -109,6 +109,82 @@ export const openApiDocument = {
         '503': { description: 'Authentication is not configured', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
       } }
     },
+    '/workers': {
+      get: { summary: 'List managed workers and balance summaries (admin only)', security: [{ bearerAuth: [] }], parameters: [
+        { name: 'limit', in: 'query', required: false, schema: { type: 'integer', minimum: 1, maximum: 100, default: 50 } },
+        { name: 'after', in: 'query', required: false, schema: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' } }
+      ], responses: {
+        '200': { description: 'Worker page', content: { 'application/json': { schema: { $ref: '#/components/schemas/WorkerPage' } } } },
+        '400': { description: 'Invalid pagination query', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+        '401': { description: 'Authentication is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+        '403': { description: 'Administrator access is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+        '503': { description: 'Authentication is not configured', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
+      } },
+      post: { summary: 'Create a managed worker record (admin only)', security: [{ bearerAuth: [] }], requestBody: { required: true, content: { 'application/json': { schema: { $ref: '#/components/schemas/CreateWorkerRequest' } } } }, responses: {
+        '201': { description: 'Worker created', content: { 'application/json': { schema: { type: 'object', required: ['data'], properties: { data: { $ref: '#/components/schemas/Worker' } } } } } },
+        '400': { description: 'Request validation failed', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+        '401': { description: 'Authentication is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+        '403': { description: 'Administrator access is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+        '503': { description: 'Authentication is not configured', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
+      } }
+    },
+    '/workers/{workerId}/ledger': {
+      get: { summary: 'List a worker ledger (admin only)', security: [{ bearerAuth: [] }], parameters: [
+        { name: 'workerId', in: 'path', required: true, schema: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' } },
+        { name: 'limit', in: 'query', required: false, schema: { type: 'integer', minimum: 1, maximum: 100, default: 50 } },
+        { name: 'after', in: 'query', required: false, schema: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' } }
+      ], responses: {
+        '200': { description: 'Worker ledger page', content: { 'application/json': { schema: { $ref: '#/components/schemas/WorkerLedgerPage' } } } },
+        '400': { description: 'Invalid worker ID or pagination query', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+        '401': { description: 'Authentication is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+        '403': { description: 'Administrator access is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+        '404': { description: 'Worker not found', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+        '503': { description: 'Authentication is not configured', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
+      } },
+      post: { summary: 'Record a worker earning, addition, advance, payment, or pending deduction (admin only; idempotency required)', security: [{ bearerAuth: [] }], parameters: [
+        { name: 'workerId', in: 'path', required: true, schema: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' } },
+        { name: 'Idempotency-Key', in: 'header', required: true, schema: { type: 'string', minLength: 8, maxLength: 128 } }
+      ], requestBody: { required: true, content: { 'application/json': { schema: { $ref: '#/components/schemas/WorkerLedgerRequest' } } } }, responses: {
+        '201': { description: 'Ledger entry recorded', content: { 'application/json': { schema: { $ref: '#/components/schemas/WorkerLedgerResponse' } } } },
+        '200': { description: 'Idempotent replay returned original ledger entry', content: { 'application/json': { schema: { $ref: '#/components/schemas/WorkerLedgerResponse' } } } },
+        '400': { description: 'Request validation failed or idempotency key is missing', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+        '401': { description: 'Authentication is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+        '403': { description: 'Administrator access is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+        '404': { description: 'Worker or event not found', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+        '409': { description: 'Worker inactive, deduction already decided, or idempotency key reused', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+        '422': { description: 'Amount exceeds available worker balance', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+        '503': { description: 'Authentication is not configured', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
+      } }
+    },
+    '/workers/{workerId}/deductions/{entryId}/approve': { post: { summary: 'Approve a pending worker deduction (admin only; idempotency required)', security: [{ bearerAuth: [] }], parameters: [
+      { name: 'workerId', in: 'path', required: true, schema: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' } },
+      { name: 'entryId', in: 'path', required: true, schema: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' } },
+      { name: 'Idempotency-Key', in: 'header', required: true, schema: { type: 'string', minLength: 8, maxLength: 128 } }
+    ], requestBody: { required: true, content: { 'application/json': { schema: { $ref: '#/components/schemas/DeductionDecisionRequest' } } } }, responses: {
+      '201': { description: 'Deduction approval recorded in the worker ledger', content: { 'application/json': { schema: { $ref: '#/components/schemas/WorkerLedgerResponse' } } } },
+      '200': { description: 'Idempotent replay returned original decision', content: { 'application/json': { schema: { $ref: '#/components/schemas/WorkerLedgerResponse' } } } },
+      '400': { description: 'Request validation failed or idempotency key is missing', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+      '401': { description: 'Authentication is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+      '403': { description: 'Administrator access is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+      '404': { description: 'Worker or pending deduction not found', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+      '409': { description: 'Deduction already decided or idempotency key reused', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+      '422': { description: 'Deduction exceeds available worker balance', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+      '503': { description: 'Authentication is not configured', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
+    } } },
+    '/workers/{workerId}/deductions/{entryId}/reject': { post: { summary: 'Reject a pending worker deduction (admin only; idempotency required)', security: [{ bearerAuth: [] }], parameters: [
+      { name: 'workerId', in: 'path', required: true, schema: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' } },
+      { name: 'entryId', in: 'path', required: true, schema: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' } },
+      { name: 'Idempotency-Key', in: 'header', required: true, schema: { type: 'string', minLength: 8, maxLength: 128 } }
+    ], requestBody: { required: true, content: { 'application/json': { schema: { $ref: '#/components/schemas/DeductionDecisionRequest' } } } }, responses: {
+      '201': { description: 'Deduction rejection recorded in the worker ledger', content: { 'application/json': { schema: { $ref: '#/components/schemas/WorkerLedgerResponse' } } } },
+      '200': { description: 'Idempotent replay returned original decision', content: { 'application/json': { schema: { $ref: '#/components/schemas/WorkerLedgerResponse' } } } },
+      '400': { description: 'Request validation failed or idempotency key is missing', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+      '401': { description: 'Authentication is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+      '403': { description: 'Administrator access is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+      '404': { description: 'Worker or pending deduction not found', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+      '409': { description: 'Deduction already decided or idempotency key reused', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+      '503': { description: 'Authentication is not configured', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
+    } } },
     '/events/{eventId}': { get: { summary: 'Get an event if accessible to the authenticated user', security: [{ bearerAuth: [] }], parameters: [{ name: 'eventId', in: 'path', required: true, schema: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' } }], responses: {
       '200': { description: 'Event returned', content: { 'application/json': { schema: { type: 'object', required: ['data'], properties: { data: { $ref: '#/components/schemas/Event' } } } } } },
       '400': { description: 'Invalid event ID', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
@@ -250,6 +326,14 @@ export const openApiDocument = {
       CreateCustomerRequest: { type: 'object', additionalProperties: false, required: ['name'], properties: { name: { type: 'string', minLength: 1, maxLength: 160 }, billingEmail: { type: 'string', format: 'email', maxLength: 254 }, phone: { type: 'string', minLength: 3, maxLength: 40 }, billingAddress: { type: 'string', minLength: 1, maxLength: 500 } } },
       Customer: { type: 'object', required: ['id', 'name'], properties: { id: { type: 'string' }, name: { type: 'string' }, billingEmail: { type: 'string', format: 'email' }, phone: { type: 'string' }, billingAddress: { type: 'string' } } },
       CustomerPage: { type: 'object', required: ['data', 'pagination'], properties: { data: { type: 'array', items: { $ref: '#/components/schemas/Customer' } }, pagination: { type: 'object', required: ['nextCursor'], properties: { nextCursor: { type: ['string', 'null'] } } } } },
+      CreateWorkerRequest: { type: 'object', additionalProperties: false, required: ['name'], properties: { name: { type: 'string', minLength: 1, maxLength: 160 }, roleLabel: { type: 'string', minLength: 1, maxLength: 80 }, phone: { type: 'string', minLength: 3, maxLength: 40 } } },
+      Worker: { type: 'object', required: ['id', 'currency', 'name', 'status', 'earnedMinor', 'additionsMinor', 'advancesMinor', 'paymentsMinor', 'deductionsMinor', 'pendingMinor'], properties: { id: { type: 'string' }, currency: { type: 'string', const: 'INR' }, name: { type: 'string' }, roleLabel: { type: 'string' }, phone: { type: 'string' }, status: { type: 'string', enum: ['ACTIVE', 'INACTIVE'] }, earnedMinor: { type: 'integer', minimum: 0 }, additionsMinor: { type: 'integer', minimum: 0 }, advancesMinor: { type: 'integer', minimum: 0 }, paymentsMinor: { type: 'integer', minimum: 0 }, deductionsMinor: { type: 'integer', minimum: 0 }, pendingMinor: { type: 'integer', minimum: 0 } } },
+      WorkerPage: { type: 'object', required: ['data', 'pagination'], properties: { data: { type: 'array', items: { $ref: '#/components/schemas/Worker' } }, pagination: { type: 'object', required: ['nextCursor'], properties: { nextCursor: { type: ['string', 'null'] } } } } },
+      WorkerLedgerRequest: { type: 'object', additionalProperties: false, required: ['kind', 'amountMinor', 'reason'], properties: { kind: { type: 'string', enum: ['EARNING', 'ADDITION', 'ADVANCE', 'PAYMENT', 'DEDUCTION'] }, amountMinor: { type: 'integer', minimum: 1 }, reason: { type: 'string', minLength: 1, maxLength: 240 }, eventId: { type: 'string', pattern: '^[0-9a-fA-F]{24}$', description: 'Required for EARNING entries.' } } },
+      DeductionDecisionRequest: { type: 'object', additionalProperties: false, required: ['reason'], properties: { reason: { type: 'string', minLength: 1, maxLength: 240 } } },
+      WorkerLedgerEntry: { type: 'object', required: ['id', 'workerId', 'currency', 'kind', 'amountMinor', 'idempotencyKey', 'reason', 'actorClerkUserId', 'createdAt'], properties: { id: { type: 'string' }, workerId: { type: 'string' }, currency: { type: 'string', const: 'INR' }, kind: { type: 'string', enum: ['EARNING', 'ADDITION', 'ADVANCE', 'PAYMENT', 'DEDUCTION', 'DEDUCTION_APPROVAL', 'DEDUCTION_REJECTION'] }, amountMinor: { type: 'integer', minimum: 0 }, idempotencyKey: { type: 'string' }, reason: { type: 'string' }, actorClerkUserId: { type: 'string' }, eventId: { type: 'string' }, relatedEntryId: { type: 'string' }, createdAt: { type: 'string', format: 'date-time' } } },
+      WorkerLedgerPage: { type: 'object', required: ['data', 'pagination'], properties: { data: { type: 'array', items: { $ref: '#/components/schemas/WorkerLedgerEntry' } }, pagination: { type: 'object', required: ['nextCursor'], properties: { nextCursor: { type: ['string', 'null'] } } } } },
+      WorkerLedgerResponse: { type: 'object', required: ['data', 'worker'], properties: { data: { $ref: '#/components/schemas/WorkerLedgerEntry' }, worker: { $ref: '#/components/schemas/Worker' } } },
       CreateInvoiceRequest: {
         type: 'object', additionalProperties: false, required: ['customerId', 'taxRateBps', 'lines'],
         properties: {
