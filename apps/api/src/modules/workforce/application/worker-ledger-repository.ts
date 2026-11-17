@@ -1,4 +1,4 @@
-import type { Worker, WorkerLedgerEntry, WorkerLedgerKind, WorkerLedgerPage } from '../domain/worker.js';
+import type { Worker, WorkerLedgerEntry, WorkerLedgerKind, WorkerLedgerPage, WorkerPayableSummary } from '../domain/worker.js';
 
 export type WorkerLedgerCommand = {
   kind: 'EARNING' | 'ADDITION' | 'ADVANCE' | 'PAYMENT' | 'DEDUCTION';
@@ -22,6 +22,8 @@ export interface WorkerLedgerRepository {
   findWorker(workerId: string): Promise<Worker | null>;
   record(command: WorkerLedgerCommand): Promise<{ entry: WorkerLedgerEntry; worker: Worker }>;
   list(workerId: string, limit: number, after?: string): Promise<WorkerLedgerPage>;
+  listForEvent(eventId: string, limit: number, after?: string): Promise<WorkerLedgerPage>;
+  getPayableSummary(): Promise<WorkerPayableSummary>;
 }
 
 export type NewWorkerLedgerEntry = Omit<WorkerLedgerEntry, 'id' | 'createdAt'> & {

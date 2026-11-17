@@ -51,3 +51,14 @@ export interface WorkerLedgerPage {
   entries: WorkerLedgerEntry[];
   nextCursor: string | null;
 }
+
+export interface WorkerPayableSummary {
+  currency: 'INR';
+  workerCount: number;
+  earnedMinor: number;
+  additionsMinor: number;
+  advancesMinor: number;
+  paymentsMinor: number;
+  deductionsMinor: number;
+  pendingMinor: number;
+}

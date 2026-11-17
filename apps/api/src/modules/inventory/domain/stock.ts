@@ -105,3 +105,17 @@ export interface StockMovementPage {
   movements: StockMovement[];
   nextCursor: string | null;
 }
+
+export interface StockTripPage {
+  trips: StockTrip[];
+  nextCursor: string | null;
+}
+
+export interface StockBalanceSummary {
+  balanceCount: number;
+  available: number;
+  reserved: number;
+  outOnEvent: number;
+  damaged: number;
+  missing: number;
+}

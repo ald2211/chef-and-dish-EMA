@@ -73,6 +73,7 @@ const invoiceSchema = new Schema<InvoiceDocument>({
 
 invoiceSchema.index({ finalizationIdempotencyKey: 1 }, { unique: true, sparse: true });
 invoiceSchema.index({ customerId: 1, createdAt: -1 });
+invoiceSchema.index({ eventId: 1, _id: 1 });
 invoiceSchema.index(
   { eventId: 1, 'lines.shortageSource.itemId': 1, 'lines.shortageSource.locationId': 1 },
   { unique: true, partialFilterExpression: { status: 'ISSUED', 'lines.shortageSource.itemId': { $exists: true } } }
@@ -93,6 +94,7 @@ export const InvoiceSequenceModel = model<InvoiceSequenceDocument>('InvoiceSeque
 
 interface InvoicePaymentDocument {
   invoiceId: Types.ObjectId;
+  eventId?: Types.ObjectId;
   idempotencyKey: string;
   amountMinor: number;
   paymentMethod: string;
@@ -103,6 +105,7 @@ interface InvoicePaymentDocument {
 
 const invoicePaymentSchema = new Schema<InvoicePaymentDocument>({
   invoiceId: { type: Schema.Types.ObjectId, required: true, immutable: true },
+  eventId: { type: Schema.Types.ObjectId, immutable: true },
   idempotencyKey: { type: String, required: true, unique: true, immutable: true },
   amountMinor: { type: Number, required: true, min: 1, validate: Number.isSafeInteger, immutable: true },
   paymentMethod: { type: String, required: true, trim: true, uppercase: true, maxlength: 32, immutable: true },
@@ -112,5 +115,6 @@ const invoicePaymentSchema = new Schema<InvoicePaymentDocument>({
 }, { versionKey: false, strict: 'throw' });
 
 invoicePaymentSchema.index({ invoiceId: 1, _id: 1 });
+invoicePaymentSchema.index({ eventId: 1, _id: 1 });
 
 export const InvoicePaymentModel = model<InvoicePaymentDocument>('InvoicePayment', invoicePaymentSchema);

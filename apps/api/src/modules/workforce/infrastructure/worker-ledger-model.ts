@@ -28,6 +28,7 @@ const workerLedgerSchema = new Schema<WorkerLedgerDocument>({
 }, { versionKey: false, strict: 'throw' });
 
 workerLedgerSchema.index({ workerId: 1, _id: 1 });
+workerLedgerSchema.index({ eventId: 1, _id: 1 });
 workerLedgerSchema.index({ relatedEntryId: 1 }, { unique: true, sparse: true });
 
 export const WorkerLedgerModel = model<WorkerLedgerDocument>('WorkerLedgerEntry', workerLedgerSchema);

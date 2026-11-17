@@ -1,6 +1,6 @@
 export const openApiDocument = {
   openapi: '3.1.0',
-  info: { title: 'Chef & Dish API', version: '0.1.0', description: 'API contract; business endpoints will be added in their planned phases.' },
+  info: { title: 'Chef & Dish API', version: '0.1.0', description: 'Protected event operations API for inventory, billing, workforce, and reporting.' },
   servers: [{ url: '/api/v1' }],
   paths: {
     '/me': { get: { summary: 'Get the authenticated Clerk identity', security: [{ bearerAuth: [] }], responses: {
@@ -185,6 +185,29 @@ export const openApiDocument = {
       '409': { description: 'Deduction already decided or idempotency key reused', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
       '503': { description: 'Authentication is not configured', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
     } } },
+    '/reports/overview': { get: { summary: 'Get current operations, stock, invoice, and workforce totals (admin only)', security: [{ bearerAuth: [] }], responses: {
+      '200': { description: 'Operations overview totals', content: { 'application/json': { schema: { type: 'object', required: ['data'], properties: { data: { $ref: '#/components/schemas/OperationsOverview' } } } } } },
+      '400': { description: 'Invalid query', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+      '401': { description: 'Authentication is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+      '403': { description: 'Administrator access is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+      '503': { description: 'Authentication is not configured', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
+    } } },
+    '/reports/events/{eventId}/audit': { get: { summary: 'Get paginated audit records for one event (admin only)', security: [{ bearerAuth: [] }], parameters: [
+      { name: 'eventId', in: 'path', required: true, schema: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' } },
+      { name: 'limit', in: 'query', required: false, schema: { type: 'integer', minimum: 1, maximum: 100, default: 50 } },
+      { name: 'tripAfter', in: 'query', required: false, schema: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' } },
+      { name: 'movementAfter', in: 'query', required: false, schema: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' } },
+      { name: 'invoiceAfter', in: 'query', required: false, schema: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' } },
+      { name: 'paymentAfter', in: 'query', required: false, schema: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' } },
+      { name: 'ledgerAfter', in: 'query', required: false, schema: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' } }
+    ], responses: {
+      '200': { description: 'Event audit pages by source', content: { 'application/json': { schema: { type: 'object', required: ['data'], properties: { data: { $ref: '#/components/schemas/EventAuditReport' } } } } } },
+      '400': { description: 'Invalid event ID or cursor', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+      '401': { description: 'Authentication is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+      '403': { description: 'Administrator access is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+      '404': { description: 'Event not found', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+      '503': { description: 'Authentication is not configured', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
+    } } },
     '/events/{eventId}': { get: { summary: 'Get an event if accessible to the authenticated user', security: [{ bearerAuth: [] }], parameters: [{ name: 'eventId', in: 'path', required: true, schema: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' } }], responses: {
       '200': { description: 'Event returned', content: { 'application/json': { schema: { type: 'object', required: ['data'], properties: { data: { $ref: '#/components/schemas/Event' } } } } } },
       '400': { description: 'Invalid event ID', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
@@ -334,6 +357,11 @@ export const openApiDocument = {
       WorkerLedgerEntry: { type: 'object', required: ['id', 'workerId', 'currency', 'kind', 'amountMinor', 'idempotencyKey', 'reason', 'actorClerkUserId', 'createdAt'], properties: { id: { type: 'string' }, workerId: { type: 'string' }, currency: { type: 'string', const: 'INR' }, kind: { type: 'string', enum: ['EARNING', 'ADDITION', 'ADVANCE', 'PAYMENT', 'DEDUCTION', 'DEDUCTION_APPROVAL', 'DEDUCTION_REJECTION'] }, amountMinor: { type: 'integer', minimum: 0 }, idempotencyKey: { type: 'string' }, reason: { type: 'string' }, actorClerkUserId: { type: 'string' }, eventId: { type: 'string' }, relatedEntryId: { type: 'string' }, createdAt: { type: 'string', format: 'date-time' } } },
       WorkerLedgerPage: { type: 'object', required: ['data', 'pagination'], properties: { data: { type: 'array', items: { $ref: '#/components/schemas/WorkerLedgerEntry' } }, pagination: { type: 'object', required: ['nextCursor'], properties: { nextCursor: { type: ['string', 'null'] } } } } },
       WorkerLedgerResponse: { type: 'object', required: ['data', 'worker'], properties: { data: { $ref: '#/components/schemas/WorkerLedgerEntry' }, worker: { $ref: '#/components/schemas/Worker' } } },
+      OperationsOverview: { type: 'object', required: ['generatedAt', 'events', 'stock', 'invoices', 'workforce'], properties: { generatedAt: { type: 'string', format: 'date-time' }, events: { type: 'object', required: ['count'], properties: { count: { type: 'integer', minimum: 0 } } }, stock: { type: 'object', required: ['balanceCount', 'available', 'reserved', 'outOnEvent', 'damaged', 'missing'], properties: { balanceCount: { type: 'integer', minimum: 0 }, available: { type: 'integer', minimum: 0 }, reserved: { type: 'integer', minimum: 0 }, outOnEvent: { type: 'integer', minimum: 0 }, damaged: { type: 'integer', minimum: 0 }, missing: { type: 'integer', minimum: 0 } } }, invoices: { type: 'object', required: ['currency', 'issuedCount', 'totalMinor', 'paidMinor', 'dueMinor'], properties: { currency: { type: 'string', const: 'INR' }, issuedCount: { type: 'integer', minimum: 0 }, totalMinor: { type: 'integer', minimum: 0 }, paidMinor: { type: 'integer', minimum: 0 }, dueMinor: { type: 'integer', minimum: 0 } } }, workforce: { $ref: '#/components/schemas/WorkerPayableSummary' } } },
+      WorkerPayableSummary: { type: 'object', required: ['currency', 'workerCount', 'earnedMinor', 'additionsMinor', 'advancesMinor', 'paymentsMinor', 'deductionsMinor', 'pendingMinor'], properties: { currency: { type: 'string', const: 'INR' }, workerCount: { type: 'integer', minimum: 0 }, earnedMinor: { type: 'integer', minimum: 0 }, additionsMinor: { type: 'integer', minimum: 0 }, advancesMinor: { type: 'integer', minimum: 0 }, paymentsMinor: { type: 'integer', minimum: 0 }, deductionsMinor: { type: 'integer', minimum: 0 }, pendingMinor: { type: 'integer', minimum: 0 } } },
+      EventAuditReport: { type: 'object', required: ['event', 'stock', 'invoices', 'payments', 'workforceLedger'], properties: { event: { $ref: '#/components/schemas/Event' }, stock: { type: 'object', required: ['trips', 'movements', 'reconciliation'], properties: { trips: { $ref: '#/components/schemas/StockEventTripPage' }, movements: { $ref: '#/components/schemas/StockMovementPage' }, reconciliation: { anyOf: [{ $ref: '#/components/schemas/EventReconciliation' }, { type: 'null' }] } } }, invoices: { $ref: '#/components/schemas/InvoicePage' }, payments: { $ref: '#/components/schemas/InvoicePaymentPage' }, workforceLedger: { $ref: '#/components/schemas/WorkerLedgerPage' } } },
+      StockEventTripPage: { type: 'object', required: ['data', 'pagination'], properties: { data: { type: 'array', items: { $ref: '#/components/schemas/StockEventTrip' } }, pagination: { type: 'object', required: ['nextCursor'], properties: { nextCursor: { type: ['string', 'null'] } } } } },
+      InvoicePage: { type: 'object', required: ['data', 'pagination'], properties: { data: { type: 'array', items: { $ref: '#/components/schemas/Invoice' } }, pagination: { type: 'object', required: ['nextCursor'], properties: { nextCursor: { type: ['string', 'null'] } } } } },
       CreateInvoiceRequest: {
         type: 'object', additionalProperties: false, required: ['customerId', 'taxRateBps', 'lines'],
         properties: {
@@ -376,7 +404,7 @@ export const openApiDocument = {
         }
       },
       InvoicePaymentRequest: { type: 'object', additionalProperties: false, required: ['amountMinor', 'paymentMethod'], properties: { amountMinor: { type: 'integer', minimum: 1 }, paymentMethod: { type: 'string', pattern: '^[A-Z][A-Z0-9_-]{1,31}$' }, reference: { type: 'string', minLength: 1, maxLength: 120 } } },
-      InvoicePayment: { type: 'object', required: ['id', 'invoiceId', 'idempotencyKey', 'amountMinor', 'paymentMethod', 'recordedByClerkUserId', 'createdAt'], properties: { id: { type: 'string' }, invoiceId: { type: 'string' }, idempotencyKey: { type: 'string' }, amountMinor: { type: 'integer', minimum: 1 }, paymentMethod: { type: 'string' }, reference: { type: 'string' }, recordedByClerkUserId: { type: 'string' }, createdAt: { type: 'string', format: 'date-time' } } },
+      InvoicePayment: { type: 'object', required: ['id', 'invoiceId', 'idempotencyKey', 'amountMinor', 'paymentMethod', 'recordedByClerkUserId', 'createdAt'], properties: { id: { type: 'string' }, invoiceId: { type: 'string' }, eventId: { type: 'string' }, idempotencyKey: { type: 'string' }, amountMinor: { type: 'integer', minimum: 1 }, paymentMethod: { type: 'string' }, reference: { type: 'string' }, recordedByClerkUserId: { type: 'string' }, createdAt: { type: 'string', format: 'date-time' } } },
       InvoicePaymentResponse: { type: 'object', required: ['data', 'invoice'], properties: { data: { $ref: '#/components/schemas/InvoicePayment' }, invoice: { $ref: '#/components/schemas/Invoice' } } },
       InvoicePaymentPage: { type: 'object', required: ['data', 'pagination'], properties: { data: { type: 'array', items: { $ref: '#/components/schemas/InvoicePayment' } }, pagination: { type: 'object', required: ['nextCursor'], properties: { nextCursor: { type: ['string', 'null'] } } } } },
       CreateInventoryItemRequest: { type: 'object', additionalProperties: false, required: ['sku', 'name', 'unit'], properties: { sku: { type: 'string', pattern: '^[A-Z0-9][A-Z0-9_-]{0,39}$' }, name: { type: 'string', minLength: 1, maxLength: 160 }, unit: { type: 'string', minLength: 1, maxLength: 40 } } },

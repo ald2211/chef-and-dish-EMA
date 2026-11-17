@@ -3,6 +3,8 @@ import type {
   StockBalancePage,
   StockMovement,
   StockMovementPage,
+  StockTripPage,
+  StockBalanceSummary,
   StockTrip,
   OutstandingStock,
   ReconciliationLine,
@@ -55,6 +57,9 @@ export interface StockUnitOfWork {
     limit: number,
     after?: string
   ): Promise<StockMovementPage>;
+  listTripsForEvent(eventId: string, limit: number, after?: string): Promise<StockTripPage>;
+  listMovementsForEvent(eventId: string, limit: number, after?: string): Promise<StockMovementPage>;
+  getBalanceSummary(): Promise<StockBalanceSummary>;
 }
 
 export class IdempotencyRaceError extends Error {

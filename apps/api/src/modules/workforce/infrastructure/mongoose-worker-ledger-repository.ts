@@ -1,6 +1,7 @@
 import mongoose, { Types } from 'mongoose';
 import { AppError } from '../../../shared/errors/app-error.js';
-import type { Worker, WorkerLedgerEntry, WorkerLedgerPage } from '../domain/worker.js';
+import { decimalToSafeInteger } from '../../../shared/numbers/decimal-to-safe-integer.js';
+import type { Worker, WorkerLedgerEntry, WorkerLedgerPage, WorkerPayableSummary } from '../domain/worker.js';
 import type { WorkerLedgerCommand, WorkerLedgerRepository } from '../application/worker-ledger-repository.js';
 import { WorkerLedgerModel } from './worker-ledger-model.js';
 import { WorkerModel } from './worker-model.js';
@@ -127,12 +128,14 @@ export class MongooseWorkerLedgerRepository implements WorkerLedgerRepository {
         if (!workerRow) throw new AppError(404, 'WORKER_NOT_FOUND', 'Worker not found.');
 
         let relatedEntryId: Types.ObjectId | undefined;
+        let relatedEventId: Types.ObjectId | undefined;
         let amountMinor: number;
         if ('relatedEntryId' in command) {
           relatedEntryId = new Types.ObjectId(command.relatedEntryId);
           const deduction = await WorkerLedgerModel.findOne({ _id: relatedEntryId, workerId: workerObjectId, kind: 'DEDUCTION' })
             .session(session).lean<WorkerLedgerRow>().exec();
           if (!deduction) throw new AppError(404, 'PENDING_DEDUCTION_NOT_FOUND', 'Pending deduction not found.');
+          relatedEventId = deduction.eventId;
           const existingDecision = await WorkerLedgerModel.findOne({ relatedEntryId }).session(session).lean<WorkerLedgerRow>().exec();
           if (existingDecision) throw new AppError(409, 'DEDUCTION_ALREADY_DECIDED', 'This deduction already has a recorded decision.');
           amountMinor = command.kind === 'DEDUCTION_APPROVAL' ? deduction.amountMinor : 0;
@@ -173,7 +176,9 @@ export class MongooseWorkerLedgerRepository implements WorkerLedgerRepository {
           idempotencyKey: command.idempotencyKey,
           reason: command.reason,
           actorClerkUserId: command.actorClerkUserId,
-          ...('eventId' in command && command.eventId ? { eventId: new Types.ObjectId(command.eventId) } : {}),
+          ...('eventId' in command && command.eventId
+            ? { eventId: new Types.ObjectId(command.eventId) }
+            : relatedEventId ? { eventId: relatedEventId } : {}),
           ...(relatedEntryId ? { relatedEntryId } : {}),
           createdAt: new Date()
         }], { session });
@@ -220,5 +225,56 @@ export class MongooseWorkerLedgerRepository implements WorkerLedgerRepository {
     const hasMore = rows.length > limit;
     const entries = rows.slice(0, limit).map(toEntry);
     return { entries, nextCursor: hasMore ? entries.at(-1)?.id ?? null : null };
+  }
+
+  async listForEvent(eventId: string, limit: number, after?: string): Promise<WorkerLedgerPage> {
+    const filter = {
+      eventId: new Types.ObjectId(eventId),
+      ...(after ? { _id: { $gt: new Types.ObjectId(after) } } : {})
+    };
+    const rows = await WorkerLedgerModel.find(filter).sort({ _id: 1 }).limit(limit + 1).lean<WorkerLedgerRow[]>().exec();
+    const hasMore = rows.length > limit;
+    const entries = rows.slice(0, limit).map(toEntry);
+    return { entries, nextCursor: hasMore ? entries.at(-1)?.id ?? null : null };
+  }
+
+  async getPayableSummary(): Promise<WorkerPayableSummary> {
+    const [summary] = await WorkerModel.aggregate<{
+      workerCount: number;
+      earnedMinor: Types.Decimal128;
+      additionsMinor: Types.Decimal128;
+      advancesMinor: Types.Decimal128;
+      paymentsMinor: Types.Decimal128;
+      deductionsMinor: Types.Decimal128;
+    }>([
+      { $group: {
+        _id: null,
+        workerCount: { $sum: 1 },
+        earnedMinor: { $sum: { $toDecimal: '$earnedMinor' } },
+        additionsMinor: { $sum: { $toDecimal: '$additionsMinor' } },
+        advancesMinor: { $sum: { $toDecimal: '$advancesMinor' } },
+        paymentsMinor: { $sum: { $toDecimal: '$paymentsMinor' } },
+        deductionsMinor: { $sum: { $toDecimal: '$deductionsMinor' } }
+      } }
+    ]).exec();
+    const toSafeTotal = (value: Types.Decimal128 | undefined): number =>
+      decimalToSafeInteger(value?.toString(), 'Worker report exceeds the supported range.');
+    const earnedMinor = toSafeTotal(summary?.earnedMinor);
+    const additionsMinor = toSafeTotal(summary?.additionsMinor);
+    const advancesMinor = toSafeTotal(summary?.advancesMinor);
+    const paymentsMinor = toSafeTotal(summary?.paymentsMinor);
+    const deductionsMinor = toSafeTotal(summary?.deductionsMinor);
+    const pendingMinor = Number(BigInt(earnedMinor) + BigInt(additionsMinor) - BigInt(advancesMinor) - BigInt(paymentsMinor) - BigInt(deductionsMinor));
+    if (!Number.isSafeInteger(pendingMinor) || pendingMinor < 0) throw new Error('Worker report balance invariant is invalid.');
+    return {
+      currency: 'INR',
+      workerCount: summary?.workerCount ?? 0,
+      earnedMinor,
+      additionsMinor,
+      advancesMinor,
+      paymentsMinor,
+      deductionsMinor,
+      pendingMinor
+    };
   }
 }

@@ -1,4 +1,4 @@
-import type { Invoice, InvoicePayment, NewInvoice, PaymentPage } from '../domain/invoice.js';
+import type { Invoice, InvoiceFinancialSummary, InvoicePage, InvoicePayment, NewInvoice, PaymentPage } from '../domain/invoice.js';
 
 export interface NewInvoicePayment {
   invoiceId: string;
@@ -17,4 +17,7 @@ export interface InvoiceRepository {
   findPaymentByIdempotencyKey(key: string): Promise<InvoicePayment | null>;
   recordPayment(payment: NewInvoicePayment): Promise<{ payment: InvoicePayment; invoice: Invoice }>;
   listPayments(invoiceId: string, limit: number, after?: string): Promise<PaymentPage>;
+  listPaymentsForEvent(eventId: string, limit: number, after?: string): Promise<PaymentPage>;
+  listForEvent(eventId: string, limit: number, after?: string): Promise<InvoicePage>;
+  getFinancialSummary(): Promise<InvoiceFinancialSummary>;
 }

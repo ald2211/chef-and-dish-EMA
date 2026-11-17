@@ -1,12 +1,15 @@
 import mongoose, { Types } from 'mongoose';
 import { AppError } from '../../../shared/errors/app-error.js';
+import { decimalToSafeInteger } from '../../../shared/numbers/decimal-to-safe-integer.js';
 import type {
   StockBalance,
   StockBalancePage,
   StockMovement,
   StockMovementPage,
   StockTrip,
-  StockReconciliation
+  StockReconciliation,
+  StockTripPage,
+  StockBalanceSummary
 } from '../domain/stock.js';
 import {
   IdempotencyRaceError,
@@ -572,5 +575,58 @@ export class MongooseStockUnitOfWork implements StockUnitOfWork {
     const hasMore = rows.length > limit;
     const movements = rows.slice(0, limit).map(toMovement);
     return { movements, nextCursor: hasMore ? (movements.at(-1)?.id ?? null) : null };
+  }
+
+  async listTripsForEvent(eventId: string, limit: number, after?: string): Promise<StockTripPage> {
+    const filter = {
+      eventId: new Types.ObjectId(eventId),
+      ...(after ? { _id: { $gt: new Types.ObjectId(after) } } : {})
+    };
+    const rows = await StockTripModel.find(filter).sort({ _id: 1 }).limit(limit + 1).lean<TripRow[]>().exec();
+    const hasMore = rows.length > limit;
+    const trips = rows.slice(0, limit).map(toTrip);
+    return { trips, nextCursor: hasMore ? trips.at(-1)?.id ?? null : null };
+  }
+
+  async listMovementsForEvent(eventId: string, limit: number, after?: string): Promise<StockMovementPage> {
+    const filter = {
+      eventId: new Types.ObjectId(eventId),
+      ...(after ? { _id: { $gt: new Types.ObjectId(after) } } : {})
+    };
+    const rows = await StockMovementModel.find(filter).sort({ _id: 1 }).limit(limit + 1).lean<MovementRow[]>().exec();
+    const hasMore = rows.length > limit;
+    const movements = rows.slice(0, limit).map(toMovement);
+    return { movements, nextCursor: hasMore ? movements.at(-1)?.id ?? null : null };
+  }
+
+  async getBalanceSummary(): Promise<StockBalanceSummary> {
+    const [summary] = await StockBalanceModel.aggregate<{
+      balanceCount: number;
+      available: Types.Decimal128;
+      reserved: Types.Decimal128;
+      outOnEvent: Types.Decimal128;
+      damaged: Types.Decimal128;
+      missing: Types.Decimal128;
+    }>([
+      { $group: {
+        _id: null,
+        balanceCount: { $sum: 1 },
+        available: { $sum: { $toDecimal: '$available' } },
+        reserved: { $sum: { $toDecimal: '$reserved' } },
+        outOnEvent: { $sum: { $toDecimal: '$outOnEvent' } },
+        damaged: { $sum: { $toDecimal: '$damaged' } },
+        missing: { $sum: { $toDecimal: '$missing' } }
+      } }
+    ]).exec();
+    const toSafeTotal = (value: Types.Decimal128 | undefined): number =>
+      decimalToSafeInteger(value?.toString(), 'Stock balance report exceeds the supported range.');
+    return {
+      balanceCount: summary?.balanceCount ?? 0,
+      available: toSafeTotal(summary?.available),
+      reserved: toSafeTotal(summary?.reserved),
+      outOnEvent: toSafeTotal(summary?.outOnEvent),
+      damaged: toSafeTotal(summary?.damaged),
+      missing: toSafeTotal(summary?.missing)
+    };
   }
 }

@@ -5,4 +5,5 @@ export interface EventRepository {
   listForActor(role: 'ADMIN' | 'DRIVER', clerkUserId: string): Promise<EventRecord[]>;
   findAccessibleById(id: string, role: 'ADMIN' | 'DRIVER', clerkUserId: string): Promise<EventRecord | null>;
   assignDriver(id: string, clerkUserId: string): Promise<EventRecord | null>;
+  countAll(): Promise<number>;
 }

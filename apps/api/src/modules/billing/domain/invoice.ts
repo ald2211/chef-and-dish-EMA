@@ -48,6 +48,7 @@ export interface NewInvoice {
 export interface InvoicePayment {
   id: string;
   invoiceId: string;
+  eventId?: string;
   idempotencyKey: string;
   amountMinor: number;
   paymentMethod: string;
@@ -59,4 +60,17 @@ export interface InvoicePayment {
 export interface PaymentPage {
   payments: InvoicePayment[];
   nextCursor: string | null;
+}
+
+export interface InvoicePage {
+  invoices: Invoice[];
+  nextCursor: string | null;
+}
+
+export interface InvoiceFinancialSummary {
+  currency: 'INR';
+  issuedCount: number;
+  totalMinor: number;
+  paidMinor: number;
+  dueMinor: number;
 }

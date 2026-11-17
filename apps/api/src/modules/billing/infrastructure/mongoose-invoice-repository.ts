@@ -1,6 +1,7 @@
 import mongoose, { Types } from 'mongoose';
 import { AppError } from '../../../shared/errors/app-error.js';
-import type { Invoice, NewInvoice } from '../domain/invoice.js';
+import { decimalToSafeInteger } from '../../../shared/numbers/decimal-to-safe-integer.js';
+import type { Invoice, InvoiceFinancialSummary, InvoicePage, NewInvoice } from '../domain/invoice.js';
 import type { InvoicePayment, PaymentPage } from '../domain/invoice.js';
 import type { InvoiceRepository, NewInvoicePayment } from '../application/invoice-repository.js';
 import { InvoiceModel, InvoicePaymentModel, InvoiceSequenceModel } from './invoice-model.js';
@@ -37,6 +38,7 @@ interface InvoiceRow {
 interface PaymentRow {
   _id: Types.ObjectId;
   invoiceId: Types.ObjectId;
+  eventId?: Types.ObjectId;
   idempotencyKey: string;
   amountMinor: number;
   paymentMethod: string;
@@ -87,6 +89,7 @@ function toPayment(row: PaymentRow): InvoicePayment {
   return {
     id: row._id.toHexString(),
     invoiceId: row.invoiceId.toHexString(),
+    ...(row.eventId ? { eventId: row.eventId.toHexString() } : {}),
     idempotencyKey: row.idempotencyKey,
     amountMinor: row.amountMinor,
     paymentMethod: row.paymentMethod,
@@ -190,6 +193,7 @@ export class MongooseInvoiceRepository implements InvoiceRepository {
 
         const [paymentRow] = await InvoicePaymentModel.create([{
           invoiceId: invoice._id,
+          ...(invoice.eventId ? { eventId: invoice.eventId } : {}),
           idempotencyKey: payment.idempotencyKey,
           amountMinor: payment.amountMinor,
           paymentMethod: payment.paymentMethod,
@@ -202,6 +206,7 @@ export class MongooseInvoiceRepository implements InvoiceRepository {
           payment: toPayment({
             _id: paymentRow._id,
             invoiceId: paymentRow.invoiceId,
+            ...(paymentRow.eventId ? { eventId: paymentRow.eventId } : {}),
             idempotencyKey: paymentRow.idempotencyKey,
             amountMinor: paymentRow.amountMinor,
             paymentMethod: paymentRow.paymentMethod,
@@ -228,6 +233,55 @@ export class MongooseInvoiceRepository implements InvoiceRepository {
     const hasMore = rows.length > limit;
     const payments = rows.slice(0, limit).map(toPayment);
     return { payments, nextCursor: hasMore ? payments.at(-1)?.id ?? null : null };
+  }
+
+  async listPaymentsForEvent(eventId: string, limit: number, after?: string): Promise<PaymentPage> {
+    const filter = {
+      eventId: new Types.ObjectId(eventId),
+      ...(after ? { _id: { $gt: new Types.ObjectId(after) } } : {})
+    };
+    const rows = await InvoicePaymentModel.find(filter).sort({ _id: 1 }).limit(limit + 1).lean<PaymentRow[]>().exec();
+    const hasMore = rows.length > limit;
+    const payments = rows.slice(0, limit).map(toPayment);
+    return { payments, nextCursor: hasMore ? payments.at(-1)?.id ?? null : null };
+  }
+
+  async listForEvent(eventId: string, limit: number, after?: string): Promise<InvoicePage> {
+    const filter = {
+      eventId: new Types.ObjectId(eventId),
+      ...(after ? { _id: { $gt: new Types.ObjectId(after) } } : {})
+    };
+    const rows = await InvoiceModel.find(filter).sort({ _id: 1 }).limit(limit + 1).lean<InvoiceRow[]>().exec();
+    const hasMore = rows.length > limit;
+    const invoices = rows.slice(0, limit).map(toInvoice);
+    return { invoices, nextCursor: hasMore ? invoices.at(-1)?.id ?? null : null };
+  }
+
+  async getFinancialSummary(): Promise<InvoiceFinancialSummary> {
+    const [summary] = await InvoiceModel.aggregate<{
+      issuedCount: number;
+      totalMinor: Types.Decimal128;
+      paidMinor: Types.Decimal128;
+    }>([
+      { $match: { status: 'ISSUED' } },
+      { $group: {
+        _id: null,
+        issuedCount: { $sum: 1 },
+        totalMinor: { $sum: { $toDecimal: '$totalMinor' } },
+        paidMinor: { $sum: { $toDecimal: { $ifNull: ['$paidMinor', 0] } } }
+      } }
+    ]).exec();
+    const toSafeTotal = (value: Types.Decimal128 | undefined): number =>
+      decimalToSafeInteger(value?.toString(), 'Invoice report exceeds the supported range.');
+    const totalMinor = toSafeTotal(summary?.totalMinor);
+    const paidMinor = toSafeTotal(summary?.paidMinor);
+    return {
+      currency: 'INR',
+      issuedCount: summary?.issuedCount ?? 0,
+      totalMinor,
+      paidMinor,
+      dueMinor: totalMinor - paidMinor
+    };
   }
 
   async issue(id: string, key: string, actorClerkUserId: string): Promise<Invoice> {

@@ -99,6 +99,11 @@
 - Earnings are manually entered per event in INR paise. Additions, advances, worker payments, and pending deductions are ledger entries; deductions require an explicit approval or rejection entry.
 - Balance totals are updated with immutable ledger entries in MongoDB transactions. Advances, payments, and approved deductions cannot exceed the current payable balance; all writes require idempotency keys.
 - Added worker and ledger OpenAPI contracts and indexes for idempotency and single deduction decisions. API typecheck, lint, OpenAPI validation, and diff whitespace checks passed; tests were not run.
-- Next: reporting and audit views over the recorded event, inventory, invoice, payment, and workforce records.
-- User chose manually recorded per-event earnings, INR, and explicit deduction approval (`docs/decisions/0002-worker-ledger-policy.md`).
-- Next: workforce worker records and earnings ledger.
+
+## Phase 12 — Reporting and audit views
+
+- Added an admin operations overview with event count, current stock totals, issued invoice/paid/due totals, and worker payable totals.
+- Added an event audit endpoint with independent bounded cursors for stock trips, stock movements, invoices, payments, and workforce ledger entries, plus reconciliation details.
+- Reports use existing modules' application repositories and bounded aggregate/page queries. Added indexes for event-based report lookups; report values retain explicit INR where monetary.
+- API typecheck, lint, OpenAPI validation, and diff whitespace checks passed; tests were not run.
+- Next: add user-facing web flows for the implemented admin and driver operations.

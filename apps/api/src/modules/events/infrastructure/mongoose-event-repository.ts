@@ -55,4 +55,8 @@ export class MongooseEventRepository implements EventRepository {
     ).lean<EventRow>().exec();
     return row ? toRecord(row) : null;
   }
+
+  countAll(): Promise<number> {
+    return EventModel.countDocuments({}).exec();
+  }
 }
