@@ -113,5 +113,6 @@
 - Replaced the placeholder page with a Clerk-backed role gate using the server-resolved `/me` identity. Added an admin overview with event creation, driver assignment, and paginated event audit sections for stock, billing, payments, reconciliation, and workforce activity.
 - Added a driver trip form for assigned events with multiple item lines, LOAD/UNLOAD selection, original-load-location return guidance, and an idempotency key retained for retries. API responses are validated with Zod and successful writes invalidate or refresh relevant TanStack Query data.
 - Added responsive workspace styling without new dependencies. The API remains authoritative for role and event authorization.
-- Verification: web typecheck passed; lint passed after removing one unused import; production build completed with Vite's existing dependency-comment and large-chunk warnings. Tests were not run.
-- Next: extend the admin web flows for inventory adjustments, reconciliation, customers/invoices/payments, and workforce ledger operations.
+- Added the next admin slice for idempotent stock adjustments and event reconciliation. Reconciliation reads authoritative per-event outstanding item/location quantities from a new admin-only API endpoint and lets admins allocate each quantity to damaged or confirmed missing; the transactional write still validates the allocation against current stock.
+- Updated OpenAPI for the outstanding stock endpoint. API and web typechecks/lint passed; OpenAPI validation passed; web production build completed with dependency-comment and large-chunk warnings. Tests were not run.
+- Next: add admin customer, invoice, payment, and workforce ledger flows.

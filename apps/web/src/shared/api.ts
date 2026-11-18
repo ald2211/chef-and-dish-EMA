@@ -93,7 +93,7 @@ export const eventAuditResponseSchema = z.object({
     event: eventSchema,
     stock: z.object({
       trips: z.object({
-        data: z.array(z.object({ id: z.string(), operation: z.enum(['LOAD', 'UNLOAD']), createdAt: z.string(), lines: z.array(z.object({ itemId: z.string(), quantity: z.number() })) })),
+        data: z.array(z.object({ id: z.string(), operation: z.enum(['LOAD', 'UNLOAD']), eventId: z.string(), locationId: z.string(), createdAt: z.string(), lines: z.array(z.object({ itemId: z.string(), quantity: z.number() })) })),
         pagination: paginationSchema
       }),
       movements: z.object({

@@ -225,6 +225,15 @@ inventoryRouter.post('/unload-trips', async (request, response) => {
   response.status(result.replayed ? 200 : 201).json({ data: result.trip });
 });
 
+inventoryRouter.get('/events/:eventId/outstanding', async (request, response) => {
+  const actor = await authenticatedUser(request);
+  requireAdmin(actor);
+  const eventId = eventIdSchema.parse(request.params.eventId);
+  await getEvent(eventId, actor.role, actor.clerkUserId, events);
+  const outstanding = await stockUnitOfWork.listOutstandingForEvent(eventId);
+  response.status(200).json({ data: outstanding });
+});
+
 inventoryRouter.post('/events/:eventId/reconciliation', async (request, response) => {
   const actor = await authenticatedUser(request);
   requireAdmin(actor);

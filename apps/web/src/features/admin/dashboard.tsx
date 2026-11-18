@@ -3,6 +3,7 @@ import { useAuth } from '@clerk/react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
 import { apiRequest, apiRequestNoContent, eventAuditResponseSchema, eventsResponseSchema, overviewResponseSchema } from '../../shared/api.js';
+import { AdminInventory } from './inventory.js';
 
 function requireToken(token: string | null): string {
   if (!token) throw new Error('Your session expired. Please sign in again.');
@@ -144,6 +145,7 @@ export function AdminDashboard() {
         <div className="audit-card"><h3>Reconciliation</h3>{audit.stock.reconciliation ? <p>{audit.stock.reconciliation.lines.length} item/location allocations · {dateTime(audit.stock.reconciliation.createdAt)}</p> : <p className="muted">Not finalized</p>}</div>
       </div>}
     </section>
+    <AdminInventory events={events} />
   </div>;
 }
 

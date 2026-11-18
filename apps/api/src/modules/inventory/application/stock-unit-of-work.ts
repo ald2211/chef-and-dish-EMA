@@ -50,6 +50,7 @@ export interface StockUnitOfWork {
   findTrip(operation: 'LOAD' | 'UNLOAD', idempotencyKey: string): Promise<StockTrip | null>;
   findReconciliation(idempotencyKey: string): Promise<StockReconciliation | null>;
   findReconciliationByEvent(eventId: string): Promise<StockReconciliation | null>;
+  listOutstandingForEvent(eventId: string): Promise<OutstandingStock[]>;
   listBalances(locationId: string, limit: number, after?: string): Promise<StockBalancePage>;
   listMovements(
     locationId: string,

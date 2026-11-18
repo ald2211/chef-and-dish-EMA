@@ -9,7 +9,8 @@ import type {
   StockTrip,
   StockReconciliation,
   StockTripPage,
-  StockBalanceSummary
+  StockBalanceSummary,
+  OutstandingStock
 } from '../domain/stock.js';
 import {
   IdempotencyRaceError,
@@ -539,6 +540,18 @@ export class MongooseStockUnitOfWork implements StockUnitOfWork {
       .lean<ReconciliationRow>()
       .exec();
     return row ? toReconciliation(row) : null;
+  }
+
+  async listOutstandingForEvent(eventId: string): Promise<OutstandingStock[]> {
+    const rows = await EventOutstandingModel.find({ eventId: new Types.ObjectId(eventId), quantity: { $gt: 0 } })
+      .sort({ _id: 1 })
+      .lean<OutstandingRow[]>()
+      .exec();
+    return rows.map((row) => ({
+      itemId: row.itemId.toHexString(),
+      locationId: row.locationId.toHexString(),
+      quantity: row.quantity
+    }));
   }
 
   async listBalances(locationId: string, limit: number, after?: string): Promise<StockBalancePage> {
