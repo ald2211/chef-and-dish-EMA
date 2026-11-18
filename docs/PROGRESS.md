@@ -121,4 +121,10 @@
 - Added role-aware workspace navigation for overview, inventory, billing, workforce, and driver trips so admin screens are separated instead of stacked into one long page. Kept navigation available as a horizontal scroll row on narrow screens and added responsive layouts for worker summaries and ledger decisions.
 - Added baseline Cloudflare Pages response headers and deployment documentation for static build output, environment variables, Node API hosting, health checks, CSP, MongoDB transactions, and release checks. API port selection now honors the managed host's `PORT` when `API_PORT` is not set.
 - Deployment remains unconfigured pending a production API host, Clerk domain, and production API origin. CSP must be finalized and checked against those actual origins before launch.
-- Next: verify the selected deployment providers and production configuration once those hosts/domains are chosen; then run critical end-to-end journeys against a production-like environment.
+
+## Phase 14 — Local verification baseline
+
+- Added unit coverage for event reconciliation: exact per-item/location allocation, incomplete and mismatched quantities, movement records, idempotent replay, and changed requests reusing a key.
+- Verification: workspace `pnpm test` passed (3 API test files, 5 tests; no web test files). API typecheck, lint, and diff whitespace checks passed.
+- Authenticated end-to-end tests remain unrun. The web has no browser test harness, the API has no HTTP integration harness, and the local Docker daemon is unavailable. A root `.env` contains credentials, but the database target cannot be confirmed as an isolated test database; no write journey was run against it.
+- Next: establish an isolated local/test MongoDB and Clerk test identity, then add/run API and browser journey coverage. Production deployment can remain deferred.
