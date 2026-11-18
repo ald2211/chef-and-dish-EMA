@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
 import { apiRequest, apiRequestNoContent, eventAuditResponseSchema, eventsResponseSchema, overviewResponseSchema } from '../../shared/api.js';
 import { AdminInventory } from './inventory.js';
+import { AdminBilling } from './billing.js';
 
 function requireToken(token: string | null): string {
   if (!token) throw new Error('Your session expired. Please sign in again.');
@@ -146,6 +147,7 @@ export function AdminDashboard() {
       </div>}
     </section>
     <AdminInventory events={events} />
+    <AdminBilling events={events} />
   </div>;
 }
 

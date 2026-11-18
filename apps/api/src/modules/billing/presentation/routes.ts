@@ -67,6 +67,14 @@ function requireAdmin(user: IdentityUser): void {
   if (user.role !== 'ADMIN') throw new AppError(403, 'ADMIN_REQUIRED', 'Administrator access is required.');
 }
 
+billingRouter.get('/', async (request, response) => {
+  const actor = await authenticatedUser(request);
+  requireAdmin(actor);
+  const query = paymentListQuerySchema.parse(request.query);
+  const page = await invoices.listAll(query.limit, query.after);
+  response.status(200).json({ data: page.invoices, pagination: { nextCursor: page.nextCursor } });
+});
+
 billingRouter.post('/', async (request, response) => {
   const actor = await authenticatedUser(request);
   requireAdmin(actor);

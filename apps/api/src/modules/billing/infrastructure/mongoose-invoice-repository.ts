@@ -235,6 +235,14 @@ export class MongooseInvoiceRepository implements InvoiceRepository {
     return { payments, nextCursor: hasMore ? payments.at(-1)?.id ?? null : null };
   }
 
+  async listAll(limit: number, after?: string): Promise<InvoicePage> {
+    const filter = after ? { _id: { $gt: new Types.ObjectId(after) } } : {};
+    const rows = await InvoiceModel.find(filter).sort({ _id: 1 }).limit(limit + 1).lean<InvoiceRow[]>().exec();
+    const hasMore = rows.length > limit;
+    const invoices = rows.slice(0, limit).map(toInvoice);
+    return { invoices, nextCursor: hasMore ? invoices.at(-1)?.id ?? null : null };
+  }
+
   async listPaymentsForEvent(eventId: string, limit: number, after?: string): Promise<PaymentPage> {
     const filter = {
       eventId: new Types.ObjectId(eventId),

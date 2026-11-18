@@ -115,4 +115,6 @@
 - Added responsive workspace styling without new dependencies. The API remains authoritative for role and event authorization.
 - Added the next admin slice for idempotent stock adjustments and event reconciliation. Reconciliation reads authoritative per-event outstanding item/location quantities from a new admin-only API endpoint and lets admins allocate each quantity to damaged or confirmed missing; the transactional write still validates the allocation against current stock.
 - Updated OpenAPI for the outstanding stock endpoint. API and web typechecks/lint passed; OpenAPI validation passed; web production build completed with dependency-comment and large-chunk warnings. Tests were not run.
-- Next: add admin customer, invoice, payment, and workforce ledger flows.
+- Added customer creation and an admin invoice register with bounded pagination. Admins can create INR drafts with line discounts/tax, optionally add confirmed missing-stock charges for a selected event, issue yearly-numbered invoices, and record idempotent partial or full payments with payment history.
+- Added a bounded admin invoice-list endpoint and documented its request and response in OpenAPI. Customer, invoice, issue, and payment writes use the existing API authorization and monetary validation rules.
+- Next: add workforce ledger management screens.
