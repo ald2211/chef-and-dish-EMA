@@ -67,6 +67,7 @@ input::placeholder { color: #abb4ac; }
 .driver-search-results small { color: #65736b; }
 .driver-assignment-form { width: min(560px, 60%); align-items: end; flex-wrap: wrap; }
 .driver-picker-search, .driver-picker-select { display: grid; gap: 6px; flex: 1 1 190px; color: #34423a; font-size: 12px; font-weight: 600; }
+.driver-status { align-self: center; border-radius: 99px; padding: 5px 10px; background: #e9f3e5; color: #365a3a; font-size: 11px; font-weight: 700; }
 .event-picker { width: min(330px, 50%); }
 .audit-panel { min-width: 0; }
 .audit-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }

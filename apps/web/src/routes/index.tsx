@@ -32,6 +32,7 @@ function HomePage() {
   const role = identityQuery.data?.data.role;
   const adminNavigation: Array<{ id: AdminSection; label: string }> = [
     { id: 'overview', label: 'Operations overview' },
+    { id: 'drivers', label: 'Drivers' },
     { id: 'inventory', label: 'Inventory & reconciliation' },
     { id: 'billing', label: 'Customers & billing' },
     { id: 'workforce', label: 'Workforce ledger' }

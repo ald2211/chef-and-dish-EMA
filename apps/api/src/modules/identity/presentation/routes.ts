@@ -97,6 +97,67 @@ identityRouter.post('/drivers/invitations', async (request, response, next) => {
   response.status(201).json({ data: { id: invitation.id, emailAddress: invitation.emailAddress, status: invitation.status } });
 });
 
+identityRouter.get('/drivers/invitations', async (request, response, next) => {
+  if (!env.clerkConfigured) {
+    next(new AppError(503, 'AUTH_NOT_CONFIGURED', 'Authentication is not configured.'));
+    return;
+  }
+  const { userId } = getAuth(request);
+  if (!userId) {
+    next(new AppError(401, 'UNAUTHENTICATED', 'Authentication is required.'));
+    return;
+  }
+  const actor = await resolveIdentity(userId, env.initialAdminClerkUserIds, users);
+  if (actor.role !== 'ADMIN') {
+    next(new AppError(403, 'ADMIN_REQUIRED', 'Administrator access is required.'));
+    return;
+  }
+
+  const result = await clerkClient.invitations.getInvitationList({ status: 'pending', limit: 100 });
+  const invitations = result.data.flatMap((invitation) => {
+    const metadata = driverInvitationMetadataSchema.safeParse(invitation.publicMetadata);
+    if (!metadata.success) return [];
+    return [{
+      id: invitation.id,
+      emailAddress: invitation.emailAddress,
+      displayName: metadata.data.chefAndDishDriver.displayName,
+      status: invitation.status
+    }];
+  });
+  response.status(200).json({ data: invitations });
+});
+
+identityRouter.post('/drivers/invitations/:invitationId/revoke', async (request, response, next) => {
+  if (!env.clerkConfigured) {
+    next(new AppError(503, 'AUTH_NOT_CONFIGURED', 'Authentication is not configured.'));
+    return;
+  }
+  const { userId } = getAuth(request);
+  if (!userId) {
+    next(new AppError(401, 'UNAUTHENTICATED', 'Authentication is required.'));
+    return;
+  }
+  const actor = await resolveIdentity(userId, env.initialAdminClerkUserIds, users);
+  if (actor.role !== 'ADMIN') {
+    next(new AppError(403, 'ADMIN_REQUIRED', 'Administrator access is required.'));
+    return;
+  }
+  const invitationId = z.string().regex(/^inv_[A-Za-z0-9]+$/).safeParse(request.params.invitationId);
+  if (!invitationId.success) {
+    next(new AppError(400, 'VALIDATION_ERROR', 'Invitation ID is invalid.'));
+    return;
+  }
+  const matches = await clerkClient.invitations.getInvitationList({ query: invitationId.data, limit: 20 });
+  const invitation = matches.data.find((candidate) => candidate.id === invitationId.data);
+  const metadata = driverInvitationMetadataSchema.safeParse(invitation?.publicMetadata);
+  if (!invitation || !metadata.success || invitation.status !== 'pending') {
+    next(new AppError(404, 'DRIVER_INVITATION_NOT_FOUND', 'Pending driver invitation not found.'));
+    return;
+  }
+  await clerkClient.invitations.revokeInvitation(invitation.id);
+  response.status(204).end();
+});
+
 identityRouter.post('/drivers', async (request, response, next) => {
   if (!env.clerkConfigured) {
     next(new AppError(503, 'AUTH_NOT_CONFIGURED', 'Authentication is not configured.'));

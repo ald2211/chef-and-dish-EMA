@@ -121,6 +121,7 @@
 - Added role-aware workspace navigation for overview, inventory, billing, workforce, and driver trips so admin screens are separated instead of stacked into one long page. Kept navigation available as a horizontal scroll row on narrow screens and added responsive layouts for worker summaries and ledger decisions.
 - Fixed event driver assignment usability: admins can invite new drivers by name/email or search existing Clerk accounts, then search/select registered drivers per event. Driver identity details are kept on the app user record; an invited user is provisioned as DRIVER after accepting and signing in with the invited, verified email. Assigning by arbitrary typed Clerk ID is removed.
 - Added admin-only driver invitation/search/list contracts and bounded results. API/web typecheck and lint plus OpenAPI validation passed; tests were not run.
+- Added a dedicated Drivers admin page with active roster, invite creation, existing Clerk account approval, pending invitations, and invitation revocation. Workers remain operational payroll records without Clerk login accounts.
 - Added baseline Cloudflare Pages response headers and deployment documentation for static build output, environment variables, Node API hosting, health checks, CSP, MongoDB transactions, and release checks. API port selection now honors the managed host's `PORT` when `API_PORT` is not set.
 - Deployment remains unconfigured pending a production API host, Clerk domain, and production API origin. CSP must be finalized and checked against those actual origins before launch.
 

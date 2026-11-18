@@ -6,6 +6,7 @@ import { apiRequest, apiRequestNoContent, eventAuditResponseSchema, eventsRespon
 import { AdminInventory } from './inventory.js';
 import { AdminBilling } from './billing.js';
 import { AdminWorkforce } from './workforce.js';
+import { AdminDrivers } from './drivers.js';
 
 function requireToken(token: string | null): string {
   if (!token) throw new Error('Your session expired. Please sign in again.');
@@ -14,11 +15,9 @@ function requireToken(token: string | null): string {
 
 const createEventSchema = z.object({ name: z.string().trim().min(1).max(160), startsAt: z.string().datetime(), location: z.string().trim().min(1).max(240) }).strict();
 const assignmentSchema = z.object({ clerkUserId: z.string().regex(/^user_[A-Za-z0-9]+$/) }).strict();
-const inviteDriverSchema = z.object({ displayName: z.string().trim().min(1).max(160), emailAddress: z.string().trim().email().max(254) }).strict();
 const eventFormSchema = z.object({ name: z.string().trim().min(1).max(160), startsAt: z.string().min(1), location: z.string().trim().min(1).max(240) });
 const driverAccountSchema = z.object({ clerkUserId: z.string(), displayName: z.string(), emailAddress: z.string().nullable() });
 const driversResponseSchema = z.object({ data: z.array(driverAccountSchema) });
-const driverSearchResponseSchema = driversResponseSchema;
 
 function money(minor: number): string {
   return new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' }).format(minor / 100);
@@ -28,7 +27,7 @@ function dateTime(value: string): string {
   return new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value));
 }
 
-export type AdminSection = 'overview' | 'inventory' | 'billing' | 'workforce';
+export type AdminSection = 'overview' | 'drivers' | 'inventory' | 'billing' | 'workforce';
 
 export function AdminDashboard({ section }: { section: AdminSection }) {
   const { getToken } = useAuth();
@@ -36,10 +35,6 @@ export function AdminDashboard({ section }: { section: AdminSection }) {
   const [selectedEventId, setSelectedEventId] = useState('');
   const [cursors, setCursors] = useState({ tripAfter: '', movementAfter: '', invoiceAfter: '', paymentAfter: '', ledgerAfter: '' });
   const [message, setMessage] = useState('');
-  const [driverMessage, setDriverMessage] = useState('');
-  const [driverSearchText, setDriverSearchText] = useState('');
-  const [inviteName, setInviteName] = useState('');
-  const [inviteEmail, setInviteEmail] = useState('');
 
   const overviewQuery = useQuery({
     queryKey: ['reports', 'overview'],
@@ -51,15 +46,8 @@ export function AdminDashboard({ section }: { section: AdminSection }) {
   });
   const driversQuery = useQuery({
     queryKey: ['drivers'],
+    enabled: section === 'overview',
     queryFn: async () => apiRequest('/drivers', requireToken(await getToken()), driversResponseSchema)
-  });
-  const clerkDriverSearchQuery = useQuery({
-    queryKey: ['driver-search', driverSearchText.trim()],
-    enabled: driverSearchText.trim().length >= 2,
-    queryFn: async () => {
-      const params = new URLSearchParams({ query: driverSearchText.trim() });
-      return apiRequest(`/drivers/search?${params}`, requireToken(await getToken()), driverSearchResponseSchema);
-    }
   });
   const auditQuery = useQuery({
     queryKey: ['reports', 'event-audit', selectedEventId, cursors],
@@ -91,36 +79,6 @@ export function AdminDashboard({ section }: { section: AdminSection }) {
       await queryClient.invalidateQueries({ queryKey: ['events'] });
     }
   });
-  const addDriver = useMutation({
-    mutationFn: async (clerkUserId: string) => {
-      const body = assignmentSchema.parse({ clerkUserId });
-      return apiRequest('/drivers', requireToken(await getToken()), z.object({ data: driverAccountSchema.extend({ role: z.literal('DRIVER') }) }), {
-        method: 'POST', body: JSON.stringify(body)
-      });
-    },
-    onSuccess: async (result) => {
-      setDriverMessage(`${result.data.displayName} added as a driver.`);
-      setDriverSearchText('');
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ['drivers'] }),
-        queryClient.invalidateQueries({ queryKey: ['driver-search'] })
-      ]);
-    }
-  });
-  const inviteDriver = useMutation({
-    mutationFn: async (body: z.infer<typeof inviteDriverSchema>) => {
-      const parsed = inviteDriverSchema.parse(body);
-      return apiRequest('/drivers/invitations', requireToken(await getToken()), z.object({ data: z.object({ id: z.string(), emailAddress: z.string(), status: z.string() }) }), {
-        method: 'POST', body: JSON.stringify(parsed)
-      });
-    },
-    onSuccess: async (result) => {
-      setDriverMessage(`Invitation sent to ${result.data.emailAddress}. They will appear in the driver list after accepting and signing in.`);
-      setInviteName('');
-      setInviteEmail('');
-    }
-  });
-
   function submitEvent(formData: FormData) {
     setMessage('');
     const parsed = eventFormSchema.safeParse({
@@ -175,32 +133,6 @@ export function AdminDashboard({ section }: { section: AdminSection }) {
     </section>
 
     <section className="panel">
-      <div className="panel-heading"><div><p className="eyebrow">DRIVER ACCESS</p><h2>Invite a new driver</h2><p className="muted">Enter their name and email. Clerk sends the invitation; the driver sets up their own sign-in.</p></div></div>
-      <form className="form-grid driver-invite-form" onSubmit={(event) => { event.preventDefault(); const parsed = inviteDriverSchema.safeParse({ displayName: inviteName, emailAddress: inviteEmail }); if (parsed.success) inviteDriver.mutate(parsed.data); }}>
-        <label>Driver name<input value={inviteName} onChange={(event) => setInviteName(event.target.value)} maxLength={160} required placeholder="Driver name" /></label>
-        <label>Email address<input type="email" value={inviteEmail} onChange={(event) => setInviteEmail(event.target.value)} maxLength={254} required placeholder="driver@example.com" /></label>
-        <button className="button" type="submit" disabled={inviteDriver.isPending}>{inviteDriver.isPending ? 'Sending invitation...' : 'Send invitation'}</button>
-      </form>
-      {inviteDriver.isError && <p className="error-message">{inviteDriver.error.message}</p>}
-      {driverMessage && <p className="success-message" role="status">{driverMessage}</p>}
-    </section>
-
-    <section className="panel">
-      <div className="panel-heading"><div><p className="eyebrow">EXISTING CLERK USER</p><h2>Add an existing account</h2><p className="muted">If the driver already has a Clerk account, search by name or email and add that account instead.</p></div></div>
-      <label className="driver-search-label">Search Clerk users<input type="search" value={driverSearchText} onChange={(event) => setDriverSearchText(event.target.value)} placeholder="Name or email address" autoComplete="off" /></label>
-      {driverSearchText.trim().length > 0 && driverSearchText.trim().length < 2 && <p className="muted">Type at least two characters to search.</p>}
-      {clerkDriverSearchQuery.isFetching && <p className="muted">Searching Clerk accounts...</p>}
-      {clerkDriverSearchQuery.isError && <p className="error-message">{clerkDriverSearchQuery.error.message}</p>}
-      {clerkDriverSearchQuery.data && (clerkDriverSearchQuery.data.data.length ? <ul className="driver-search-results">
-        {clerkDriverSearchQuery.data.data.map((candidate) => <li key={candidate.clerkUserId}>
-          <span><strong>{candidate.displayName}</strong>{candidate.emailAddress && <small>{candidate.emailAddress}</small>}</span>
-          <button className="button button-small" type="button" disabled={addDriver.isPending} onClick={() => addDriver.mutate(candidate.clerkUserId)}>{addDriver.isPending ? 'Adding...' : 'Add driver'}</button>
-        </li>)}
-      </ul> : <p className="muted">No eligible Clerk accounts found. The driver must have an account in this Clerk instance first.</p>)}
-      {addDriver.isError && <p className="error-message">{addDriver.error.message}</p>}
-    </section>
-
-    <section className="panel">
       <div className="panel-heading"><div><p className="eyebrow">EVENTS</p><h2>Assign a driver</h2></div></div>
       {eventsQuery.isPending ? <p className="muted">Loading events…</p> : eventsQuery.isError ? <p className="error-message">{eventsQuery.error.message}</p> : events.length === 0 ? <p className="muted">Create an event to begin assigning drivers.</p> : <div className="event-list">
         {events.map((event) => <DriverAssignment key={event.id} event={event} drivers={driversQuery.data?.data ?? []} onAssign={(clerkUserId) => assignDriver.mutate({ eventId: event.id, clerkUserId })} pending={assignDriver.isPending} />)}
@@ -229,6 +161,7 @@ export function AdminDashboard({ section }: { section: AdminSection }) {
     </section>
     </>}
     {section === 'inventory' && <AdminInventory events={events} />}
+    {section === 'drivers' && <AdminDrivers />}
     {section === 'billing' && <AdminBilling events={events} />}
     {section === 'workforce' && <AdminWorkforce events={events} />}
   </div>;
