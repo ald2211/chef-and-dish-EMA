@@ -60,6 +60,7 @@ input::placeholder { color: #abb4ac; }
 .inline-form { display: flex; gap: 8px; width: min(330px, 45%); }
 .inline-form input { flex: 1; }
 .driver-search-label { display: grid; gap: 7px; max-width: 520px; color: #34423a; font-size: 13px; font-weight: 600; }
+.driver-invite-form { grid-template-columns: minmax(180px, 1fr) minmax(220px, 1fr) auto; max-width: 900px; }
 .driver-search-results { display: grid; gap: 8px; max-width: 640px; margin: 14px 0 0; padding: 0; list-style: none; }
 .driver-search-results li { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 10px 12px; border: 1px solid #edf0ec; border-radius: 10px; }
 .driver-search-results li span { display: grid; gap: 3px; }

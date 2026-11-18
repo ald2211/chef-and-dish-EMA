@@ -14,6 +14,7 @@ function requireToken(token: string | null): string {
 
 const createEventSchema = z.object({ name: z.string().trim().min(1).max(160), startsAt: z.string().datetime(), location: z.string().trim().min(1).max(240) }).strict();
 const assignmentSchema = z.object({ clerkUserId: z.string().regex(/^user_[A-Za-z0-9]+$/) }).strict();
+const inviteDriverSchema = z.object({ displayName: z.string().trim().min(1).max(160), emailAddress: z.string().trim().email().max(254) }).strict();
 const eventFormSchema = z.object({ name: z.string().trim().min(1).max(160), startsAt: z.string().min(1), location: z.string().trim().min(1).max(240) });
 const driverAccountSchema = z.object({ clerkUserId: z.string(), displayName: z.string(), emailAddress: z.string().nullable() });
 const driversResponseSchema = z.object({ data: z.array(driverAccountSchema) });
@@ -37,6 +38,8 @@ export function AdminDashboard({ section }: { section: AdminSection }) {
   const [message, setMessage] = useState('');
   const [driverMessage, setDriverMessage] = useState('');
   const [driverSearchText, setDriverSearchText] = useState('');
+  const [inviteName, setInviteName] = useState('');
+  const [inviteEmail, setInviteEmail] = useState('');
 
   const overviewQuery = useQuery({
     queryKey: ['reports', 'overview'],
@@ -104,6 +107,19 @@ export function AdminDashboard({ section }: { section: AdminSection }) {
       ]);
     }
   });
+  const inviteDriver = useMutation({
+    mutationFn: async (body: z.infer<typeof inviteDriverSchema>) => {
+      const parsed = inviteDriverSchema.parse(body);
+      return apiRequest('/drivers/invitations', requireToken(await getToken()), z.object({ data: z.object({ id: z.string(), emailAddress: z.string(), status: z.string() }) }), {
+        method: 'POST', body: JSON.stringify(parsed)
+      });
+    },
+    onSuccess: async (result) => {
+      setDriverMessage(`Invitation sent to ${result.data.emailAddress}. They will appear in the driver list after accepting and signing in.`);
+      setInviteName('');
+      setInviteEmail('');
+    }
+  });
 
   function submitEvent(formData: FormData) {
     setMessage('');
@@ -159,7 +175,18 @@ export function AdminDashboard({ section }: { section: AdminSection }) {
     </section>
 
     <section className="panel">
-      <div className="panel-heading"><div><p className="eyebrow">DRIVER ACCESS</p><h2>Add a driver</h2><p className="muted">Search for an existing Clerk account by name or email. The driver can then sign in with their own account.</p></div></div>
+      <div className="panel-heading"><div><p className="eyebrow">DRIVER ACCESS</p><h2>Invite a new driver</h2><p className="muted">Enter their name and email. Clerk sends the invitation; the driver sets up their own sign-in.</p></div></div>
+      <form className="form-grid driver-invite-form" onSubmit={(event) => { event.preventDefault(); const parsed = inviteDriverSchema.safeParse({ displayName: inviteName, emailAddress: inviteEmail }); if (parsed.success) inviteDriver.mutate(parsed.data); }}>
+        <label>Driver name<input value={inviteName} onChange={(event) => setInviteName(event.target.value)} maxLength={160} required placeholder="Driver name" /></label>
+        <label>Email address<input type="email" value={inviteEmail} onChange={(event) => setInviteEmail(event.target.value)} maxLength={254} required placeholder="driver@example.com" /></label>
+        <button className="button" type="submit" disabled={inviteDriver.isPending}>{inviteDriver.isPending ? 'Sending invitation...' : 'Send invitation'}</button>
+      </form>
+      {inviteDriver.isError && <p className="error-message">{inviteDriver.error.message}</p>}
+      {driverMessage && <p className="success-message" role="status">{driverMessage}</p>}
+    </section>
+
+    <section className="panel">
+      <div className="panel-heading"><div><p className="eyebrow">EXISTING CLERK USER</p><h2>Add an existing account</h2><p className="muted">If the driver already has a Clerk account, search by name or email and add that account instead.</p></div></div>
       <label className="driver-search-label">Search Clerk users<input type="search" value={driverSearchText} onChange={(event) => setDriverSearchText(event.target.value)} placeholder="Name or email address" autoComplete="off" /></label>
       {driverSearchText.trim().length > 0 && driverSearchText.trim().length < 2 && <p className="muted">Type at least two characters to search.</p>}
       {clerkDriverSearchQuery.isFetching && <p className="muted">Searching Clerk accounts...</p>}
@@ -171,7 +198,6 @@ export function AdminDashboard({ section }: { section: AdminSection }) {
         </li>)}
       </ul> : <p className="muted">No eligible Clerk accounts found. The driver must have an account in this Clerk instance first.</p>)}
       {addDriver.isError && <p className="error-message">{addDriver.error.message}</p>}
-      {driverMessage && <p className="success-message" role="status">{driverMessage}</p>}
     </section>
 
     <section className="panel">

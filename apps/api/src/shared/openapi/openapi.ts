@@ -25,6 +25,14 @@ export const openApiDocument = {
         '503': { description: 'Authentication is not configured', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
       } }
     },
+    '/drivers/invitations': { post: { summary: 'Invite a new driver by email (admin only)', security: [{ bearerAuth: [] }], requestBody: { required: true, content: { 'application/json': { schema: { $ref: '#/components/schemas/InviteDriverRequest' } } } }, responses: {
+      '201': { description: 'Driver invitation sent', content: { 'application/json': { schema: { $ref: '#/components/schemas/DriverInvitationResponse' } } } },
+      '400': { description: 'Driver name or email is invalid', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+      '401': { description: 'Authentication is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+      '403': { description: 'Administrator access is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+      '409': { description: 'Email already has an account or pending invitation', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+      '503': { description: 'Authentication is not configured', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
+    } } },
     '/drivers/search': { get: { summary: 'Search Clerk accounts that are not yet provisioned (admin only)', security: [{ bearerAuth: [] }], parameters: [
       { name: 'query', in: 'query', required: true, schema: { type: 'string', minLength: 2, maxLength: 100 }, description: 'Searches Clerk users by name or email.' }
     ], responses: {
@@ -382,6 +390,8 @@ export const openApiDocument = {
     schemas: {
       IdentityResponse: { type: 'object', required: ['data'], properties: { data: { type: 'object', required: ['clerkUserId', 'role'], properties: { clerkUserId: { type: 'string' }, role: { type: 'string', enum: ['ADMIN', 'DRIVER'] } } } } },
       ProvisionDriverRequest: { type: 'object', additionalProperties: false, required: ['clerkUserId'], properties: { clerkUserId: { type: 'string', pattern: '^user_[A-Za-z0-9]+$' } } },
+      InviteDriverRequest: { type: 'object', additionalProperties: false, required: ['displayName', 'emailAddress'], properties: { displayName: { type: 'string', minLength: 1, maxLength: 160 }, emailAddress: { type: 'string', format: 'email', maxLength: 254 } } },
+      DriverInvitationResponse: { type: 'object', required: ['data'], properties: { data: { type: 'object', required: ['id', 'emailAddress', 'status'], properties: { id: { type: 'string' }, emailAddress: { type: 'string', format: 'email' }, status: { type: 'string', const: 'pending' } } } } },
       DriverAccount: { type: 'object', required: ['clerkUserId', 'displayName', 'emailAddress'], properties: { clerkUserId: { type: 'string' }, displayName: { type: 'string' }, emailAddress: { type: ['string', 'null'], format: 'email' } } },
       DriverAccountsResponse: { type: 'object', required: ['data'], properties: { data: { type: 'array', items: { $ref: '#/components/schemas/DriverAccount' } } } },
       DriverResponse: { type: 'object', required: ['data'], properties: { data: { allOf: [{ $ref: '#/components/schemas/DriverAccount' }, { type: 'object', required: ['role'], properties: { role: { type: 'string', const: 'DRIVER' } } }] } } },
