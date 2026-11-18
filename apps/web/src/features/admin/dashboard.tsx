@@ -7,6 +7,7 @@ import { AdminInventory } from './inventory.js';
 import { AdminBilling } from './billing.js';
 import { AdminWorkforce } from './workforce.js';
 import { AdminDrivers } from './drivers.js';
+import { AdminUserAccess } from './user-access.js';
 
 function requireToken(token: string | null): string {
   if (!token) throw new Error('Your session expired. Please sign in again.');
@@ -27,7 +28,7 @@ function dateTime(value: string): string {
   return new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value));
 }
 
-export type AdminSection = 'overview' | 'drivers' | 'inventory' | 'billing' | 'workforce';
+export type AdminSection = 'overview' | 'drivers' | 'user-access' | 'inventory' | 'billing' | 'workforce';
 
 export function AdminDashboard({ section }: { section: AdminSection }) {
   const { getToken } = useAuth();
@@ -162,6 +163,7 @@ export function AdminDashboard({ section }: { section: AdminSection }) {
     </>}
     {section === 'inventory' && <AdminInventory events={events} />}
     {section === 'drivers' && <AdminDrivers />}
+    {section === 'user-access' && <AdminUserAccess />}
     {section === 'billing' && <AdminBilling events={events} />}
     {section === 'workforce' && <AdminWorkforce events={events} />}
   </div>;

@@ -1,4 +1,4 @@
-import type { DriverProfile, IdentityUser } from '../domain/user.js';
+import type { DriverProfile, IdentityUser, UserAccessChange } from '../domain/user.js';
 
 export interface UserRepository {
   findByClerkUserId(clerkUserId: string): Promise<IdentityUser | null>;
@@ -6,4 +6,6 @@ export interface UserRepository {
   createInitialAdmin(clerkUserId: string): Promise<IdentityUser>;
   createDriverIfMissing(clerkUserId: string, profile: DriverProfile): Promise<IdentityUser>;
   listDrivers(query?: string): Promise<IdentityUser[]>;
+  listUsers(): Promise<IdentityUser[]>;
+  changeUserAccess(clerkUserId: string, change: UserAccessChange): Promise<IdentityUser | null>;
 }

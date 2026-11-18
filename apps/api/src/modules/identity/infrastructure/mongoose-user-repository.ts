@@ -1,6 +1,7 @@
 import type { UserRepository } from '../application/user-repository.js';
-import type { DriverProfile, IdentityUser } from '../domain/user.js';
-import { UserModel } from './user-model.js';
+import type { DriverProfile, IdentityUser, UserAccessChange } from '../domain/user.js';
+import { UserAccessGuardModel, UserModel } from './user-model.js';
+import { AppError } from '../../../shared/errors/app-error.js';
 
 export class MongooseUserRepository implements UserRepository {
   async findByClerkUserId(clerkUserId: string): Promise<IdentityUser | null> {
@@ -56,5 +57,47 @@ export class MongooseUserRepository implements UserRepository {
       .limit(100)
       .lean<IdentityUser[]>()
       .exec();
+  }
+
+  async listUsers(): Promise<IdentityUser[]> {
+    return UserModel.find({})
+      .select({ clerkUserId: 1, role: 1, active: 1, displayName: 1, emailAddress: 1, _id: 0 })
+      .sort({ role: 1, displayName: 1, clerkUserId: 1 })
+      .limit(100)
+      .lean<IdentityUser[]>()
+      .exec();
+  }
+
+  async changeUserAccess(clerkUserId: string, change: UserAccessChange): Promise<IdentityUser | null> {
+    const session = await UserModel.db.startSession();
+    let updatedUser: IdentityUser | null = null;
+    try {
+      await session.withTransaction(async () => {
+        await UserAccessGuardModel.updateOne(
+          { _id: 'role-management' },
+          { $inc: { revision: 1 } },
+          { session }
+        ).exec();
+
+        const current = await UserModel.findOne({ clerkUserId }).session(session).lean<IdentityUser>().exec();
+        if (!current) return;
+
+        const nextRole = change.role ?? current.role;
+        const nextActive = change.active ?? current.active;
+        if (current.role === 'ADMIN' && current.active && (nextRole !== 'ADMIN' || !nextActive)) {
+          const activeAdmins = await UserModel.countDocuments({ role: 'ADMIN', active: true }).session(session).exec();
+          if (activeAdmins <= 1) throw new AppError(409, 'LAST_ACTIVE_ADMIN', 'At least one active administrator must remain.');
+        }
+
+        updatedUser = await UserModel.findOneAndUpdate(
+          { clerkUserId },
+          { $set: change },
+          { new: true, runValidators: true, session }
+        ).select({ clerkUserId: 1, role: 1, active: 1, displayName: 1, emailAddress: 1, _id: 0 }).lean<IdentityUser>().exec();
+      });
+      return updatedUser;
+    } finally {
+      await session.endSession();
+    }
   }
 }

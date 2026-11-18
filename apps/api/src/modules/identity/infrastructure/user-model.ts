@@ -12,3 +12,23 @@ const userSchema = new Schema<IdentityUser>({
 userSchema.index({ role: 1, active: 1, displayName: 1 });
 
 export const UserModel = model<IdentityUser>('IdentityUser', userSchema);
+
+interface UserAccessGuard {
+  _id: string;
+  revision: number;
+}
+
+const userAccessGuardSchema = new Schema<UserAccessGuard>({
+  _id: { type: String, required: true },
+  revision: { type: Number, required: true, default: 0 }
+}, { collection: 'identity_access_guards', versionKey: false, timestamps: false });
+
+export const UserAccessGuardModel = model<UserAccessGuard>('IdentityUserAccessGuard', userAccessGuardSchema);
+
+export async function ensureUserAccessGuard(): Promise<void> {
+  await UserAccessGuardModel.updateOne(
+    { _id: 'role-management' },
+    { $setOnInsert: { revision: 0 } },
+    { upsert: true }
+  ).exec();
+}

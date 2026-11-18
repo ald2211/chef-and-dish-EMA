@@ -9,6 +9,23 @@ export const openApiDocument = {
       '403': { description: 'Authenticated account is not provisioned or is inactive', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
       '503': { description: 'Authentication is not configured', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
     } } },
+    '/users': { get: { summary: 'List application users and access status (admin only)', security: [{ bearerAuth: [] }], responses: {
+      '200': { description: 'Application user accounts', content: { 'application/json': { schema: { $ref: '#/components/schemas/UserListResponse' } } } },
+      '401': { description: 'Authentication is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+      '403': { description: 'Administrator access is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+      '503': { description: 'Authentication is not configured', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
+    } } },
+    '/users/{clerkUserId}': { patch: { summary: 'Change an application user role or access status (admin only)', security: [{ bearerAuth: [] }], parameters: [
+      { name: 'clerkUserId', in: 'path', required: true, schema: { type: 'string', pattern: '^user_[A-Za-z0-9]+$' } }
+    ], requestBody: { required: true, content: { 'application/json': { schema: { $ref: '#/components/schemas/ChangeUserAccessRequest' } } } }, responses: {
+      '200': { description: 'User access updated', content: { 'application/json': { schema: { $ref: '#/components/schemas/UserAccessResponse' } } } },
+      '400': { description: 'User ID or access change is invalid', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+      '401': { description: 'Authentication is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+      '403': { description: 'Administrator access is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+      '404': { description: 'Application user not found', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+      '409': { description: 'Cannot change own access or remove the last active administrator', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+      '503': { description: 'Authentication is not configured', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
+    } } },
     '/drivers': {
       get: { summary: 'List provisioned drivers (admin only)', security: [{ bearerAuth: [] }], responses: {
         '200': { description: 'Provisioned drivers', content: { 'application/json': { schema: { $ref: '#/components/schemas/DriverAccountsResponse' } } } },
@@ -410,6 +427,10 @@ export const openApiDocument = {
       DriverInvitationListResponse: { type: 'object', required: ['data'], properties: { data: { type: 'array', items: { type: 'object', required: ['id', 'emailAddress', 'displayName', 'status'], properties: { id: { type: 'string' }, emailAddress: { type: 'string', format: 'email' }, displayName: { type: 'string' }, status: { type: 'string', const: 'pending' } } } } } },
       DriverAccount: { type: 'object', required: ['clerkUserId', 'displayName', 'emailAddress'], properties: { clerkUserId: { type: 'string' }, displayName: { type: 'string' }, emailAddress: { type: ['string', 'null'], format: 'email' } } },
       DriverAccountsResponse: { type: 'object', required: ['data'], properties: { data: { type: 'array', items: { $ref: '#/components/schemas/DriverAccount' } } } },
+      UserAccount: { type: 'object', required: ['clerkUserId', 'displayName', 'emailAddress', 'role', 'active'], properties: { clerkUserId: { type: 'string' }, displayName: { type: 'string' }, emailAddress: { type: ['string', 'null'], format: 'email' }, role: { type: 'string', enum: ['ADMIN', 'DRIVER'] }, active: { type: 'boolean' } } },
+      UserListResponse: { type: 'object', required: ['data'], properties: { data: { type: 'array', items: { $ref: '#/components/schemas/UserAccount' } } } },
+      ChangeUserAccessRequest: { type: 'object', additionalProperties: false, minProperties: 1, properties: { role: { type: 'string', enum: ['ADMIN', 'DRIVER'] }, active: { type: 'boolean' } } },
+      UserAccessResponse: { type: 'object', required: ['data'], properties: { data: { type: 'object', required: ['clerkUserId', 'role', 'active'], properties: { clerkUserId: { type: 'string' }, role: { type: 'string', enum: ['ADMIN', 'DRIVER'] }, active: { type: 'boolean' } } } } },
       DriverResponse: { type: 'object', required: ['data'], properties: { data: { allOf: [{ $ref: '#/components/schemas/DriverAccount' }, { type: 'object', required: ['role'], properties: { role: { type: 'string', const: 'DRIVER' } } }] } } },
       CreateEventRequest: { type: 'object', additionalProperties: false, required: ['name', 'startsAt', 'location'], properties: { name: { type: 'string', minLength: 1, maxLength: 160 }, startsAt: { type: 'string', format: 'date-time' }, location: { type: 'string', minLength: 1, maxLength: 240 } } },
       Event: { type: 'object', required: ['id', 'name', 'startsAt', 'location', 'assignedDriverClerkUserIds'], properties: { id: { type: 'string' }, name: { type: 'string' }, startsAt: { type: 'string', format: 'date-time' }, location: { type: 'string' }, assignedDriverClerkUserIds: { type: 'array', items: { type: 'string' } } } },

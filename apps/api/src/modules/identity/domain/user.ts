@@ -13,3 +13,8 @@ export interface DriverProfile {
   displayName: string;
   emailAddress: string;
 }
+
+export interface UserAccessChange {
+  role?: UserRole;
+  active?: boolean;
+}

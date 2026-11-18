@@ -3,6 +3,8 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { env } from '../../../shared/config/env.js';
 import { AppError } from '../../../shared/errors/app-error.js';
+import { userRoles, type UserAccessChange } from '../domain/user.js';
+import { changeUserAccess } from '../application/change-user-access.js';
 import { provisionDriver } from '../application/provision-driver.js';
 import { resolveIdentity } from '../application/resolve-identity.js';
 import { MongooseUserRepository } from '../infrastructure/mongoose-user-repository.js';
@@ -16,6 +18,9 @@ const inviteDriverRequest = z.object({
   emailAddress: z.string().trim().email().max(254)
 }).strict();
 const driverSearchQuery = z.object({ query: z.string().trim().min(2).max(100) }).strict();
+const changeUserAccessRequest = z.object({ role: z.enum(userRoles).optional(), active: z.boolean().optional() })
+  .strict()
+  .refine((value) => value.role !== undefined || value.active !== undefined);
 const driverInvitationMetadataSchema = z.object({
   chefAndDishDriver: z.object({
     role: z.literal('DRIVER'),
@@ -53,6 +58,61 @@ identityRouter.get('/me', async (request, response, next) => {
   }
   user = await resolveIdentity(userId, env.initialAdminClerkUserIds, users);
   response.status(200).json({ data: { clerkUserId: user.clerkUserId, role: user.role } });
+});
+
+identityRouter.get('/users', async (request, response, next) => {
+  if (!env.clerkConfigured) {
+    next(new AppError(503, 'AUTH_NOT_CONFIGURED', 'Authentication is not configured.'));
+    return;
+  }
+  const { userId } = getAuth(request);
+  if (!userId) {
+    next(new AppError(401, 'UNAUTHENTICATED', 'Authentication is required.'));
+    return;
+  }
+  const actor = await resolveIdentity(userId, env.initialAdminClerkUserIds, users);
+  if (actor.role !== 'ADMIN') {
+    next(new AppError(403, 'ADMIN_REQUIRED', 'Administrator access is required.'));
+    return;
+  }
+
+  const records = await users.listUsers();
+  const profiles = records.length ? await clerkClient.users.getUserList({ userId: records.map((user) => user.clerkUserId), limit: 100 }) : { data: [] };
+  const profileById = new Map(profiles.data.map((profile) => [profile.id, profile]));
+  response.status(200).json({ data: records.map((record) => {
+    const profile = profileById.get(record.clerkUserId);
+    const emailAddress = profile?.primaryEmailAddress?.emailAddress ?? record.emailAddress ?? null;
+    const displayName = [profile?.firstName, profile?.lastName].filter(Boolean).join(' ') || record.displayName || emailAddress || record.clerkUserId;
+    return { clerkUserId: record.clerkUserId, displayName, emailAddress, role: record.role, active: record.active };
+  }) });
+});
+
+identityRouter.patch('/users/:clerkUserId', async (request, response, next) => {
+  if (!env.clerkConfigured) {
+    next(new AppError(503, 'AUTH_NOT_CONFIGURED', 'Authentication is not configured.'));
+    return;
+  }
+  const { userId } = getAuth(request);
+  if (!userId) {
+    next(new AppError(401, 'UNAUTHENTICATED', 'Authentication is required.'));
+    return;
+  }
+  const actor = await resolveIdentity(userId, env.initialAdminClerkUserIds, users);
+  if (actor.role !== 'ADMIN') {
+    next(new AppError(403, 'ADMIN_REQUIRED', 'Administrator access is required.'));
+    return;
+  }
+  const targetId = z.string().regex(/^user_[A-Za-z0-9]+$/).safeParse(request.params.clerkUserId);
+  const change = changeUserAccessRequest.safeParse(request.body);
+  if (!targetId.success || !change.success) {
+    next(new AppError(400, 'VALIDATION_ERROR', 'User access change is invalid.'));
+    return;
+  }
+  const changes: UserAccessChange = {};
+  if (change.data.role !== undefined) changes.role = change.data.role;
+  if (change.data.active !== undefined) changes.active = change.data.active;
+  const updated = await changeUserAccess(userId, targetId.data, changes, users);
+  response.status(200).json({ data: { clerkUserId: updated.clerkUserId, role: updated.role, active: updated.active } });
 });
 
 identityRouter.post('/drivers/invitations', async (request, response, next) => {
