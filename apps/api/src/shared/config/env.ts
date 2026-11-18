@@ -21,7 +21,7 @@ const envSchema = z.object({
 
 const parsed = envSchema.safeParse({
   NODE_ENV: process.env.NODE_ENV,
-  API_PORT: process.env.API_PORT,
+  API_PORT: process.env.API_PORT ?? process.env.PORT,
   API_CORS_ORIGINS: process.env.API_CORS_ORIGINS,
   MONGODB_URI: process.env.MONGODB_URI,
   SENTRY_DSN: process.env.SENTRY_DSN,

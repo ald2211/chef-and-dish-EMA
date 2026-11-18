@@ -24,7 +24,9 @@ function dateTime(value: string): string {
   return new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value));
 }
 
-export function AdminDashboard() {
+export type AdminSection = 'overview' | 'inventory' | 'billing' | 'workforce';
+
+export function AdminDashboard({ section }: { section: AdminSection }) {
   const { getToken } = useAuth();
   const queryClient = useQueryClient();
   const [selectedEventId, setSelectedEventId] = useState('');
@@ -41,7 +43,7 @@ export function AdminDashboard() {
   });
   const auditQuery = useQuery({
     queryKey: ['reports', 'event-audit', selectedEventId, cursors],
-    enabled: Boolean(selectedEventId),
+    enabled: section === 'overview' && Boolean(selectedEventId),
     queryFn: async () => {
       const params = new URLSearchParams({ limit: '25' });
       for (const [key, value] of Object.entries(cursors)) if (value) params.set(key, value);
@@ -97,6 +99,7 @@ export function AdminDashboard() {
   const audit = auditQuery.data?.data;
 
   return <div className="dashboard-grid">
+    {section === 'overview' && <>
     <section className="section-heading">
       <div><p className="eyebrow">ADMIN WORKSPACE</p><h1>Operations overview</h1><p className="muted">Current stock, invoices, payments, and workforce balances.</p></div>
       <button className="button button-secondary" type="button" onClick={() => void queryClient.invalidateQueries()}>Refresh</button>
@@ -147,9 +150,10 @@ export function AdminDashboard() {
         <div className="audit-card"><h3>Reconciliation</h3>{audit.stock.reconciliation ? <p>{audit.stock.reconciliation.lines.length} item/location allocations · {dateTime(audit.stock.reconciliation.createdAt)}</p> : <p className="muted">Not finalized</p>}</div>
       </div>}
     </section>
-    <AdminInventory events={events} />
-    <AdminBilling events={events} />
-    <AdminWorkforce events={events} />
+    </>}
+    {section === 'inventory' && <AdminInventory events={events} />}
+    {section === 'billing' && <AdminBilling events={events} />}
+    {section === 'workforce' && <AdminWorkforce events={events} />}
   </div>;
 }
 

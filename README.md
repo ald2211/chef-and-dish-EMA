@@ -16,4 +16,6 @@ The API listens on port 3000 and the web app on port 5173. Liveness is at `/api/
 
 Run `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm validate:openapi`, and `pnpm build`. CI runs each check after a frozen-lockfile install.
 
-Local Compose MongoDB is a development convenience. Production transaction behavior depends on the selected MongoDB Atlas tier and must be confirmed before implementing transactional stock or financial operations.
+Local Compose MongoDB is a development convenience. Production transaction behavior depends on the selected MongoDB Atlas tier and must be confirmed before launch.
+
+Production deployment is not configured in this repository. See [deployment readiness](docs/DEPLOYMENT.md) for the Cloudflare Pages build settings, API host requirements, required environment values, and checks that still depend on production domains and credentials.

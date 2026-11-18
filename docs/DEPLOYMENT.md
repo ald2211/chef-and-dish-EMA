@@ -1,0 +1,41 @@
+# Deployment readiness
+
+This repository has no production deployment configured. Do not deploy until the API host, production Clerk instance/domain, and production API URL are selected and the checks below are completed.
+
+## Web on Cloudflare Pages
+
+Configure the Pages project with the repository root as its root directory so the workspace manifest and lockfile are available.
+
+- Build command: `pnpm --filter @chef-and-dish/web build`
+- Build output directory: `apps/web/dist`
+- Required build variables: `VITE_CLERK_PUBLISHABLE_KEY` and `VITE_API_BASE_URL`, set to the production Clerk publishable key and `https://<api-host>/api/v1` respectively.
+- Optional build variable: `VITE_SENTRY_DSN` for frontend error reporting.
+- Use Node.js 24 and the repository's pinned pnpm version (`pnpm@10.27.0`).
+
+The static build includes `apps/web/public/_headers` for basic browser security headers. A Content Security Policy is intentionally not included yet: the exact Clerk Frontend API hostname and API origin are not known, and an incomplete policy can break authentication or API calls. Before launch, create a production CSP for the actual Clerk instance and API origin. Clerk's current requirements include Clerk's Frontend API and protection hosts in the relevant script, connect, and frame directives, Clerk's image host, workers, and inline styles. See [Clerk CSP guidance](https://clerk.com/docs/guides/secure/best-practices/csp-headers).
+
+Cloudflare Pages documents React/Vite output as `dist`; this monorepo uses the web workspace's output path, `apps/web/dist`. See [Cloudflare Pages build configuration](https://developers.cloudflare.com/pages/configuration/build-configuration/).
+
+## API on Node.js hosting
+
+The API has no provider-specific deployment adapter or container configuration. Use a Node-compatible managed host that supports a long-running Express process and outbound TLS connections to MongoDB Atlas, Clerk, and Sentry.
+
+- Build command from the repository root: `pnpm --filter @chef-and-dish/api build`
+- Start command from the repository root: `pnpm --filter @chef-and-dish/api start`
+- Runtime: Node.js 24 with the repository's pinned pnpm version.
+- Set `MONGODB_URI`, `CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY`, `INITIAL_ADMIN_CLERK_USER_IDS`, `API_CORS_ORIGINS`, and `SENTRY_DSN` in the host's secret/environment manager.
+- `API_PORT` overrides the host-provided `PORT`; if neither is set, the API uses 3000.
+- Set `API_CORS_ORIGINS` to the exact production web origin. This also supplies Clerk's authorized party allowlist; do not use `*`.
+- Confirm `/api/v1/health/live` and `/api/v1/health/ready` are reachable through the host's health-check configuration. Readiness must remain unhealthy until MongoDB connects.
+- Production disables Swagger UI and `/api/openapi.json`.
+
+The application depends on MongoDB transactions for stock, invoice issuance, payments, and worker ledger writes. Confirm the production Atlas connection is a replica set and verify transaction behavior before launch. Backups and a restore exercise are also still required.
+
+## Release checks still requiring production values
+
+- Add the deployed web origin to the production Clerk instance's allowed origins/redirect configuration and verify sign-in, token refresh, and sign-out.
+- Verify the configured CSP in a browser with Clerk login, bot protection, and API calls; collect browser CSP reports and tighten directives based on observed legitimate resources.
+- Confirm Atlas transaction support, least-privilege credentials, backups, and restore procedures.
+- Confirm the selected API host's Node 24 support, port handling, health-check behavior, logs, TLS egress, and graceful shutdown expectations.
+- Configure Sentry DSNs and alerts for sustained API 5xx errors, uncaught exceptions, and failed critical stock/financial operations.
+- Run the full CI checks and critical browser journeys against a production-like environment before deployment.
