@@ -117,4 +117,5 @@
 - Updated OpenAPI for the outstanding stock endpoint. API and web typechecks/lint passed; OpenAPI validation passed; web production build completed with dependency-comment and large-chunk warnings. Tests were not run.
 - Added customer creation and an admin invoice register with bounded pagination. Admins can create INR drafts with line discounts/tax, optionally add confirmed missing-stock charges for a selected event, issue yearly-numbered invoices, and record idempotent partial or full payments with payment history.
 - Added a bounded admin invoice-list endpoint and documented its request and response in OpenAPI. Customer, invoice, issue, and payment writes use the existing API authorization and monetary validation rules.
-- Next: add workforce ledger management screens.
+- Added workforce screens for worker records, manually entered event earnings, additions, advances, worker payments, and proposed deductions. Ledger history is cursor-paginated; pending deductions require an explicit approve/reject choice and reason, and actions remain idempotent.
+- Next: finish the remaining web readiness and operational polish, including navigation, responsive review of all forms, and deployment configuration checks.

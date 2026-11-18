@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { apiRequest, apiRequestNoContent, eventAuditResponseSchema, eventsResponseSchema, overviewResponseSchema } from '../../shared/api.js';
 import { AdminInventory } from './inventory.js';
 import { AdminBilling } from './billing.js';
+import { AdminWorkforce } from './workforce.js';
 
 function requireToken(token: string | null): string {
   if (!token) throw new Error('Your session expired. Please sign in again.');
@@ -148,6 +149,7 @@ export function AdminDashboard() {
     </section>
     <AdminInventory events={events} />
     <AdminBilling events={events} />
+    <AdminWorkforce events={events} />
   </div>;
 }
 
