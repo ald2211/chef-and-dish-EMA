@@ -5,4 +5,11 @@ export interface IdentityUser {
   clerkUserId: string;
   role: UserRole;
   active: boolean;
+  displayName?: string;
+  emailAddress?: string;
+}
+
+export interface DriverProfile {
+  displayName: string;
+  emailAddress: string;
 }

@@ -15,6 +15,9 @@ function requireToken(token: string | null): string {
 const createEventSchema = z.object({ name: z.string().trim().min(1).max(160), startsAt: z.string().datetime(), location: z.string().trim().min(1).max(240) }).strict();
 const assignmentSchema = z.object({ clerkUserId: z.string().regex(/^user_[A-Za-z0-9]+$/) }).strict();
 const eventFormSchema = z.object({ name: z.string().trim().min(1).max(160), startsAt: z.string().min(1), location: z.string().trim().min(1).max(240) });
+const driverAccountSchema = z.object({ clerkUserId: z.string(), displayName: z.string(), emailAddress: z.string().nullable() });
+const driversResponseSchema = z.object({ data: z.array(driverAccountSchema) });
+const driverSearchResponseSchema = driversResponseSchema;
 
 function money(minor: number): string {
   return new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' }).format(minor / 100);
@@ -32,6 +35,8 @@ export function AdminDashboard({ section }: { section: AdminSection }) {
   const [selectedEventId, setSelectedEventId] = useState('');
   const [cursors, setCursors] = useState({ tripAfter: '', movementAfter: '', invoiceAfter: '', paymentAfter: '', ledgerAfter: '' });
   const [message, setMessage] = useState('');
+  const [driverMessage, setDriverMessage] = useState('');
+  const [driverSearchText, setDriverSearchText] = useState('');
 
   const overviewQuery = useQuery({
     queryKey: ['reports', 'overview'],
@@ -40,6 +45,18 @@ export function AdminDashboard({ section }: { section: AdminSection }) {
   const eventsQuery = useQuery({
     queryKey: ['events'],
     queryFn: async () => apiRequest('/events', requireToken(await getToken()), eventsResponseSchema)
+  });
+  const driversQuery = useQuery({
+    queryKey: ['drivers'],
+    queryFn: async () => apiRequest('/drivers', requireToken(await getToken()), driversResponseSchema)
+  });
+  const clerkDriverSearchQuery = useQuery({
+    queryKey: ['driver-search', driverSearchText.trim()],
+    enabled: driverSearchText.trim().length >= 2,
+    queryFn: async () => {
+      const params = new URLSearchParams({ query: driverSearchText.trim() });
+      return apiRequest(`/drivers/search?${params}`, requireToken(await getToken()), driverSearchResponseSchema);
+    }
   });
   const auditQuery = useQuery({
     queryKey: ['reports', 'event-audit', selectedEventId, cursors],
@@ -69,6 +86,22 @@ export function AdminDashboard({ section }: { section: AdminSection }) {
     onSuccess: async () => {
       setMessage('Driver assigned to event.');
       await queryClient.invalidateQueries({ queryKey: ['events'] });
+    }
+  });
+  const addDriver = useMutation({
+    mutationFn: async (clerkUserId: string) => {
+      const body = assignmentSchema.parse({ clerkUserId });
+      return apiRequest('/drivers', requireToken(await getToken()), z.object({ data: driverAccountSchema.extend({ role: z.literal('DRIVER') }) }), {
+        method: 'POST', body: JSON.stringify(body)
+      });
+    },
+    onSuccess: async (result) => {
+      setDriverMessage(`${result.data.displayName} added as a driver.`);
+      setDriverSearchText('');
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['drivers'] }),
+        queryClient.invalidateQueries({ queryKey: ['driver-search'] })
+      ]);
     }
   });
 
@@ -126,10 +159,28 @@ export function AdminDashboard({ section }: { section: AdminSection }) {
     </section>
 
     <section className="panel">
+      <div className="panel-heading"><div><p className="eyebrow">DRIVER ACCESS</p><h2>Add a driver</h2><p className="muted">Search for an existing Clerk account by name or email. The driver can then sign in with their own account.</p></div></div>
+      <label className="driver-search-label">Search Clerk users<input type="search" value={driverSearchText} onChange={(event) => setDriverSearchText(event.target.value)} placeholder="Name or email address" autoComplete="off" /></label>
+      {driverSearchText.trim().length > 0 && driverSearchText.trim().length < 2 && <p className="muted">Type at least two characters to search.</p>}
+      {clerkDriverSearchQuery.isFetching && <p className="muted">Searching Clerk accounts...</p>}
+      {clerkDriverSearchQuery.isError && <p className="error-message">{clerkDriverSearchQuery.error.message}</p>}
+      {clerkDriverSearchQuery.data && (clerkDriverSearchQuery.data.data.length ? <ul className="driver-search-results">
+        {clerkDriverSearchQuery.data.data.map((candidate) => <li key={candidate.clerkUserId}>
+          <span><strong>{candidate.displayName}</strong>{candidate.emailAddress && <small>{candidate.emailAddress}</small>}</span>
+          <button className="button button-small" type="button" disabled={addDriver.isPending} onClick={() => addDriver.mutate(candidate.clerkUserId)}>{addDriver.isPending ? 'Adding...' : 'Add driver'}</button>
+        </li>)}
+      </ul> : <p className="muted">No eligible Clerk accounts found. The driver must have an account in this Clerk instance first.</p>)}
+      {addDriver.isError && <p className="error-message">{addDriver.error.message}</p>}
+      {driverMessage && <p className="success-message" role="status">{driverMessage}</p>}
+    </section>
+
+    <section className="panel">
       <div className="panel-heading"><div><p className="eyebrow">EVENTS</p><h2>Assign a driver</h2></div></div>
       {eventsQuery.isPending ? <p className="muted">Loading events…</p> : eventsQuery.isError ? <p className="error-message">{eventsQuery.error.message}</p> : events.length === 0 ? <p className="muted">Create an event to begin assigning drivers.</p> : <div className="event-list">
-        {events.map((event) => <DriverAssignment key={event.id} event={event} onAssign={(clerkUserId) => assignDriver.mutate({ eventId: event.id, clerkUserId })} pending={assignDriver.isPending} />)}
+        {events.map((event) => <DriverAssignment key={event.id} event={event} drivers={driversQuery.data?.data ?? []} onAssign={(clerkUserId) => assignDriver.mutate({ eventId: event.id, clerkUserId })} pending={assignDriver.isPending} />)}
       </div>}
+      {driversQuery.isError && <p className="error-message">Could not load drivers: {driversQuery.error.message}</p>}
+      {!driversQuery.isPending && !driversQuery.isError && !driversQuery.data?.data.length && <p className="muted">Add a driver above before assigning one to an event.</p>}
       {assignDriver.isError && <p className="error-message">{assignDriver.error.message}</p>}
     </section>
 
@@ -161,13 +212,19 @@ function Metric({ label, value, detail }: { label: string; value: string; detail
   return <article className="metric-card"><p className="metric-label">{label}</p><p className="metric-value">{value}</p><p className="metric-detail">{detail}</p></article>;
 }
 
-function DriverAssignment({ event, onAssign, pending }: { event: { id: string; name: string; startsAt: string; location: string; assignedDriverClerkUserIds: string[] }; onAssign: (clerkUserId: string) => void; pending: boolean }) {
+function DriverAssignment({ event, drivers, onAssign, pending }: { event: { id: string; name: string; startsAt: string; location: string; assignedDriverClerkUserIds: string[] }; drivers: Array<z.infer<typeof driverAccountSchema>>; onAssign: (clerkUserId: string) => void; pending: boolean }) {
+  const [searchText, setSearchText] = useState('');
   const [clerkUserId, setClerkUserId] = useState('');
+  const assignedIds = new Set(event.assignedDriverClerkUserIds);
+  const assignedNames = event.assignedDriverClerkUserIds.map((id) => drivers.find((driver) => driver.clerkUserId === id)?.displayName ?? id);
+  const filteredDrivers = drivers.filter((driver) => !assignedIds.has(driver.clerkUserId) && `${driver.displayName} ${driver.emailAddress}`.toLowerCase().includes(searchText.trim().toLowerCase()));
   return <article className="event-row">
-    <div><h3>{event.name}</h3><p className="muted">{dateTime(event.startsAt)} · {event.location}</p><p className="small-copy">{event.assignedDriverClerkUserIds.length} assigned driver{event.assignedDriverClerkUserIds.length === 1 ? '' : 's'}</p></div>
-    <form className="inline-form" onSubmit={(formEvent) => { formEvent.preventDefault(); const parsed = assignmentSchema.safeParse({ clerkUserId }); if (parsed.success) onAssign(parsed.data.clerkUserId); }}>
-      <label className="sr-only" htmlFor={`driver-${event.id}`}>Driver Clerk user ID</label>
-      <input id={`driver-${event.id}`} value={clerkUserId} onChange={(inputEvent) => setClerkUserId(inputEvent.target.value)} placeholder="user_…" />
+    <div><h3>{event.name}</h3><p className="muted">{dateTime(event.startsAt)} · {event.location}</p><p className="small-copy">{assignedNames.length ? `Assigned: ${assignedNames.join(', ')}` : 'No drivers assigned yet'}</p></div>
+    <form className="inline-form driver-assignment-form" onSubmit={(formEvent) => { formEvent.preventDefault(); const parsed = assignmentSchema.safeParse({ clerkUserId }); if (parsed.success) onAssign(parsed.data.clerkUserId); }}>
+      <label className="driver-picker-search">Search drivers<input type="search" value={searchText} onChange={(inputEvent) => { setSearchText(inputEvent.target.value); setClerkUserId(''); }} placeholder="Name or email" /></label>
+      <label className="driver-picker-select">Select driver<select aria-label={`Select driver for ${event.name}`} value={clerkUserId} onChange={(inputEvent) => setClerkUserId(inputEvent.target.value)}>
+        <option value="">Choose a driver</option>{filteredDrivers.map((driver) => <option key={driver.clerkUserId} value={driver.clerkUserId}>{driver.displayName}{driver.emailAddress ? ` · ${driver.emailAddress}` : ''}</option>)}
+      </select></label>
       <button className="button button-small" disabled={pending || !clerkUserId}>Assign</button>
     </form>
   </article>;
