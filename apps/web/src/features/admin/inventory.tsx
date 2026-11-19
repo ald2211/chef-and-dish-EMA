@@ -162,6 +162,7 @@ export function AdminInventory({ events }: { events: EventSummary[] }) {
     ),
     onSuccess: async () => {
       setReservationFeedback({ error: false, text: 'Event reservation updated.' });
+      setReservationInput((current) => ({ ...current, quantity: '', reason: '' }));
       setReservationKey(newKey());
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['inventory', 'reservations', eventId] }),
@@ -179,6 +180,8 @@ export function AdminInventory({ events }: { events: EventSummary[] }) {
     ),
     onSuccess: async () => {
       setAdjustmentFeedback({ error: false, text: 'Stock adjustment recorded.' });
+      setQuantityDelta('');
+      setReason('');
       setAdjustmentKey(newKey());
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['inventory', 'balances'] }),
@@ -315,7 +318,7 @@ export function AdminInventory({ events }: { events: EventSummary[] }) {
         <label>Item<select value={itemId} onChange={(event) => updateAdjustment(() => setItemId(event.target.value))} required><option value="">Choose an item</option>{items.map((item) => <option key={item.id} value={item.id}>{item.sku} · {item.name}</option>)}</select></label>
         <label>Quantity change<input type="number" step="1" value={quantityDelta} onChange={(event) => updateAdjustment(() => setQuantityDelta(event.target.value))} placeholder="e.g. 12 or -2" required /></label>
         <label>Reason<input value={reason} maxLength={240} onChange={(event) => updateAdjustment(() => setReason(event.target.value))} placeholder="Purchase, count correction..." required /></label>
-        {itemId && locationId && <p className="inventory-balance">Current available: <strong>{balances.find((balance) => balance.itemId === itemId)?.available ?? (balancesQuery.isPending ? 'Loading...' : balancesQuery.hasNextPage ? 'Load more balances' : 0)}</strong> units</p>}
+        {itemId && locationId && <p className="inventory-balance">Current available: <strong>{balances.find((balance) => balance.itemId === itemId)?.available ?? (balancesQuery.isPending ? 'Loading...' : balancesQuery.hasNextPage ? 'Load more balances' : 0)}</strong> {items.find((item) => item.id === itemId)?.unit ?? 'units'}</p>}
         <div className="inventory-actions"><button className="button" disabled={adjustmentMutation.isPending}>{adjustmentMutation.isPending ? 'Recording...' : 'Record adjustment'}</button>
           {itemsQuery.hasNextPage && <button className="text-button" type="button" onClick={() => void itemsQuery.fetchNextPage()}>Load more items</button>}
           {locationsQuery.hasNextPage && <button className="text-button" type="button" onClick={() => void locationsQuery.fetchNextPage()}>Load more locations</button>}

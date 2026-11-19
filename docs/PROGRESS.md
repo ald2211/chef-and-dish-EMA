@@ -163,6 +163,7 @@ Immediate next slice: continue Phase 20 with isolated API persistence and browse
 - [x] Add item/location filters and bounded pagination; balance filtering by item is supported server-side.
 - [x] Use the admin movement-history endpoint to show adjustments, reserves/releases, LOAD/UNLOAD, and reconciliation movements with readable item/location names, reasons, actor IDs, and timestamps.
 - Stock and driver trip mutations invalidate the relevant balance and movement queries. API/web typecheck, lint, OpenAPI validation, and `git diff --check` passed; tests were not run.
+- Follow-up from user-flow review: successful adjustments and reservations clear their quantity/reason fields to prevent an accidental second stock movement; available quantity now shows the catalog item's unit.
 
 ### Phase 18 — Issued-invoice corrections (complete)
 
