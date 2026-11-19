@@ -123,6 +123,8 @@
 - Added admin-only driver invitation/search/list contracts and bounded results. API/web typecheck and lint plus OpenAPI validation passed; tests were not run.
 - Added a dedicated Drivers admin page with active roster, invite creation, existing Clerk account approval, pending invitations, and invitation revocation. Workers remain operational payroll records without Clerk login accounts.
 - Added a User access admin page to change app roles (`ADMIN`/`DRIVER`) and block or restore access. The API protects the acting admin, prevents removal of the last active admin, and serializes access changes in a MongoDB transaction. API/web typecheck and lint plus OpenAPI validation passed; tests were not run.
+- Inventory catalog creation is not yet exposed in the web app: admin APIs can create items and locations, but the UI has no forms for either. Inventory currently shows one selected item's available quantity; it does not provide a full balance table or use the location/item movement-history endpoint.
+- Other baseline gaps found by comparing requirements, API routes, and screens: reserved-stock operations are absent; issued-invoice credit notes/adjustments are absent; role/access changes lack durable audit records; critical authenticated browser/API journeys remain untested.
 - Added baseline Cloudflare Pages response headers and deployment documentation for static build output, environment variables, Node API hosting, health checks, CSP, MongoDB transactions, and release checks. API port selection now honors the managed host's `PORT` when `API_PORT` is not set.
 - Deployment remains unconfigured pending a production API host, Clerk domain, and production API origin. CSP must be finalized and checked against those actual origins before launch.
 
@@ -131,4 +133,56 @@
 - Added unit coverage for event reconciliation: exact per-item/location allocation, incomplete and mismatched quantities, movement records, idempotent replay, and changed requests reusing a key.
 - Verification: workspace `pnpm test` passed (3 API test files, 5 tests; no web test files). API typecheck, lint, and diff whitespace checks passed.
 - Authenticated end-to-end tests remain unrun. The web has no browser test harness, the API has no HTTP integration harness, and the local Docker daemon is unavailable. A root `.env` contains credentials, but the database target cannot be confirmed as an isolated test database; no write journey was run against it.
-- Next: establish an isolated local/test MongoDB and Clerk test identity, then add/run API and browser journey coverage. Production deployment can remain deferred.
+- Next: start the remaining non-deployment application phases below. Isolated API/browser journey testing is included as Phase 20; production deployment remains deferred.
+
+## Remaining application plan (deployment deferred)
+
+These tasks were checked against the business invariants, current API routes, and current web screens. Implement them one phase at a time; do not treat API-only support as a completed user workflow.
+
+Immediate next slice: Phase 15, admin item and stock-location creation forms.
+
+### Phase 15 — Admin inventory catalog UI
+
+- [ ] Add an admin form to create inventory items (SKU, name, unit) and a paginated catalog list.
+- [ ] Add an admin form to create stock locations (code, name) and a paginated location list.
+- [ ] Show duplicate/validation errors and refresh stock adjustment and driver trip selectors after catalog changes.
+- Backend create/list APIs already exist; this phase is web work.
+
+### Phase 16 — Reserved-stock workflow
+
+- [ ] Define when stock becomes reserved, which event actions reserve it, and when reservations are released.
+- [ ] Add authorized, atomic reserve/release application operations and API contracts; prevent reservations from exceeding available stock and record immutable movements.
+- [ ] Add the relevant admin workflow and show reserved quantities in the event/inventory experience.
+- The balance model has a `reserved` quantity, but no use case currently changes it. Confirm reservation semantics before implementing stock mutations.
+
+### Phase 17 — Inventory balances and movement history UI
+
+- [ ] Show a per-location item table with available, reserved, out-on-event, damaged, and missing quantities.
+- [ ] Add item/location filters and bounded pagination.
+- [ ] Use the existing admin movement-history endpoint to show adjustments, LOAD/UNLOAD, and reconciliation movements with readable item/location names, reasons, actors, and timestamps.
+- Balance and movement APIs already exist; the current UI only reads available quantity for the selected adjustment.
+
+### Phase 18 — Issued-invoice corrections
+
+- [ ] Allow admins to edit a draft invoice before issuing it, with server-side status checks and recalculation of totals.
+- [ ] Add authorized credit-note/adjustment records for issued invoices without modifying issued invoice snapshots.
+- [ ] Define amount limits, reason requirements, numbering, and payment/due-balance effects before implementation.
+- [ ] Add admin UI and OpenAPI contracts for creation and history.
+- The business invariant requires corrections to issued invoices, but no backend operation or UI exists yet.
+
+### Phase 19 — Identity access audit
+
+- [ ] Persist actor, target, previous/new role, previous/new access status, reason, and timestamp for role changes and blocks/unblocks.
+- [ ] Expose a bounded admin audit view and document retention/access rules.
+- The user-access page is implemented, but its changes are not yet recorded as durable audit history.
+
+### Phase 20 — Critical workflow verification
+
+- [ ] Set up an isolated MongoDB replica-set test database and Clerk test identities; do not use the developer's or production database for write tests.
+- [ ] Add API tests for authentication/authorization failures, invitation acceptance/provisioning, role changes and last-admin protection, stock idempotency/concurrency, invoice issue/payment limits, and worker ledger double-payment/deduction decisions.
+- [ ] Add browser journeys for catalog setup, event assignment, driver LOAD/UNLOAD, reconciliation, invoicing/payment, and worker ledger approval.
+- [ ] Run these checks in CI and record the results here.
+
+### Deferred separately
+
+- Production hosting, production Clerk domain/settings, CSP finalization against production origins, backups/restore exercises, production alerts, and release/deploy procedures remain in `docs/DEPLOYMENT.md` and are intentionally deferred.
