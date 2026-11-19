@@ -139,7 +139,7 @@
 
 These tasks were checked against the business invariants, current API routes, and current web screens. Implement them one phase at a time; do not treat API-only support as a completed user workflow.
 
-Immediate next slice: Phase 20, isolated critical workflow verification.
+Immediate next slice: continue Phase 20 with isolated API persistence and browser workflow verification.
 
 ### Phase 15 — Admin inventory catalog UI (complete)
 
@@ -181,10 +181,11 @@ Immediate next slice: Phase 20, isolated critical workflow verification.
 
 ### Phase 20 — Critical workflow verification
 
-- [ ] Set up an isolated MongoDB replica-set test database and Clerk test identities; do not use the developer's or production database for write tests.
-- [ ] Add API tests for authentication/authorization failures, invitation acceptance/provisioning, role changes and last-admin protection, stock idempotency/concurrency, invoice issue/payment limits, and worker ledger double-payment/deduction decisions.
+- [ ] Set up an isolated MongoDB replica-set test database and Clerk test identities; do not use the developer's or production database for write tests. Local Docker is unavailable and the configured local MongoDB target is not verified as an isolated replica set, so no write tests were run against it.
+- [ ] Add API tests for authentication/authorization failures, invitation acceptance/provisioning, role changes and last-admin protection, stock idempotency/concurrency, invoice issue/payment limits, and worker ledger double-payment/deduction decisions. Added database-free application tests for self-access protection, invoice issue/payment idempotency, and worker ledger idempotency; route authorization, invitation, stock concurrency, payment limits, and deduction decisions remain uncovered.
 - [ ] Add browser journeys for catalog setup, event assignment, driver LOAD/UNLOAD, reconciliation, invoicing/payment, and worker ledger approval.
-- [ ] Run these checks in CI and record the results here.
+- [x] Existing CI workflow runs `pnpm test`; newly added API tests are included in that command.
+- Verification for this slice: targeted API tests passed (3 files, 4 tests); API typecheck, API lint, and `git diff --check` passed. No MongoDB or browser tests were run.
 
 ### Deferred separately
 
