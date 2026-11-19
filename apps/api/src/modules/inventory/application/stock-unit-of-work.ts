@@ -5,6 +5,7 @@ import type {
   StockMovementPage,
   StockTripPage,
   StockBalanceSummary,
+  EventReservation,
   StockTrip,
   OutstandingStock,
   ReconciliationLine,
@@ -12,12 +13,13 @@ import type {
 } from '../domain/stock.js';
 
 export interface StockTransaction {
-  findMovement(idempotencyKey: string): Promise<StockMovement | null>;
+  findMovement(idempotencyKey: string, operation?: StockMovement['operation']): Promise<StockMovement | null>;
   findTrip(operation: 'LOAD' | 'UNLOAD', idempotencyKey: string): Promise<StockTrip | null>;
   itemExists(itemId: string): Promise<boolean>;
   locationExists(locationId: string): Promise<boolean>;
   beginEventLoad(eventId: string): Promise<boolean>;
   adjustAvailable(itemId: string, locationId: string, quantityDelta: number): Promise<StockBalance>;
+  changeEventReservation(eventId: string, itemId: string, locationId: string, quantity: number, action: 'RESERVE' | 'RELEASE'): Promise<StockBalance>;
   loadForEvent(
     eventId: string,
     itemId: string,
@@ -32,6 +34,7 @@ export interface StockTransaction {
   ): Promise<{ balance: StockBalance; outstandingBefore: number; outstandingAfter: number }>;
   beginEventReconciliation(eventId: string): Promise<boolean>;
   listOutstanding(eventId: string): Promise<OutstandingStock[]>;
+  listEventReservations(eventId: string): Promise<EventReservation[]>;
   finalizeOutstanding(eventId: string, line: ReconciliationLine): Promise<StockBalance>;
   findReconciliation(idempotencyKey: string): Promise<StockReconciliation | null>;
   findReconciliationByEvent(eventId: string): Promise<StockReconciliation | null>;
@@ -46,11 +49,12 @@ export interface StockTransaction {
 
 export interface StockUnitOfWork {
   execute<T>(work: (transaction: StockTransaction) => Promise<T>): Promise<T>;
-  findMovement(idempotencyKey: string): Promise<StockMovement | null>;
+  findMovement(idempotencyKey: string, operation?: StockMovement['operation']): Promise<StockMovement | null>;
   findTrip(operation: 'LOAD' | 'UNLOAD', idempotencyKey: string): Promise<StockTrip | null>;
   findReconciliation(idempotencyKey: string): Promise<StockReconciliation | null>;
   findReconciliationByEvent(eventId: string): Promise<StockReconciliation | null>;
   listOutstandingForEvent(eventId: string): Promise<OutstandingStock[]>;
+  listReservationsForEvent(eventId: string, limit: number, after?: string): Promise<{ reservations: EventReservation[]; nextCursor: string | null }>;
   listBalances(locationId: string, limit: number, after?: string): Promise<StockBalancePage>;
   listMovements(
     locationId: string,

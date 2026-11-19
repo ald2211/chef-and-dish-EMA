@@ -10,7 +10,8 @@ import type {
   StockReconciliation,
   StockTripPage,
   StockBalanceSummary,
-  OutstandingStock
+  OutstandingStock,
+  EventReservation
 } from '../domain/stock.js';
 import {
   IdempotencyRaceError,
@@ -25,7 +26,8 @@ import {
   StockMovementModel,
   StockTripModel,
   EventStockStateModel,
-  StockReconciliationModel
+  StockReconciliationModel,
+  EventReservationModel
 } from './stock-models.js';
 
 interface BalanceRow {
@@ -41,7 +43,7 @@ interface BalanceRow {
 
 interface MovementRow {
   _id: Types.ObjectId;
-  operation: 'ADJUSTMENT' | 'LOAD' | 'UNLOAD' | 'RECONCILIATION';
+  operation: 'ADJUSTMENT' | 'RESERVE' | 'RELEASE' | 'LOAD' | 'UNLOAD' | 'RECONCILIATION';
   idempotencyKey: string;
   itemId: Types.ObjectId;
   locationId: Types.ObjectId;
@@ -50,6 +52,8 @@ interface MovementRow {
   actorClerkUserId: string;
   availableBefore: number;
   availableAfter: number;
+  reservedDelta?: number;
+  outOnEventDelta?: number;
   eventId?: Types.ObjectId;
   tripId?: Types.ObjectId;
   outstandingBefore?: number;
@@ -76,6 +80,8 @@ interface OutstandingRow {
   locationId: Types.ObjectId;
   quantity: number;
 }
+
+interface ReservationRow extends OutstandingRow { _id: Types.ObjectId }
 
 interface ReconciliationRow {
   _id: Types.ObjectId;
@@ -116,6 +122,8 @@ function toMovement(row: MovementRow): StockMovement {
     actorClerkUserId: row.actorClerkUserId,
     availableBefore: row.availableBefore,
     availableAfter: row.availableAfter,
+    ...(row.reservedDelta !== undefined ? { reservedDelta: row.reservedDelta } : {}),
+    ...(row.outOnEventDelta !== undefined ? { outOnEventDelta: row.outOnEventDelta } : {}),
     ...(row.eventId ? { eventId: row.eventId.toHexString() } : {}),
     ...(row.tripId ? { tripId: row.tripId.toHexString() } : {}),
     ...(row.outstandingBefore !== undefined ? { outstandingBefore: row.outstandingBefore } : {}),
@@ -171,11 +179,8 @@ export class MongooseStockUnitOfWork implements StockUnitOfWork {
       try {
         return await session.withTransaction(async () => {
           const transaction: StockTransaction = {
-            findMovement: async (idempotencyKey) => {
-              const row = await StockMovementModel.findOne({
-                operation: 'ADJUSTMENT',
-                idempotencyKey
-              })
+            findMovement: async (idempotencyKey, operation = 'ADJUSTMENT') => {
+              const row = await StockMovementModel.findOne({ operation, idempotencyKey })
                 .session(session)
                 .lean<MovementRow>()
                 .exec();
@@ -245,17 +250,55 @@ export class MongooseStockUnitOfWork implements StockUnitOfWork {
               }
               return toBalance(row);
             },
+            changeEventReservation: async (eventId, itemId, locationId, quantity, action) => {
+              const eventObjectId = new Types.ObjectId(eventId);
+              const itemObjectId = new Types.ObjectId(itemId);
+              const locationObjectId = new Types.ObjectId(locationId);
+              if (action === 'RESERVE') {
+                const balance = await StockBalanceModel.findOneAndUpdate(
+                  { itemId: itemObjectId, locationId: locationObjectId, available: { $gte: quantity } },
+                  { $inc: { available: -quantity, reserved: quantity } },
+                  { new: true, runValidators: true, session }
+                ).lean<BalanceRow>().exec();
+                if (!balance) throw new AppError(422, 'INSUFFICIENT_AVAILABLE_STOCK', 'The reservation exceeds available stock.');
+                await EventReservationModel.findOneAndUpdate(
+                  { eventId: eventObjectId, itemId: itemObjectId, locationId: locationObjectId },
+                  { $inc: { quantity }, $setOnInsert: { eventId: eventObjectId, itemId: itemObjectId, locationId: locationObjectId } },
+                  { upsert: true, new: true, runValidators: true, session }
+                ).exec();
+                return toBalance(balance);
+              }
+              const reservation = await EventReservationModel.findOneAndUpdate(
+                { eventId: eventObjectId, itemId: itemObjectId, locationId: locationObjectId, quantity: { $gte: quantity } },
+                { $inc: { quantity: -quantity } },
+                { new: true, runValidators: true, session }
+              ).lean<OutstandingRow>().exec();
+              if (!reservation) throw new AppError(422, 'INSUFFICIENT_EVENT_RESERVATION', 'The release exceeds this event’s reserved quantity.');
+              const balance = await StockBalanceModel.findOneAndUpdate(
+                { itemId: itemObjectId, locationId: locationObjectId, reserved: { $gte: quantity } },
+                { $inc: { available: quantity, reserved: -quantity } },
+                { new: true, runValidators: true, session }
+              ).lean<BalanceRow>().exec();
+              if (!balance) throw new Error('Reserved stock balance could not be reconciled.');
+              return toBalance(balance);
+            },
             loadForEvent: async (eventId, itemId, locationId, quantity) => {
               const eventObjectId = new Types.ObjectId(eventId);
               const itemObjectId = new Types.ObjectId(itemId);
               const locationObjectId = new Types.ObjectId(locationId);
+              const reservation = await EventReservationModel.findOneAndUpdate(
+                { eventId: eventObjectId, itemId: itemObjectId, locationId: locationObjectId, quantity: { $gte: quantity } },
+                { $inc: { quantity: -quantity } },
+                { new: true, runValidators: true, session }
+              ).lean<OutstandingRow>().exec();
+              if (!reservation) throw new AppError(422, 'INSUFFICIENT_EVENT_RESERVATION', 'The load exceeds this event’s reserved quantity.');
               const balanceRow = await StockBalanceModel.findOneAndUpdate(
                 {
                   itemId: itemObjectId,
                   locationId: locationObjectId,
-                  available: { $gte: quantity }
+                  reserved: { $gte: quantity }
                 },
-                { $inc: { available: -quantity, outOnEvent: quantity } },
+                { $inc: { reserved: -quantity, outOnEvent: quantity } },
                 { new: true, runValidators: true, session }
               )
                 .lean<BalanceRow>()
@@ -263,8 +306,8 @@ export class MongooseStockUnitOfWork implements StockUnitOfWork {
               if (!balanceRow) {
                 throw new AppError(
                   422,
-                  'INSUFFICIENT_AVAILABLE_STOCK',
-                  'The load exceeds available stock.'
+                  'INSUFFICIENT_EVENT_RESERVATION',
+                  'The load exceeds this event’s reserved quantity.'
                 );
               }
               const outstandingRow = await EventOutstandingModel.findOneAndUpdate(
@@ -369,6 +412,11 @@ export class MongooseStockUnitOfWork implements StockUnitOfWork {
                 quantity: row.quantity
               }));
             },
+            listEventReservations: async (eventId) => {
+              const rows = await EventReservationModel.find({ eventId: new Types.ObjectId(eventId), quantity: { $gt: 0 } })
+                .session(session).lean<OutstandingRow[]>().exec();
+              return rows.map((row) => ({ itemId: row.itemId.toHexString(), locationId: row.locationId.toHexString(), quantity: row.quantity }));
+            },
             finalizeOutstanding: async (eventId, line) => {
               const eventObjectId = new Types.ObjectId(eventId);
               const itemObjectId = new Types.ObjectId(line.itemId);
@@ -469,6 +517,8 @@ export class MongooseStockUnitOfWork implements StockUnitOfWork {
                 actorClerkUserId: row.actorClerkUserId,
                 availableBefore: row.availableBefore,
                 availableAfter: row.availableAfter,
+                ...(row.reservedDelta !== undefined ? { reservedDelta: row.reservedDelta } : {}),
+                ...(row.outOnEventDelta !== undefined ? { outOnEventDelta: row.outOnEventDelta } : {}),
                 ...(row.eventId ? { eventId: row.eventId } : {}),
                 ...(row.tripId ? { tripId: row.tripId } : {}),
                 ...(row.outstandingBefore !== undefined
@@ -516,8 +566,8 @@ export class MongooseStockUnitOfWork implements StockUnitOfWork {
     throw new IdempotencyRaceError(lastDuplicateKeyError);
   }
 
-  async findMovement(idempotencyKey: string): Promise<StockMovement | null> {
-    const row = await StockMovementModel.findOne({ operation: 'ADJUSTMENT', idempotencyKey })
+  async findMovement(idempotencyKey: string, operation: StockMovement['operation'] = 'ADJUSTMENT'): Promise<StockMovement | null> {
+    const row = await StockMovementModel.findOne({ operation, idempotencyKey })
       .lean<MovementRow>()
       .exec();
     return row ? toMovement(row) : null;
@@ -554,6 +604,19 @@ export class MongooseStockUnitOfWork implements StockUnitOfWork {
     }));
   }
 
+  async listReservationsForEvent(eventId: string, limit: number, after?: string): Promise<{ reservations: EventReservation[]; nextCursor: string | null }> {
+    const rows = await EventReservationModel.find({
+      eventId: new Types.ObjectId(eventId),
+      quantity: { $gt: 0 },
+      ...(after ? { _id: { $gt: new Types.ObjectId(after) } } : {})
+    }).sort({ _id: 1 }).limit(limit + 1).lean<ReservationRow[]>().exec();
+    const hasMore = rows.length > limit;
+    const reservations = rows.slice(0, limit).map((row) => ({
+      itemId: row.itemId.toHexString(), locationId: row.locationId.toHexString(), quantity: row.quantity
+    }));
+    return { reservations, nextCursor: hasMore ? rows[limit - 1]?._id.toHexString() ?? null : null };
+  }
+
   async listBalances(locationId: string, limit: number, after?: string): Promise<StockBalancePage> {
     const filter = after
       ? { locationId: new Types.ObjectId(locationId), _id: { $gt: new Types.ObjectId(after) } }
@@ -575,7 +638,7 @@ export class MongooseStockUnitOfWork implements StockUnitOfWork {
     after?: string
   ): Promise<StockMovementPage> {
     const filter = {
-      operation: { $in: ['ADJUSTMENT', 'LOAD', 'UNLOAD', 'RECONCILIATION'] as const },
+      operation: { $in: ['ADJUSTMENT', 'RESERVE', 'RELEASE', 'LOAD', 'UNLOAD', 'RECONCILIATION'] as const },
       locationId: new Types.ObjectId(locationId),
       ...(itemId ? { itemId: new Types.ObjectId(itemId) } : {}),
       ...(after ? { _id: { $gt: new Types.ObjectId(after) } } : {})

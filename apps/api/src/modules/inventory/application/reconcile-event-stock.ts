@@ -100,6 +100,9 @@ export async function reconcileEventStock(
       if (!(await transaction.beginEventReconciliation(request.eventId))) {
         throw new AppError(409, 'EVENT_ALREADY_RECONCILED', 'This event stock has already been reconciled.');
       }
+      if ((await transaction.listEventReservations(request.eventId)).length > 0) {
+        throw new AppError(409, 'EVENT_HAS_RESERVED_STOCK', 'Release or load all reserved stock before finalizing event reconciliation.');
+      }
 
       const outstanding = await transaction.listOutstanding(request.eventId);
       const lines = buildLines(outstanding, request.lines);
@@ -118,6 +121,7 @@ export async function reconcileEventStock(
           itemId: line.itemId,
           locationId: line.locationId,
           quantityDelta: 0,
+          outOnEventDelta: -line.quantity,
           reason: 'Event stock reconciliation',
           actorClerkUserId: request.actorClerkUserId,
           availableBefore: balance.available,

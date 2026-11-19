@@ -19,9 +19,11 @@ export interface StockAdjustment {
 
 export interface StockMovement extends StockAdjustment {
   id: string;
-  operation: 'ADJUSTMENT' | 'LOAD' | 'UNLOAD' | 'RECONCILIATION';
+  operation: 'ADJUSTMENT' | 'RESERVE' | 'RELEASE' | 'LOAD' | 'UNLOAD' | 'RECONCILIATION';
   availableBefore: number;
   availableAfter: number;
+  reservedDelta?: number;
+  outOnEventDelta?: number;
   createdAt: string;
   eventId?: string;
   tripId?: string;
@@ -67,6 +69,8 @@ export interface OutstandingStock {
   locationId: string;
   quantity: number;
 }
+
+export type EventReservation = OutstandingStock;
 
 export interface ReconciliationLine extends OutstandingStock {
   damagedQuantity: number;

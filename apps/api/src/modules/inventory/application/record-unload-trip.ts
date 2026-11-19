@@ -83,6 +83,7 @@ export async function recordUnloadTrip(
           itemId: line.itemId,
           locationId: request.locationId,
           quantityDelta: line.quantity,
+          outOnEventDelta: -line.quantity,
           reason: 'Event unload',
           actorClerkUserId: request.actorClerkUserId,
           availableBefore: balance.available - line.quantity,

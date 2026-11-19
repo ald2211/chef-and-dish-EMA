@@ -31,6 +31,7 @@ function makeUnitOfWork(outstanding: OutstandingStock[]) {
     locationExists: async () => true,
     beginEventLoad: async () => true,
     adjustAvailable: async (itemId, locationId) => makeStockBalance(itemId, locationId),
+    changeEventReservation: async (_eventId, itemId, locationId) => makeStockBalance(itemId, locationId),
     loadForEvent: async (requestedEventId, itemId, locationId, quantity) => ({
       balance: makeStockBalance(itemId, locationId), outstandingBefore: 0, outstandingAfter: quantity
     }),
@@ -39,6 +40,7 @@ function makeUnitOfWork(outstanding: OutstandingStock[]) {
     }),
     beginEventReconciliation: async () => true,
     listOutstanding: async () => outstanding,
+    listEventReservations: async () => [],
     finalizeOutstanding: async (_requestedEventId: string, line: ReconciliationLine) => makeStockBalance(line.itemId, line.locationId),
     findReconciliation: async (key) => reconciliation?.idempotencyKey === key ? reconciliation : null,
     findReconciliationByEvent: async (requestedEventId) => reconciliation?.eventId === requestedEventId ? reconciliation : null,
@@ -67,6 +69,7 @@ function makeUnitOfWork(outstanding: OutstandingStock[]) {
     findReconciliation: async (key) => reconciliation?.idempotencyKey === key ? reconciliation : null,
     findReconciliationByEvent: async (requestedEventId) => reconciliation?.eventId === requestedEventId ? reconciliation : null,
     listOutstandingForEvent: async () => outstanding,
+    listReservationsForEvent: async () => ({ reservations: [], nextCursor: null }),
     listBalances: async () => ({ balances: [], nextCursor: null }),
     listMovements: async () => ({ movements: [], nextCursor: null }),
     listTripsForEvent: async () => ({ trips: [], nextCursor: null }),

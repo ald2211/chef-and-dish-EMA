@@ -139,7 +139,7 @@
 
 These tasks were checked against the business invariants, current API routes, and current web screens. Implement them one phase at a time; do not treat API-only support as a completed user workflow.
 
-Immediate next slice: Phase 16, reserved-stock workflow. Reservation semantics must be agreed before changing stock behavior.
+Immediate next slice: Phase 17, inventory balances and movement history UI.
 
 ### Phase 15 — Admin inventory catalog UI (complete)
 
@@ -149,12 +149,13 @@ Immediate next slice: Phase 16, reserved-stock workflow. Reservation semantics m
 - Backend create/list APIs already exist; this phase is web work.
 - Web typecheck and lint passed; API lint/typecheck and OpenAPI validation are unaffected by this web-only change. Tests were not run.
 
-### Phase 16 — Reserved-stock workflow
+### Phase 16 — Reserved-stock workflow (complete)
 
-- [ ] Define when stock becomes reserved, which event actions reserve it, and when reservations are released.
-- [ ] Add authorized, atomic reserve/release application operations and API contracts; prevent reservations from exceeding available stock and record immutable movements.
-- [ ] Add the relevant admin workflow and show reserved quantities in the event/inventory experience.
-- The balance model has a `reserved` quantity, but no use case currently changes it. Confirm reservation semantics before implementing stock mutations.
+- [x] User chose reserve-before-LOAD: admins reserve whole-unit event quantities at a named location; LOAD consumes the event reservation; admins release unused quantity to available stock.
+- [x] Added admin-only, idempotent reserve/release operations and bounded event reservation listing. Balance, event reservation, and immutable movement writes run in one MongoDB transaction.
+- [x] LOAD now requires an event reservation and moves reserved units to out-on-event; reconciliation cannot finalize while unused reservations remain.
+- [x] Added the admin reserve/release workflow and the driver LOAD guidance. OpenAPI documents the new endpoints and stock bucket deltas.
+- API/web typecheck, lint, OpenAPI validation, and `git diff --check` passed; tests were not run.
 
 ### Phase 17 — Inventory balances and movement history UI
 

@@ -15,6 +15,7 @@ import { adjustStock } from '../application/adjust-stock.js';
 import { recordLoadTrip } from '../application/record-load-trip.js';
 import { recordUnloadTrip } from '../application/record-unload-trip.js';
 import { reconcileEventStock } from '../application/reconcile-event-stock.js';
+import { changeEventReservation } from '../application/change-event-reservation.js';
 import type { StockUnitOfWork } from '../application/stock-unit-of-work.js';
 import { MongooseLocationRepository } from '../infrastructure/mongoose-location-repository.js';
 import { MongooseItemRepository } from '../infrastructure/mongoose-item-repository.js';
@@ -223,6 +224,35 @@ inventoryRouter.post('/unload-trips', async (request, response) => {
     stockUnitOfWork
   );
   response.status(result.replayed ? 200 : 201).json({ data: result.trip });
+});
+
+const eventReservationSchema = z.object({
+  itemId: z.string().regex(/^[0-9a-fA-F]{24}$/),
+  locationId: z.string().regex(/^[0-9a-fA-F]{24}$/),
+  quantity: z.number().int().safe().positive(),
+  action: z.enum(['RESERVE', 'RELEASE']),
+  reason: z.string().trim().min(1).max(240)
+}).strict();
+
+inventoryRouter.get('/events/:eventId/reservations', async (request, response) => {
+  const actor = await authenticatedUser(request);
+  requireAdmin(actor);
+  const eventId = eventIdSchema.parse(request.params.eventId);
+  await getEvent(eventId, actor.role, actor.clerkUserId, events);
+  const query = listItemsQuery.parse(request.query);
+  const page = await stockUnitOfWork.listReservationsForEvent(eventId, query.limit, query.after);
+  response.status(200).json({ data: page.reservations, pagination: { nextCursor: page.nextCursor } });
+});
+
+inventoryRouter.post('/events/:eventId/reservations', async (request, response) => {
+  const actor = await authenticatedUser(request);
+  requireAdmin(actor);
+  const eventId = eventIdSchema.parse(request.params.eventId);
+  await getEvent(eventId, actor.role, actor.clerkUserId, events);
+  const input = eventReservationSchema.parse(request.body);
+  const idempotencyKey = idempotencyKeySchema.parse(request.get('Idempotency-Key'));
+  const result = await changeEventReservation({ ...input, eventId, idempotencyKey, actorClerkUserId: actor.clerkUserId }, stockUnitOfWork);
+  response.status(result.replayed ? 200 : 201).json({ data: result.movement });
 });
 
 inventoryRouter.get('/events/:eventId/outstanding', async (request, response) => {

@@ -131,6 +131,7 @@ export function DriverOperations() {
             <option value="">Choose a stock location</option>{locations.map((location) => <option key={location.id} value={location.id}>{location.name} ({location.code})</option>)}
           </select></label>
         </div>
+        {operation === 'LOAD' && <p className="muted reservation-guidance">An admin must reserve these item quantities for this event before you can record the load.</p>}
         {eventsQuery.isError && <p className="error-message">{eventsQuery.error.message}</p>}
         {locationsQuery.isError && <p className="error-message">{locationsQuery.error.message}</p>}
 

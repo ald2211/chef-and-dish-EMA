@@ -12,7 +12,7 @@ interface StockBalanceDocument {
 }
 
 interface StockMovementDocument {
-  operation: 'ADJUSTMENT' | 'LOAD' | 'UNLOAD' | 'RECONCILIATION';
+  operation: 'ADJUSTMENT' | 'RESERVE' | 'RELEASE' | 'LOAD' | 'UNLOAD' | 'RECONCILIATION';
   idempotencyKey: string;
   itemId: Types.ObjectId;
   locationId: Types.ObjectId;
@@ -21,6 +21,8 @@ interface StockMovementDocument {
   actorClerkUserId: string;
   availableBefore: number;
   availableAfter: number;
+  reservedDelta?: number;
+  outOnEventDelta?: number;
   eventId?: Types.ObjectId;
   tripId?: Types.ObjectId;
   outstandingBefore?: number;
@@ -99,7 +101,7 @@ const stockMovementSchema = new Schema<StockMovementDocument>(
   {
     operation: {
       type: String,
-      enum: ['ADJUSTMENT', 'LOAD', 'UNLOAD', 'RECONCILIATION'],
+      enum: ['ADJUSTMENT', 'RESERVE', 'RELEASE', 'LOAD', 'UNLOAD', 'RECONCILIATION'],
       required: true,
       immutable: true
     },
@@ -116,6 +118,8 @@ const stockMovementSchema = new Schema<StockMovementDocument>(
     actorClerkUserId: { type: String, required: true, immutable: true },
     availableBefore: { type: Number, required: true, immutable: true, min: 0 },
     availableAfter: { type: Number, required: true, immutable: true, min: 0 },
+    reservedDelta: { type: Number, immutable: true, validate: Number.isSafeInteger },
+    outOnEventDelta: { type: Number, immutable: true, validate: Number.isSafeInteger },
     eventId: { type: Schema.Types.ObjectId, immutable: true },
     tripId: { type: Schema.Types.ObjectId, immutable: true },
     outstandingBefore: { type: Number, immutable: true, min: 0 },
@@ -167,6 +171,18 @@ const eventOutstandingSchema = new Schema<EventOutstandingDocument>(
 );
 eventOutstandingSchema.index({ eventId: 1, itemId: 1, locationId: 1 }, { unique: true });
 
+const eventReservationSchema = new Schema<EventOutstandingDocument>(
+  {
+    eventId: { type: Schema.Types.ObjectId, required: true, immutable: true },
+    itemId: { type: Schema.Types.ObjectId, required: true, immutable: true },
+    locationId: { type: Schema.Types.ObjectId, required: true, immutable: true },
+    quantity: { type: Number, required: true, min: 0, default: 0, validate: Number.isSafeInteger }
+  },
+  { timestamps: true, versionKey: false }
+);
+eventReservationSchema.index({ eventId: 1, itemId: 1, locationId: 1 }, { unique: true });
+eventReservationSchema.index({ eventId: 1, _id: 1 });
+
 const eventStockStateSchema = new Schema<EventStockStateDocument>(
   {
     eventId: { type: Schema.Types.ObjectId, required: true, immutable: true },
@@ -212,6 +228,7 @@ export const EventOutstandingModel = model<EventOutstandingDocument>(
   'EventOutstanding',
   eventOutstandingSchema
 );
+export const EventReservationModel = model<EventOutstandingDocument>('EventReservation', eventReservationSchema);
 export const EventStockStateModel = model<EventStockStateDocument>(
   'EventStockState',
   eventStockStateSchema

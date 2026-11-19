@@ -34,6 +34,13 @@ const locationSchema = z.object({
   code: z.string().trim().toUpperCase().regex(/^[A-Z0-9][A-Z0-9_-]{0,31}$/),
   name: z.string().trim().min(1).max(120)
 }).strict();
+const reservationChangeSchema = z.object({
+  itemId: z.string().regex(/^[0-9a-fA-F]{24}$/),
+  locationId: z.string().regex(/^[0-9a-fA-F]{24}$/),
+  quantity: z.number().int().safe().positive(),
+  action: z.enum(['RESERVE', 'RELEASE']),
+  reason: z.string().trim().min(1).max(240)
+}).strict();
 
 interface AllocationInput { damaged: string; missing: string }
 
@@ -54,6 +61,9 @@ export function AdminInventory({ events }: { events: EventSummary[] }) {
   const [itemFeedback, setItemFeedback] = useState<{ error: boolean; text: string } | null>(null);
   const [newLocation, setNewLocation] = useState({ code: '', name: '' });
   const [locationFeedback, setLocationFeedback] = useState<{ error: boolean; text: string } | null>(null);
+  const [reservationInput, setReservationInput] = useState({ itemId: '', locationId: '', quantity: '', action: 'RESERVE' as 'RESERVE' | 'RELEASE', reason: '' });
+  const [reservationKey, setReservationKey] = useState(newKey);
+  const [reservationFeedback, setReservationFeedback] = useState<{ error: boolean; text: string } | null>(null);
 
   const itemsQuery = useInfiniteQuery({
     queryKey: ['inventory', 'items'], initialPageParam: 'first',
@@ -85,6 +95,17 @@ export function AdminInventory({ events }: { events: EventSummary[] }) {
       data: z.array(z.object({ itemId: z.string(), locationId: z.string(), quantity: z.number().int().positive() }))
     }))
   });
+  const reservationsQuery = useInfiniteQuery({
+    queryKey: ['inventory', 'reservations', eventId], enabled: Boolean(eventId), initialPageParam: 'first',
+    queryFn: async ({ pageParam }) => {
+      const params = new URLSearchParams({ limit: '100' });
+      if (pageParam !== 'first') params.set('after', pageParam);
+      return apiRequest(`/inventory/events/${eventId}/reservations?${params}`, requireToken(await getToken()), z.object({
+        data: z.array(z.object({ itemId: z.string(), locationId: z.string(), quantity: z.number().int().positive() })),
+        pagination: z.object({ nextCursor: z.string().nullable() })
+      }));
+    }, getNextPageParam: (page) => page.pagination.nextCursor ?? undefined
+  });
 
   const createItemMutation = useMutation({
     mutationFn: async (body: z.infer<typeof itemSchema>) => apiRequest(
@@ -106,6 +127,21 @@ export function AdminInventory({ events }: { events: EventSummary[] }) {
       setNewLocation({ code: '', name: '' });
       setLocationFeedback({ error: false, text: 'Stock location added.' });
       await queryClient.invalidateQueries({ queryKey: ['inventory', 'locations'] });
+    }
+  });
+  const reservationMutation = useMutation({
+    mutationFn: async (body: z.infer<typeof reservationChangeSchema>) => apiRequest(
+      `/inventory/events/${eventId}/reservations`, requireToken(await getToken()), z.object({ data: z.object({ id: z.string() }) }),
+      { method: 'POST', headers: { 'Idempotency-Key': reservationKey }, body: JSON.stringify(body) }
+    ),
+    onSuccess: async () => {
+      setReservationFeedback({ error: false, text: 'Event reservation updated.' });
+      setReservationKey(newKey());
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['inventory', 'reservations', eventId] }),
+        queryClient.invalidateQueries({ queryKey: ['inventory', 'balances'] }),
+        queryClient.invalidateQueries({ queryKey: ['reports', 'overview'] })
+      ]);
     }
   });
 
@@ -146,6 +182,7 @@ export function AdminInventory({ events }: { events: EventSummary[] }) {
   const locationNames = new Map(locations.map((location) => [location.id, `${location.name} (${location.code})`]));
 
   const outstandingLines = outstandingQuery.data?.data ?? [];
+  const reservedLines = reservationsQuery.data?.pages.flatMap((page) => page.data) ?? [];
   const selectedEvent = events.find((event) => event.id === eventId);
 
   function updateAdjustment(action: () => void) {
@@ -184,6 +221,21 @@ export function AdminInventory({ events }: { events: EventSummary[] }) {
     }
     setLocationFeedback(null);
     createLocationMutation.mutate(parsed.data);
+  }
+
+  function submitReservation(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const parsed = reservationChangeSchema.safeParse({ ...reservationInput, quantity: Number(reservationInput.quantity) });
+    if (!parsed.success) {
+      setReservationFeedback({ error: true, text: parsed.error.issues[0]?.message ?? 'Check the reservation details.' });
+      return;
+    }
+    if (!eventId) {
+      setReservationFeedback({ error: true, text: 'Choose an event before changing its reservations.' });
+      return;
+    }
+    setReservationFeedback(null);
+    reservationMutation.mutate(parsed.data);
   }
 
   function submitReconciliation(event: FormEvent<HTMLFormElement>) {
@@ -240,6 +292,24 @@ export function AdminInventory({ events }: { events: EventSummary[] }) {
       </form>
       {(adjustmentFeedback || adjustmentMutation.isError) && <p className={adjustmentFeedback?.error || adjustmentMutation.isError ? 'error-message' : 'success-message'} role="status">{adjustmentMutation.isError ? adjustmentMutation.error.message : adjustmentFeedback?.text}</p>}
       {(itemsQuery.isError || locationsQuery.isError || balancesQuery.isError) && <p className="error-message">{itemsQuery.error?.message ?? locationsQuery.error?.message ?? balancesQuery.error?.message}</p>}
+    </section>
+
+    <section className="panel">
+      <div className="panel-heading"><div><p className="eyebrow">EVENT STOCK PLANNING</p><h2>Reserve stock before dispatch</h2><p className="muted">Reservations reduce available stock. LOAD trips consume reserved units; release unused quantities before closing the event.</p></div>
+        <label className="event-picker">Event<select value={eventId} disabled={reservationMutation.isPending || reconciliationMutation.isPending} onChange={(event) => { setEventId(event.target.value); setAllocations({}); setReconciliationKey(newKey()); setReservationKey(newKey()); setReservationFeedback(null); setReconciliationFeedback(null); }}><option value="">Choose an event</option>{events.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}</select></label>
+      </div>
+      {eventId && <form className="form-grid inventory-form" onSubmit={submitReservation}>
+        <label>Action<select value={reservationInput.action} disabled={reservationMutation.isPending} onChange={(event) => { setReservationInput({ ...reservationInput, action: event.target.value as 'RESERVE' | 'RELEASE' }); setReservationKey(newKey()); setReservationFeedback(null); }}><option value="RESERVE">Reserve for event</option><option value="RELEASE">Release to available</option></select></label>
+        <label>Stock location<select value={reservationInput.locationId} disabled={reservationMutation.isPending} onChange={(event) => { setReservationInput({ ...reservationInput, locationId: event.target.value }); setReservationKey(newKey()); setReservationFeedback(null); }} required><option value="">Choose a location</option>{locations.map((location) => <option key={location.id} value={location.id}>{location.name} ({location.code})</option>)}</select></label>
+        <label>Item<select value={reservationInput.itemId} disabled={reservationMutation.isPending} onChange={(event) => { setReservationInput({ ...reservationInput, itemId: event.target.value }); setReservationKey(newKey()); setReservationFeedback(null); }} required><option value="">Choose an item</option>{items.map((item) => <option key={item.id} value={item.id}>{item.sku} · {item.name}</option>)}</select></label>
+        <label>Whole units<input type="number" min="1" step="1" value={reservationInput.quantity} disabled={reservationMutation.isPending} onChange={(event) => { setReservationInput({ ...reservationInput, quantity: event.target.value }); setReservationKey(newKey()); setReservationFeedback(null); }} required /></label>
+        <label>Reason<input value={reservationInput.reason} maxLength={240} disabled={reservationMutation.isPending} onChange={(event) => { setReservationInput({ ...reservationInput, reason: event.target.value }); setReservationKey(newKey()); setReservationFeedback(null); }} placeholder="Event preparation" required /></label>
+        <button className="button" disabled={reservationMutation.isPending || !items.length || !locations.length}>{reservationMutation.isPending ? 'Updating...' : reservationInput.action === 'RESERVE' ? 'Reserve stock' : 'Release stock'}</button>
+      </form>}
+      {(reservationFeedback || reservationMutation.isError) && <p className={reservationFeedback?.error || reservationMutation.isError ? 'error-message' : 'success-message'} role="status">{reservationMutation.isError ? reservationMutation.error.message : reservationFeedback?.text}</p>}
+      {eventId && reservationsQuery.isError && <p className="error-message">{reservationsQuery.error.message}</p>}
+      {eventId && reservationsQuery.data && reservedLines.length === 0 && <p className="muted reconciliation-empty">No stock is currently reserved for this event.</p>}
+      {reservedLines.length > 0 && <div className="reservation-list"><h3>Reserved quantities</h3>{reservedLines.map((line) => <div className="catalog-row" key={`${line.itemId}:${line.locationId}`}><strong>{itemNames.get(line.itemId) ?? line.itemId}</strong><span>{locationNames.get(line.locationId) ?? line.locationId}</span><small>{line.quantity} units reserved</small></div>)}{reservationsQuery.hasNextPage && <button className="text-button" type="button" disabled={reservationsQuery.isFetchingNextPage} onClick={() => void reservationsQuery.fetchNextPage()}>Load more reservations</button>}</div>}
     </section>
 
     <section className="panel">

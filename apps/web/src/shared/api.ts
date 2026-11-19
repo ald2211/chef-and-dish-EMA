@@ -97,7 +97,7 @@ export const eventAuditResponseSchema = z.object({
         pagination: paginationSchema
       }),
       movements: z.object({
-        data: z.array(z.object({ id: z.string(), operation: z.string(), itemId: z.string(), locationId: z.string(), quantityDelta: z.number(), reason: z.string(), damagedDelta: z.number().optional(), missingDelta: z.number().optional(), createdAt: z.string() })),
+        data: z.array(z.object({ id: z.string(), operation: z.string(), itemId: z.string(), locationId: z.string(), quantityDelta: z.number(), reservedDelta: z.number().optional(), outOnEventDelta: z.number().optional(), reason: z.string(), damagedDelta: z.number().optional(), missingDelta: z.number().optional(), createdAt: z.string() })),
         pagination: paginationSchema
       }),
       reconciliation: z.object({
