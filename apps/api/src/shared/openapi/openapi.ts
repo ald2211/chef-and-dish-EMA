@@ -15,6 +15,11 @@ export const openApiDocument = {
       '403': { description: 'Administrator access is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
       '503': { description: 'Authentication is not configured', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
     } } },
+    '/users/access-audit': { get: { summary: 'List the latest 100 role and access changes (admin only)', security: [{ bearerAuth: [] }], responses: {
+      '200': { description: 'Recent identity access audit records', content: { 'application/json': { schema: { $ref: '#/components/schemas/UserAccessAuditResponse' } } } },
+      '401': { description: 'Authentication is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+      '403': { description: 'Administrator access is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
+    } } },
     '/users/{clerkUserId}': { patch: { summary: 'Change an application user role or access status (admin only)', security: [{ bearerAuth: [] }], parameters: [
       { name: 'clerkUserId', in: 'path', required: true, schema: { type: 'string', pattern: '^user_[A-Za-z0-9]+$' } }
     ], requestBody: { required: true, content: { 'application/json': { schema: { $ref: '#/components/schemas/ChangeUserAccessRequest' } } } }, responses: {
@@ -488,7 +493,8 @@ export const openApiDocument = {
       DriverAccountsResponse: { type: 'object', required: ['data'], properties: { data: { type: 'array', items: { $ref: '#/components/schemas/DriverAccount' } } } },
       UserAccount: { type: 'object', required: ['clerkUserId', 'displayName', 'emailAddress', 'role', 'active'], properties: { clerkUserId: { type: 'string' }, displayName: { type: 'string' }, emailAddress: { type: ['string', 'null'], format: 'email' }, role: { type: 'string', enum: ['ADMIN', 'DRIVER'] }, active: { type: 'boolean' } } },
       UserListResponse: { type: 'object', required: ['data'], properties: { data: { type: 'array', items: { $ref: '#/components/schemas/UserAccount' } } } },
-      ChangeUserAccessRequest: { type: 'object', additionalProperties: false, minProperties: 1, properties: { role: { type: 'string', enum: ['ADMIN', 'DRIVER'] }, active: { type: 'boolean' } } },
+      ChangeUserAccessRequest: { type: 'object', additionalProperties: false, required: ['reason'], minProperties: 2, properties: { role: { type: 'string', enum: ['ADMIN', 'DRIVER'] }, active: { type: 'boolean' }, reason: { type: 'string', minLength: 3, maxLength: 500 } } },
+      UserAccessAuditResponse: { type: 'object', required: ['data'], properties: { data: { type: 'array', maxItems: 100, items: { type: 'object', required: ['id', 'actorClerkUserId', 'targetClerkUserId', 'previousRole', 'newRole', 'previousActive', 'newActive', 'reason', 'createdAt'], properties: { id: { type: 'string' }, actorClerkUserId: { type: 'string' }, targetClerkUserId: { type: 'string' }, previousRole: { type: 'string', enum: ['ADMIN', 'DRIVER'] }, newRole: { type: 'string', enum: ['ADMIN', 'DRIVER'] }, previousActive: { type: 'boolean' }, newActive: { type: 'boolean' }, reason: { type: 'string' }, createdAt: { type: 'string', format: 'date-time' } } } } } },
       UserAccessResponse: { type: 'object', required: ['data'], properties: { data: { type: 'object', required: ['clerkUserId', 'role', 'active'], properties: { clerkUserId: { type: 'string' }, role: { type: 'string', enum: ['ADMIN', 'DRIVER'] }, active: { type: 'boolean' } } } } },
       DriverResponse: { type: 'object', required: ['data'], properties: { data: { allOf: [{ $ref: '#/components/schemas/DriverAccount' }, { type: 'object', required: ['role'], properties: { role: { type: 'string', const: 'DRIVER' } } }] } } },
       CreateEventRequest: { type: 'object', additionalProperties: false, required: ['name', 'startsAt', 'location'], properties: { name: { type: 'string', minLength: 1, maxLength: 160 }, startsAt: { type: 'string', format: 'date-time' }, location: { type: 'string', minLength: 1, maxLength: 240 } } },

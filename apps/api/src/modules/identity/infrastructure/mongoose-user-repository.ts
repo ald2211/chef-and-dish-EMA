@@ -1,6 +1,6 @@
 import type { UserRepository } from '../application/user-repository.js';
-import type { DriverProfile, IdentityUser, UserAccessChange } from '../domain/user.js';
-import { UserAccessGuardModel, UserModel } from './user-model.js';
+import type { DriverProfile, IdentityUser, UserAccessAudit, UserAccessChange } from '../domain/user.js';
+import { UserAccessAuditModel, UserAccessGuardModel, UserModel } from './user-model.js';
 import { AppError } from '../../../shared/errors/app-error.js';
 
 export class MongooseUserRepository implements UserRepository {
@@ -68,7 +68,7 @@ export class MongooseUserRepository implements UserRepository {
       .exec();
   }
 
-  async changeUserAccess(clerkUserId: string, change: UserAccessChange): Promise<IdentityUser | null> {
+  async changeUserAccess(actorClerkUserId: string, clerkUserId: string, change: UserAccessChange, reason: string): Promise<IdentityUser | null> {
     const session = await UserModel.db.startSession();
     let updatedUser: IdentityUser | null = null;
     try {
@@ -84,6 +84,10 @@ export class MongooseUserRepository implements UserRepository {
 
         const nextRole = change.role ?? current.role;
         const nextActive = change.active ?? current.active;
+        if (nextRole === current.role && nextActive === current.active) {
+          updatedUser = current;
+          return;
+        }
         if (current.role === 'ADMIN' && current.active && (nextRole !== 'ADMIN' || !nextActive)) {
           const activeAdmins = await UserModel.countDocuments({ role: 'ADMIN', active: true }).session(session).exec();
           if (activeAdmins <= 1) throw new AppError(409, 'LAST_ACTIVE_ADMIN', 'At least one active administrator must remain.');
@@ -94,10 +98,22 @@ export class MongooseUserRepository implements UserRepository {
           { $set: change },
           { new: true, runValidators: true, session }
         ).select({ clerkUserId: 1, role: 1, active: 1, displayName: 1, emailAddress: 1, _id: 0 }).lean<IdentityUser>().exec();
+        await UserAccessAuditModel.create([{
+          actorClerkUserId, targetClerkUserId: clerkUserId,
+          previousRole: current.role, newRole: nextRole,
+          previousActive: current.active, newActive: nextActive, reason
+        }], { session });
       });
       return updatedUser;
     } finally {
       await session.endSession();
     }
+  }
+
+  async listUserAccessAudit(limit: number): Promise<UserAccessAudit[]> {
+    const entries = await UserAccessAuditModel.find({})
+      .sort({ createdAt: -1, _id: -1 }).limit(limit)
+      .lean<Array<UserAccessAudit & { _id: { toString(): string }; createdAt: Date }>>().exec();
+    return entries.map(({ _id, createdAt, ...entry }) => ({ ...entry, id: _id.toString(), createdAt: createdAt.toISOString() }));
   }
 }

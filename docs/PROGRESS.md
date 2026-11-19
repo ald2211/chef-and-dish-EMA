@@ -139,7 +139,7 @@
 
 These tasks were checked against the business invariants, current API routes, and current web screens. Implement them one phase at a time; do not treat API-only support as a completed user workflow.
 
-Immediate next slice: Phase 19, durable identity access audit.
+Immediate next slice: Phase 20, isolated critical workflow verification.
 
 ### Phase 15 — Admin inventory catalog UI (complete)
 
@@ -174,9 +174,10 @@ Immediate next slice: Phase 19, durable identity access audit.
 
 ### Phase 19 — Identity access audit
 
-- [ ] Persist actor, target, previous/new role, previous/new access status, reason, and timestamp for role changes and blocks/unblocks.
-- [ ] Expose a bounded admin audit view and document retention/access rules.
-- The user-access page is implemented, but its changes are not yet recorded as durable audit history.
+- [x] Persist actor, target, previous/new role, previous/new access status, reason, and timestamp atomically with actual role or access-status changes.
+- [x] Expose the latest 100 records in an admin-only audit view. Each change requires a reason; no audit delete endpoint or automatic expiry is configured.
+- [x] Access rule: only active application admins can list history. It contains Clerk user IDs and the recorded reason. Records are retained until an authorized operational retention policy is established; production retention review remains deferred.
+- Verification: API/web typecheck, API/web lint, OpenAPI validation, and `git diff --check` passed. Tests not run.
 
 ### Phase 20 — Critical workflow verification
 

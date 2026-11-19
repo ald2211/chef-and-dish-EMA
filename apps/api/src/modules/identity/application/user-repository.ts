@@ -1,4 +1,4 @@
-import type { DriverProfile, IdentityUser, UserAccessChange } from '../domain/user.js';
+import type { DriverProfile, IdentityUser, UserAccessAudit, UserAccessChange } from '../domain/user.js';
 
 export interface UserRepository {
   findByClerkUserId(clerkUserId: string): Promise<IdentityUser | null>;
@@ -7,5 +7,6 @@ export interface UserRepository {
   createDriverIfMissing(clerkUserId: string, profile: DriverProfile): Promise<IdentityUser>;
   listDrivers(query?: string): Promise<IdentityUser[]>;
   listUsers(): Promise<IdentityUser[]>;
-  changeUserAccess(clerkUserId: string, change: UserAccessChange): Promise<IdentityUser | null>;
+  changeUserAccess(actorClerkUserId: string, clerkUserId: string, change: UserAccessChange, reason: string): Promise<IdentityUser | null>;
+  listUserAccessAudit(limit: number): Promise<UserAccessAudit[]>;
 }

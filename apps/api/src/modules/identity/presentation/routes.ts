@@ -18,7 +18,7 @@ const inviteDriverRequest = z.object({
   emailAddress: z.string().trim().email().max(254)
 }).strict();
 const driverSearchQuery = z.object({ query: z.string().trim().min(2).max(100) }).strict();
-const changeUserAccessRequest = z.object({ role: z.enum(userRoles).optional(), active: z.boolean().optional() })
+const changeUserAccessRequest = z.object({ role: z.enum(userRoles).optional(), active: z.boolean().optional(), reason: z.string().trim().min(3).max(500) })
   .strict()
   .refine((value) => value.role !== undefined || value.active !== undefined);
 const driverInvitationMetadataSchema = z.object({
@@ -87,6 +87,24 @@ identityRouter.get('/users', async (request, response, next) => {
   }) });
 });
 
+identityRouter.get('/users/access-audit', async (request, response, next) => {
+  if (!env.clerkConfigured) {
+    next(new AppError(503, 'AUTH_NOT_CONFIGURED', 'Authentication is not configured.'));
+    return;
+  }
+  const { userId } = getAuth(request);
+  if (!userId) {
+    next(new AppError(401, 'UNAUTHENTICATED', 'Authentication is required.'));
+    return;
+  }
+  const actor = await resolveIdentity(userId, env.initialAdminClerkUserIds, users);
+  if (actor.role !== 'ADMIN') {
+    next(new AppError(403, 'ADMIN_REQUIRED', 'Administrator access is required.'));
+    return;
+  }
+  response.status(200).json({ data: await users.listUserAccessAudit(100) });
+});
+
 identityRouter.patch('/users/:clerkUserId', async (request, response, next) => {
   if (!env.clerkConfigured) {
     next(new AppError(503, 'AUTH_NOT_CONFIGURED', 'Authentication is not configured.'));
@@ -111,7 +129,7 @@ identityRouter.patch('/users/:clerkUserId', async (request, response, next) => {
   const changes: UserAccessChange = {};
   if (change.data.role !== undefined) changes.role = change.data.role;
   if (change.data.active !== undefined) changes.active = change.data.active;
-  const updated = await changeUserAccess(userId, targetId.data, changes, users);
+  const updated = await changeUserAccess(userId, targetId.data, changes, change.data.reason, users);
   response.status(200).json({ data: { clerkUserId: updated.clerkUserId, role: updated.role, active: updated.active } });
 });
 

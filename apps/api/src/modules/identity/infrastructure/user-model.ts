@@ -1,5 +1,5 @@
 import { model, Schema } from 'mongoose';
-import { userRoles, type IdentityUser } from '../domain/user.js';
+import { userRoles, type IdentityUser, type UserAccessAudit } from '../domain/user.js';
 
 const userSchema = new Schema<IdentityUser>({
   clerkUserId: { type: String, required: true, unique: true, immutable: true },
@@ -24,6 +24,19 @@ const userAccessGuardSchema = new Schema<UserAccessGuard>({
 }, { collection: 'identity_access_guards', versionKey: false, timestamps: false });
 
 export const UserAccessGuardModel = model<UserAccessGuard>('IdentityUserAccessGuard', userAccessGuardSchema);
+
+const userAccessAuditSchema = new Schema<UserAccessAudit>({
+  actorClerkUserId: { type: String, required: true, immutable: true },
+  targetClerkUserId: { type: String, required: true, immutable: true },
+  previousRole: { type: String, enum: userRoles, required: true, immutable: true },
+  newRole: { type: String, enum: userRoles, required: true, immutable: true },
+  previousActive: { type: Boolean, required: true, immutable: true },
+  newActive: { type: Boolean, required: true, immutable: true },
+  reason: { type: String, required: true, immutable: true }
+}, { collection: 'identity_access_audit', timestamps: { createdAt: true, updatedAt: false }, versionKey: false });
+
+userAccessAuditSchema.index({ createdAt: -1, _id: -1 });
+export const UserAccessAuditModel = model<UserAccessAudit>('IdentityUserAccessAudit', userAccessAuditSchema);
 
 export async function ensureUserAccessGuard(): Promise<void> {
   await UserAccessGuardModel.updateOne(

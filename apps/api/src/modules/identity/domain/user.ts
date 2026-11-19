@@ -18,3 +18,15 @@ export interface UserAccessChange {
   role?: UserRole;
   active?: boolean;
 }
+
+export interface UserAccessAudit {
+  id: string;
+  actorClerkUserId: string;
+  targetClerkUserId: string;
+  previousRole: UserRole;
+  newRole: UserRole;
+  previousActive: boolean;
+  newActive: boolean;
+  reason: string;
+  createdAt: string;
+}
