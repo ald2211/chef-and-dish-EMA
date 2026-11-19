@@ -139,14 +139,15 @@
 
 These tasks were checked against the business invariants, current API routes, and current web screens. Implement them one phase at a time; do not treat API-only support as a completed user workflow.
 
-Immediate next slice: Phase 15, admin item and stock-location creation forms.
+Immediate next slice: Phase 16, reserved-stock workflow. Reservation semantics must be agreed before changing stock behavior.
 
-### Phase 15 — Admin inventory catalog UI
+### Phase 15 — Admin inventory catalog UI (complete)
 
-- [ ] Add an admin form to create inventory items (SKU, name, unit) and a paginated catalog list.
-- [ ] Add an admin form to create stock locations (code, name) and a paginated location list.
-- [ ] Show duplicate/validation errors and refresh stock adjustment and driver trip selectors after catalog changes.
+- [x] Add an admin form to create inventory items (SKU, name, unit) and a paginated catalog list.
+- [x] Add an admin form to create stock locations (code, name) and a paginated location list.
+- [x] Show duplicate/validation errors and refresh stock adjustment and driver trip selectors after catalog changes.
 - Backend create/list APIs already exist; this phase is web work.
+- Web typecheck and lint passed; API lint/typecheck and OpenAPI validation are unaffected by this web-only change. Tests were not run.
 
 ### Phase 16 — Reserved-stock workflow
 

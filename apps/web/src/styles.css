@@ -101,6 +101,15 @@ input::placeholder { color: #abb4ac; }
 .list-more-row { display: flex; gap: 20px; }
 .trip-submit { justify-self: start; min-width: 170px; }
 .inventory-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.catalog-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 22px; }
+.catalog-form { display: grid; gap: 11px; }
+.catalog-form > button { justify-self: start; }
+.catalog-list { display: grid; gap: 0; margin-top: 22px; border-top: 1px solid #edf0ec; }
+.catalog-list h3 { margin: 14px 0 2px; color: #526057; }
+.catalog-row { display: grid; grid-template-columns: minmax(90px, .8fr) minmax(0, 1.5fr) minmax(70px, .6fr); align-items: center; gap: 12px; padding: 9px 0; border-bottom: 1px solid #f0f2ef; color: #526057; font-size: 11px; }
+.catalog-row strong { color: #304737; }
+.catalog-row span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.catalog-row small { color: #89948c; text-align: right; }
 .inventory-balance { align-self: center; margin: 0; color: #6f7d72; font-size: 11px; }
 .inventory-balance strong { color: #294632; font-size: 14px; }
 .inventory-actions { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
