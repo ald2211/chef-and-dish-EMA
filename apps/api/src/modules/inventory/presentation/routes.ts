@@ -74,6 +74,7 @@ const stockAdjustmentSchema = z
 const balanceQuery = z
   .object({
     locationId: z.string().regex(/^[0-9a-fA-F]{24}$/),
+    itemId: z.string().regex(/^[0-9a-fA-F]{24}$/).optional(),
     limit: z.coerce.number().int().min(1).max(100).default(50),
     after: z
       .string()
@@ -81,14 +82,7 @@ const balanceQuery = z
       .optional()
   })
   .strict();
-const movementQuery = balanceQuery
-  .extend({
-    itemId: z
-      .string()
-      .regex(/^[0-9a-fA-F]{24}$/)
-      .optional()
-  })
-  .strict();
+const movementQuery = balanceQuery;
 const idempotencyKeySchema = z
   .string()
   .min(8)
@@ -284,7 +278,7 @@ inventoryRouter.get('/balances', async (request, response) => {
   const actor = await authenticatedUser(request);
   requireAdmin(actor);
   const query = balanceQuery.parse(request.query);
-  const page = await stockUnitOfWork.listBalances(query.locationId, query.limit, query.after);
+  const page = await stockUnitOfWork.listBalances(query.locationId, query.limit, query.after, query.itemId);
   response.status(200).json({ data: page.balances, pagination: { nextCursor: page.nextCursor } });
 });
 

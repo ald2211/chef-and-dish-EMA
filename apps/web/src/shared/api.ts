@@ -84,6 +84,23 @@ export const locationPageSchema = z.object({
   pagination: paginationSchema
 });
 
+export const stockBalancePageSchema = z.object({
+  data: z.array(z.object({ itemId: z.string(), locationId: z.string(), available: z.number().int(), reserved: z.number().int(), outOnEvent: z.number().int(), damaged: z.number().int(), missing: z.number().int() })),
+  pagination: paginationSchema
+});
+
+export const stockMovementPageSchema = z.object({
+  data: z.array(z.object({
+    id: z.string(), operation: z.enum(['ADJUSTMENT', 'RESERVE', 'RELEASE', 'LOAD', 'UNLOAD', 'RECONCILIATION']),
+    idempotencyKey: z.string(), itemId: z.string(), locationId: z.string(), quantityDelta: z.number().int(),
+    reason: z.string(), actorClerkUserId: z.string(), availableBefore: z.number().int(), availableAfter: z.number().int(),
+    reservedDelta: z.number().int().optional(), outOnEventDelta: z.number().int().optional(), eventId: z.string().optional(),
+    tripId: z.string().optional(), outstandingBefore: z.number().int().optional(), outstandingAfter: z.number().int().optional(),
+    damagedDelta: z.number().int().optional(), missingDelta: z.number().int().optional(), createdAt: z.string()
+  })),
+  pagination: paginationSchema
+});
+
 export const tripResponseSchema = z.object({
   data: z.object({ id: z.string(), operation: z.enum(['LOAD', 'UNLOAD']), lines: z.array(z.object({ itemId: z.string(), quantity: z.number() })) })
 });

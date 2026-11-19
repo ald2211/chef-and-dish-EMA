@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useAuth } from '@clerk/react';
-import { useInfiniteQuery, useMutation, useQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
 import { apiRequest, eventsResponseSchema, itemPageSchema, locationPageSchema, tripResponseSchema } from '../../shared/api.js';
 
@@ -40,6 +40,7 @@ function blankLine(): TripLineForm {
 
 export function DriverOperations() {
   const { getToken } = useAuth();
+  const queryClient = useQueryClient();
   const [eventId, setEventId] = useState('');
   const [locationId, setLocationId] = useState('');
   const [operation, setOperation] = useState<'LOAD' | 'UNLOAD'>('LOAD');
@@ -100,10 +101,16 @@ export function DriverOperations() {
       return;
     }
     tripMutation.mutate(parsed.data, {
-      onSuccess: (result) => {
+      onSuccess: async (result) => {
         setFeedback({ kind: 'success', message: `${result.data.operation} trip recorded with ${result.data.lines.length} item line${result.data.lines.length === 1 ? '' : 's'}.` });
         setLines([blankLine()]);
         setIdempotencyKey(newIdempotencyKey());
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: ['inventory', 'balances'] }),
+          queryClient.invalidateQueries({ queryKey: ['inventory', 'movements'] }),
+          queryClient.invalidateQueries({ queryKey: ['inventory', 'reservations', eventId] }),
+          queryClient.invalidateQueries({ queryKey: ['reports', 'event-audit', eventId] })
+        ]);
       },
       onError: (error) => setFeedback({ kind: 'error', message: error.message })
     });

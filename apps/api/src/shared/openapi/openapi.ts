@@ -416,8 +416,9 @@ export const openApiDocument = {
       '422': { description: 'Allocations do not match outstanding quantities', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
       '503': { description: 'Authentication is not configured', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
     } } },
-    '/inventory/balances': { get: { summary: 'List stock state balances for a location (admin only)', security: [{ bearerAuth: [] }], parameters: [
+    '/inventory/balances': { get: { summary: 'List stock state balances for a location and optional item (admin only)', security: [{ bearerAuth: [] }], parameters: [
       { name: 'locationId', in: 'query', required: true, schema: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' } },
+      { name: 'itemId', in: 'query', required: false, schema: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' } },
       { name: 'limit', in: 'query', required: false, schema: { type: 'integer', minimum: 1, maximum: 100, default: 50 } },
       { name: 'after', in: 'query', required: false, schema: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' } }
     ], responses: {
@@ -427,7 +428,7 @@ export const openApiDocument = {
       '403': { description: 'Administrator access is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
       '503': { description: 'Authentication is not configured', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
     } } },
-    '/inventory/movements': { get: { summary: 'List immutable stock adjustment history for a location (admin only)', security: [{ bearerAuth: [] }], parameters: [
+    '/inventory/movements': { get: { summary: 'List immutable stock movement history for a location and optional item (admin only)', security: [{ bearerAuth: [] }], parameters: [
       { name: 'locationId', in: 'query', required: true, schema: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' } },
       { name: 'itemId', in: 'query', required: false, schema: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' } },
       { name: 'limit', in: 'query', required: false, schema: { type: 'integer', minimum: 1, maximum: 100, default: 50 } },

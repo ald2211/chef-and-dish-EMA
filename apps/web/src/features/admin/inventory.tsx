@@ -2,7 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { useAuth } from '@clerk/react';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
-import { apiRequest, itemPageSchema, locationPageSchema, type EventSummary } from '../../shared/api.js';
+import { apiRequest, itemPageSchema, locationPageSchema, stockBalancePageSchema, stockMovementPageSchema, type EventSummary } from '../../shared/api.js';
 
 function requireToken(token: string | null): string {
   if (!token) throw new Error('Your session expired. Please sign in again.');
@@ -10,6 +10,10 @@ function requireToken(token: string | null): string {
 }
 
 function newKey(): string { return crypto.randomUUID(); }
+
+function signedQuantity(value: number): string {
+  return `${value > 0 ? '+' : ''}${value}`;
+}
 
 const adjustmentSchema = z.object({
   itemId: z.string().regex(/^[0-9a-fA-F]{24}$/),
@@ -64,6 +68,10 @@ export function AdminInventory({ events }: { events: EventSummary[] }) {
   const [reservationInput, setReservationInput] = useState({ itemId: '', locationId: '', quantity: '', action: 'RESERVE' as 'RESERVE' | 'RELEASE', reason: '' });
   const [reservationKey, setReservationKey] = useState(newKey);
   const [reservationFeedback, setReservationFeedback] = useState<{ error: boolean; text: string } | null>(null);
+  const [balanceLocationFilter, setBalanceLocationFilter] = useState('');
+  const [balanceItemFilter, setBalanceItemFilter] = useState('');
+  const [movementLocationFilter, setMovementLocationFilter] = useState('');
+  const [movementItemFilter, setMovementItemFilter] = useState('');
 
   const itemsQuery = useInfiniteQuery({
     queryKey: ['inventory', 'items'], initialPageParam: 'first',
@@ -87,6 +95,24 @@ export function AdminInventory({ events }: { events: EventSummary[] }) {
       const params = new URLSearchParams({ locationId, limit: '100' });
       if (pageParam !== 'first') params.set('after', pageParam);
       return apiRequest(`/inventory/balances?${params}`, requireToken(await getToken()), z.object({ data: z.array(z.object({ itemId: z.string(), locationId: z.string(), available: z.number(), reserved: z.number(), outOnEvent: z.number(), damaged: z.number(), missing: z.number() })), pagination: z.object({ nextCursor: z.string().nullable() }) }));
+    }, getNextPageParam: (page) => page.pagination.nextCursor ?? undefined
+  });
+  const stockBalancesQuery = useInfiniteQuery({
+    queryKey: ['inventory', 'balances', 'table', balanceLocationFilter, balanceItemFilter], enabled: Boolean(balanceLocationFilter), initialPageParam: 'first',
+    queryFn: async ({ pageParam }) => {
+      const params = new URLSearchParams({ locationId: balanceLocationFilter, limit: '100' });
+      if (balanceItemFilter) params.set('itemId', balanceItemFilter);
+      if (pageParam !== 'first') params.set('after', pageParam);
+      return apiRequest(`/inventory/balances?${params}`, requireToken(await getToken()), stockBalancePageSchema);
+    }, getNextPageParam: (page) => page.pagination.nextCursor ?? undefined
+  });
+  const movementsQuery = useInfiniteQuery({
+    queryKey: ['inventory', 'movements', movementLocationFilter, movementItemFilter], enabled: Boolean(movementLocationFilter), initialPageParam: 'first',
+    queryFn: async ({ pageParam }) => {
+      const params = new URLSearchParams({ locationId: movementLocationFilter, limit: '100' });
+      if (movementItemFilter) params.set('itemId', movementItemFilter);
+      if (pageParam !== 'first') params.set('after', pageParam);
+      return apiRequest(`/inventory/movements?${params}`, requireToken(await getToken()), stockMovementPageSchema);
     }, getNextPageParam: (page) => page.pagination.nextCursor ?? undefined
   });
   const outstandingQuery = useQuery({
@@ -140,6 +166,7 @@ export function AdminInventory({ events }: { events: EventSummary[] }) {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['inventory', 'reservations', eventId] }),
         queryClient.invalidateQueries({ queryKey: ['inventory', 'balances'] }),
+        queryClient.invalidateQueries({ queryKey: ['inventory', 'movements'] }),
         queryClient.invalidateQueries({ queryKey: ['reports', 'overview'] })
       ]);
     }
@@ -155,6 +182,7 @@ export function AdminInventory({ events }: { events: EventSummary[] }) {
       setAdjustmentKey(newKey());
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['inventory', 'balances'] }),
+        queryClient.invalidateQueries({ queryKey: ['inventory', 'movements'] }),
         queryClient.invalidateQueries({ queryKey: ['reports', 'overview'] })
       ]);
     }
@@ -170,7 +198,9 @@ export function AdminInventory({ events }: { events: EventSummary[] }) {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['reports', 'overview'] }),
         queryClient.invalidateQueries({ queryKey: ['reports', 'event-audit', eventId] }),
-        queryClient.invalidateQueries({ queryKey: ['inventory', 'outstanding', eventId] })
+        queryClient.invalidateQueries({ queryKey: ['inventory', 'outstanding', eventId] }),
+        queryClient.invalidateQueries({ queryKey: ['inventory', 'balances'] }),
+        queryClient.invalidateQueries({ queryKey: ['inventory', 'movements'] })
       ]);
     }
   });
@@ -183,6 +213,8 @@ export function AdminInventory({ events }: { events: EventSummary[] }) {
 
   const outstandingLines = outstandingQuery.data?.data ?? [];
   const reservedLines = reservationsQuery.data?.pages.flatMap((page) => page.data) ?? [];
+  const stockBalanceRows = stockBalancesQuery.data?.pages.flatMap((page) => page.data) ?? [];
+  const movementRows = movementsQuery.data?.pages.flatMap((page) => page.data) ?? [];
   const selectedEvent = events.find((event) => event.id === eventId);
 
   function updateAdjustment(action: () => void) {
@@ -292,6 +324,54 @@ export function AdminInventory({ events }: { events: EventSummary[] }) {
       </form>
       {(adjustmentFeedback || adjustmentMutation.isError) && <p className={adjustmentFeedback?.error || adjustmentMutation.isError ? 'error-message' : 'success-message'} role="status">{adjustmentMutation.isError ? adjustmentMutation.error.message : adjustmentFeedback?.text}</p>}
       {(itemsQuery.isError || locationsQuery.isError || balancesQuery.isError) && <p className="error-message">{itemsQuery.error?.message ?? locationsQuery.error?.message ?? balancesQuery.error?.message}</p>}
+    </section>
+
+    <section className="panel">
+      <div className="panel-heading"><div><p className="eyebrow">CURRENT STOCK</p><h2>Balances by location</h2><p className="muted">See available, reserved, dispatched, damaged, and missing quantities.</p></div></div>
+      <div className="inventory-filters">
+        <label>Stock location<select value={balanceLocationFilter} onChange={(event) => setBalanceLocationFilter(event.target.value)}><option value="">Choose a location</option>{locations.map((location) => <option key={location.id} value={location.id}>{location.name} ({location.code})</option>)}</select></label>
+        <label>Item filter<select value={balanceItemFilter} onChange={(event) => setBalanceItemFilter(event.target.value)}><option value="">All items</option>{items.map((item) => <option key={item.id} value={item.id}>{item.sku} · {item.name}</option>)}</select></label>
+      </div>
+      {!balanceLocationFilter && <p className="muted inventory-empty">Choose a location to view its stock balances.</p>}
+      {stockBalancesQuery.isPending && balanceLocationFilter && <p className="muted inventory-empty">Loading stock balances...</p>}
+      {stockBalancesQuery.isError && <p className="error-message">{stockBalancesQuery.error.message}</p>}
+      {balanceLocationFilter && stockBalancesQuery.data && stockBalanceRows.length === 0 && <p className="muted inventory-empty">No stock balance records match this filter.</p>}
+      {stockBalanceRows.length > 0 && <div className="inventory-table-wrap"><table className="inventory-table">
+        <thead><tr><th>Item</th><th>Available</th><th>Reserved</th><th>Out on event</th><th>Damaged</th><th>Missing</th></tr></thead>
+        <tbody>{stockBalanceRows.map((balance) => <tr key={`${balance.itemId}:${balance.locationId}`}>
+          <th scope="row">{itemNames.get(balance.itemId) ?? balance.itemId}</th><td>{balance.available}</td><td>{balance.reserved}</td><td>{balance.outOnEvent}</td><td>{balance.damaged}</td><td>{balance.missing}</td>
+        </tr>)}</tbody>
+      </table></div>}
+      {stockBalancesQuery.hasNextPage && <button className="text-button" type="button" disabled={stockBalancesQuery.isFetchingNextPage} onClick={() => void stockBalancesQuery.fetchNextPage()}>{stockBalancesQuery.isFetchingNextPage ? 'Loading...' : 'Load more balances'}</button>}
+    </section>
+
+    <section className="panel">
+      <div className="panel-heading"><div><p className="eyebrow">IMMUTABLE HISTORY</p><h2>Stock movements</h2><p className="muted">Review adjustments, reservations, dispatches, returns, and event closeouts.</p></div></div>
+      <div className="inventory-filters">
+        <label>Stock location<select value={movementLocationFilter} onChange={(event) => setMovementLocationFilter(event.target.value)}><option value="">Choose a location</option>{locations.map((location) => <option key={location.id} value={location.id}>{location.name} ({location.code})</option>)}</select></label>
+        <label>Item filter<select value={movementItemFilter} onChange={(event) => setMovementItemFilter(event.target.value)}><option value="">All items</option>{items.map((item) => <option key={item.id} value={item.id}>{item.sku} · {item.name}</option>)}</select></label>
+      </div>
+      {!movementLocationFilter && <p className="muted inventory-empty">Choose a location to view its movement history.</p>}
+      {movementsQuery.isPending && movementLocationFilter && <p className="muted inventory-empty">Loading movement history...</p>}
+      {movementsQuery.isError && <p className="error-message">{movementsQuery.error.message}</p>}
+      {movementLocationFilter && movementsQuery.data && movementRows.length === 0 && <p className="muted inventory-empty">No stock movements match this filter.</p>}
+      {movementRows.length > 0 && <div className="movement-list">{movementRows.map((movement) => {
+        const changes = [
+          movement.quantityDelta !== 0 ? `Available ${signedQuantity(movement.quantityDelta)}` : '',
+          movement.reservedDelta ? `Reserved ${signedQuantity(movement.reservedDelta)}` : '',
+          movement.outOnEventDelta ? `Out on event ${signedQuantity(movement.outOnEventDelta)}` : '',
+          movement.damagedDelta ? `Damaged ${signedQuantity(movement.damagedDelta)}` : '',
+          movement.missingDelta ? `Missing ${signedQuantity(movement.missingDelta)}` : ''
+        ].filter(Boolean);
+        return <article className="movement-row" key={movement.id}>
+          <div className="movement-heading"><strong>{movement.operation.replace('_', ' ')}</strong><time dateTime={movement.createdAt}>{new Date(movement.createdAt).toLocaleString()}</time></div>
+          <p>{itemNames.get(movement.itemId) ?? movement.itemId} <span>·</span> {locationNames.get(movement.locationId) ?? movement.locationId}</p>
+          <p className="movement-changes">{changes.join(' · ') || 'No stock bucket change recorded'}</p>
+          <p className="movement-reason">{movement.reason}</p>
+          <small>Recorded by {movement.actorClerkUserId}{movement.eventId ? ` · Event ${events.find((entry) => entry.id === movement.eventId)?.name ?? movement.eventId}` : ''}</small>
+        </article>;
+      })}</div>}
+      {movementsQuery.hasNextPage && <button className="text-button" type="button" disabled={movementsQuery.isFetchingNextPage} onClick={() => void movementsQuery.fetchNextPage()}>{movementsQuery.isFetchingNextPage ? 'Loading...' : 'Load more movements'}</button>}
     </section>
 
     <section className="panel">

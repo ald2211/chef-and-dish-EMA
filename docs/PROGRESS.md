@@ -139,7 +139,7 @@
 
 These tasks were checked against the business invariants, current API routes, and current web screens. Implement them one phase at a time; do not treat API-only support as a completed user workflow.
 
-Immediate next slice: Phase 17, inventory balances and movement history UI.
+Immediate next slice: Phase 18, issued-invoice corrections. Define limits and payment/due balance effects before implementing money changes.
 
 ### Phase 15 — Admin inventory catalog UI (complete)
 
@@ -157,12 +157,12 @@ Immediate next slice: Phase 17, inventory balances and movement history UI.
 - [x] Added the admin reserve/release workflow and the driver LOAD guidance. OpenAPI documents the new endpoints and stock bucket deltas.
 - API/web typecheck, lint, OpenAPI validation, and `git diff --check` passed; tests were not run.
 
-### Phase 17 — Inventory balances and movement history UI
+### Phase 17 — Inventory balances and movement history UI (complete)
 
-- [ ] Show a per-location item table with available, reserved, out-on-event, damaged, and missing quantities.
-- [ ] Add item/location filters and bounded pagination.
-- [ ] Use the existing admin movement-history endpoint to show adjustments, LOAD/UNLOAD, and reconciliation movements with readable item/location names, reasons, actors, and timestamps.
-- Balance and movement APIs already exist; the current UI only reads available quantity for the selected adjustment.
+- [x] Show a per-location item table with available, reserved, out-on-event, damaged, and missing quantities.
+- [x] Add item/location filters and bounded pagination; balance filtering by item is supported server-side.
+- [x] Use the admin movement-history endpoint to show adjustments, reserves/releases, LOAD/UNLOAD, and reconciliation movements with readable item/location names, reasons, actor IDs, and timestamps.
+- Stock and driver trip mutations invalidate the relevant balance and movement queries. API/web typecheck, lint, OpenAPI validation, and `git diff --check` passed; tests were not run.
 
 ### Phase 18 — Issued-invoice corrections
 

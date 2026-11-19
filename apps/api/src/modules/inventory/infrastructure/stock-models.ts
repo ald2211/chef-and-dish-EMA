@@ -96,6 +96,7 @@ const stockBalanceSchema = new Schema<StockBalanceDocument>(
 );
 stockBalanceSchema.index({ itemId: 1, locationId: 1 }, { unique: true });
 stockBalanceSchema.index({ locationId: 1, _id: 1 });
+stockBalanceSchema.index({ locationId: 1, itemId: 1, _id: 1 });
 
 const stockMovementSchema = new Schema<StockMovementDocument>(
   {

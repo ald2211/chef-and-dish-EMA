@@ -617,10 +617,10 @@ export class MongooseStockUnitOfWork implements StockUnitOfWork {
     return { reservations, nextCursor: hasMore ? rows[limit - 1]?._id.toHexString() ?? null : null };
   }
 
-  async listBalances(locationId: string, limit: number, after?: string): Promise<StockBalancePage> {
+  async listBalances(locationId: string, limit: number, after?: string, itemId?: string): Promise<StockBalancePage> {
     const filter = after
-      ? { locationId: new Types.ObjectId(locationId), _id: { $gt: new Types.ObjectId(after) } }
-      : { locationId: new Types.ObjectId(locationId) };
+      ? { locationId: new Types.ObjectId(locationId), ...(itemId ? { itemId: new Types.ObjectId(itemId) } : {}), _id: { $gt: new Types.ObjectId(after) } }
+      : { locationId: new Types.ObjectId(locationId), ...(itemId ? { itemId: new Types.ObjectId(itemId) } : {}) };
     const rows = await StockBalanceModel.find(filter)
       .sort({ _id: 1 })
       .limit(limit + 1)
