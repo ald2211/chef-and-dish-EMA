@@ -13,6 +13,8 @@ import type { StockUnitOfWork } from '../../inventory/application/stock-unit-of-
 import { createInvoiceDraft } from '../application/create-invoice-draft.js';
 import { issueInvoice } from '../application/issue-invoice.js';
 import { recordInvoicePayment } from '../application/record-invoice-payment.js';
+import { updateInvoiceDraft } from '../application/update-invoice-draft.js';
+import { issueInvoiceCreditNote } from '../application/issue-invoice-credit-note.js';
 import { MongooseInvoiceRepository } from '../infrastructure/mongoose-invoice-repository.js';
 
 export const billingRouter = Router();
@@ -46,10 +48,19 @@ const invoiceRequestSchema = z.object({
   })
 }).strict();
 const invoiceIdempotencyKeySchema = z.string().min(8).max(128).regex(/^[\x21-\x7E]+$/);
+const invoiceDraftUpdateSchema = z.object({
+  eventId: z.union([objectIdSchema, z.null()]),
+  taxRateBps: rateBps,
+  lines: invoiceRequestSchema.shape.lines
+}).strict();
 const paymentSchema = z.object({
   amountMinor: z.number().int().safe().positive(),
   paymentMethod: z.string().trim().toUpperCase().regex(/^[A-Z][A-Z0-9_-]{1,31}$/),
   reference: z.string().trim().min(1).max(120).optional()
+}).strict();
+const creditNoteSchema = z.object({
+  amountMinor: z.number().int().safe().positive(),
+  reason: z.string().trim().min(1).max(240)
 }).strict();
 const paymentListQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(50),
@@ -104,6 +115,26 @@ billingRouter.get('/:invoiceId', async (request, response) => {
   response.status(200).json({ data: invoice });
 });
 
+billingRouter.patch('/:invoiceId', async (request, response) => {
+  const actor = await authenticatedUser(request);
+  requireAdmin(actor);
+  const invoiceId = objectIdSchema.parse(request.params.invoiceId);
+  const input = invoiceDraftUpdateSchema.parse(request.body);
+  const invoice = await updateInvoiceDraft(invoiceId, {
+    eventId: input.eventId,
+    taxRateBps: input.taxRateBps,
+    lines: input.lines.map((line) => ({
+      description: line.description,
+      quantity: line.quantity,
+      unitRateMinor: line.unitRateMinor,
+      discountRateBps: line.discountRateBps,
+      ...(line.shortageSource ? { shortageSource: line.shortageSource } : {})
+    })),
+    actorClerkUserId: actor.clerkUserId
+  }, invoices, customers, events, stock);
+  response.status(200).json({ data: invoice });
+});
+
 billingRouter.post('/:invoiceId/issue', async (request, response) => {
   const actor = await authenticatedUser(request);
   requireAdmin(actor);
@@ -139,4 +170,30 @@ billingRouter.get('/:invoiceId/payments', async (request, response) => {
   const query = paymentListQuerySchema.parse(request.query);
   const page = await invoices.listPayments(invoiceId, query.limit, query.after);
   response.status(200).json({ data: page.payments, pagination: { nextCursor: page.nextCursor } });
+});
+
+billingRouter.get('/:invoiceId/credit-notes', async (request, response) => {
+  const actor = await authenticatedUser(request);
+  requireAdmin(actor);
+  const invoiceId = objectIdSchema.parse(request.params.invoiceId);
+  if (!(await invoices.findById(invoiceId))) throw new AppError(404, 'INVOICE_NOT_FOUND', 'Invoice not found.');
+  const query = paymentListQuerySchema.parse(request.query);
+  const page = await invoices.listCreditNotes(invoiceId, query.limit, query.after);
+  response.status(200).json({ data: page.creditNotes, pagination: { nextCursor: page.nextCursor } });
+});
+
+billingRouter.post('/:invoiceId/credit-notes', async (request, response) => {
+  const actor = await authenticatedUser(request);
+  requireAdmin(actor);
+  const invoiceId = objectIdSchema.parse(request.params.invoiceId);
+  const input = creditNoteSchema.parse(request.body);
+  const idempotencyKey = invoiceIdempotencyKeySchema.parse(request.get('Idempotency-Key'));
+  const result = await issueInvoiceCreditNote({
+    invoiceId,
+    idempotencyKey,
+    amountMinor: input.amountMinor,
+    reason: input.reason,
+    recordedByClerkUserId: actor.clerkUserId
+  }, invoices);
+  response.status(result.replayed ? 200 : 201).json({ data: result.creditNote, invoice: result.invoice });
 });

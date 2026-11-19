@@ -1,10 +1,10 @@
 import mongoose, { Types } from 'mongoose';
 import { AppError } from '../../../shared/errors/app-error.js';
 import { decimalToSafeInteger } from '../../../shared/numbers/decimal-to-safe-integer.js';
-import type { Invoice, InvoiceFinancialSummary, InvoicePage, NewInvoice } from '../domain/invoice.js';
-import type { InvoicePayment, PaymentPage } from '../domain/invoice.js';
-import type { InvoiceRepository, NewInvoicePayment } from '../application/invoice-repository.js';
-import { InvoiceModel, InvoicePaymentModel, InvoiceSequenceModel } from './invoice-model.js';
+import type { Invoice, InvoiceCreditNote, InvoiceFinancialSummary, InvoicePage, NewInvoice } from '../domain/invoice.js';
+import type { CreditNotePage, InvoicePayment, PaymentPage } from '../domain/invoice.js';
+import type { InvoiceRepository, NewInvoiceCreditNote, NewInvoicePayment } from '../application/invoice-repository.js';
+import { CreditNoteSequenceModel, InvoiceCreditNoteModel, InvoiceModel, InvoicePaymentModel, InvoiceSequenceModel } from './invoice-model.js';
 
 interface InvoiceRow {
   _id: Types.ObjectId;
@@ -27,12 +27,15 @@ interface InvoiceRow {
   taxMinor: number;
   totalMinor: number;
   paidMinor?: number;
+  creditedMinor?: number;
   invoiceNumber?: string;
   finalizationIdempotencyKey?: string;
   createdByClerkUserId: string;
   issuedByClerkUserId?: string;
   createdAt: Date;
   issuedAt?: Date;
+  lastUpdatedByClerkUserId?: string;
+  updatedAt?: Date;
 }
 
 interface PaymentRow {
@@ -49,6 +52,8 @@ interface PaymentRow {
 
 function toInvoice(row: InvoiceRow): Invoice {
   const paidMinor = row.paidMinor ?? 0;
+  const creditedMinor = row.creditedMinor ?? 0;
+  const dueMinor = row.totalMinor - paidMinor - creditedMinor;
   return {
     id: row._id.toHexString(),
     customerId: row.customerId.toHexString(),
@@ -73,16 +78,23 @@ function toInvoice(row: InvoiceRow): Invoice {
     taxMinor: row.taxMinor,
     totalMinor: row.totalMinor,
     paidMinor,
-    dueMinor: row.totalMinor - paidMinor,
+    creditedMinor,
+    dueMinor,
     paymentStatus: row.status === 'DRAFT'
       ? 'NOT_PAYABLE'
-      : paidMinor === 0 ? 'UNPAID' : paidMinor === row.totalMinor ? 'PAID' : 'PARTIALLY_PAID',
+      : dueMinor === 0 ? creditedMinor > 0 ? 'CREDITED' : 'PAID' : paidMinor === 0 ? 'UNPAID' : 'PARTIALLY_PAID',
     ...(row.invoiceNumber ? { invoiceNumber: row.invoiceNumber } : {}),
     createdByClerkUserId: row.createdByClerkUserId,
     ...(row.issuedByClerkUserId ? { issuedByClerkUserId: row.issuedByClerkUserId } : {}),
+    ...(row.lastUpdatedByClerkUserId ? { lastUpdatedByClerkUserId: row.lastUpdatedByClerkUserId } : {}),
     createdAt: row.createdAt.toISOString(),
-    ...(row.issuedAt ? { issuedAt: row.issuedAt.toISOString() } : {})
+    ...(row.issuedAt ? { issuedAt: row.issuedAt.toISOString() } : {}),
+    ...(row.updatedAt ? { updatedAt: row.updatedAt.toISOString() } : {})
   };
+}
+
+function toCreditNote(row: { _id: Types.ObjectId; invoiceId: Types.ObjectId; creditNoteNumber: string; idempotencyKey: string; amountMinor: number; reason: string; recordedByClerkUserId: string; createdAt: Date }): InvoiceCreditNote {
+  return { id: row._id.toHexString(), invoiceId: row.invoiceId.toHexString(), creditNoteNumber: row.creditNoteNumber, idempotencyKey: row.idempotencyKey, amountMinor: row.amountMinor, reason: row.reason, recordedByClerkUserId: row.recordedByClerkUserId, createdAt: row.createdAt.toISOString() };
 }
 
 function toPayment(row: PaymentRow): InvoicePayment {
@@ -118,7 +130,8 @@ export class MongooseInvoiceRepository implements InvoiceRepository {
       })),
       currency: 'INR',
       status: 'DRAFT',
-      createdAt: new Date()
+      createdAt: new Date(),
+      updatedAt: new Date()
     }]);
     if (!row) throw new AppError(500, 'INVOICE_WRITE_FAILED', 'Invoice draft could not be recorded.');
     return toInvoice({
@@ -143,8 +156,45 @@ export class MongooseInvoiceRepository implements InvoiceRepository {
       totalMinor: row.totalMinor,
       paidMinor: row.paidMinor,
       createdByClerkUserId: row.createdByClerkUserId,
-      createdAt: row.createdAt
+      createdAt: row.createdAt,
+      ...(row.updatedAt ? { updatedAt: row.updatedAt } : {})
     });
+  }
+
+  async updateDraft(id: string, invoice: NewInvoice, actorClerkUserId: string, expectedUpdatedAt?: string): Promise<Invoice> {
+    const currentTime = Date.now();
+    const updatedAt = new Date(expectedUpdatedAt ? Math.max(currentTime, new Date(expectedUpdatedAt).getTime() + 1) : currentTime);
+    const updated = await InvoiceModel.findOneAndUpdate(
+      {
+        _id: new Types.ObjectId(id), status: 'DRAFT',
+        ...(expectedUpdatedAt ? { updatedAt: new Date(expectedUpdatedAt) } : { updatedAt: { $exists: false } })
+      },
+      {
+        $set: {
+          ...(invoice.eventId ? { eventId: new Types.ObjectId(invoice.eventId) } : {}),
+          lines: invoice.lines.map((line) => ({
+            ...line,
+            ...(line.shortageSource ? { shortageSource: { itemId: new Types.ObjectId(line.shortageSource.itemId), locationId: new Types.ObjectId(line.shortageSource.locationId) } } : {})
+          })),
+          subtotalMinor: invoice.subtotalMinor,
+          discountMinor: invoice.discountMinor,
+          taxRateBps: invoice.taxRateBps,
+          taxMinor: invoice.taxMinor,
+          totalMinor: invoice.totalMinor,
+          lastUpdatedByClerkUserId: actorClerkUserId,
+          updatedAt
+        },
+        ...(!invoice.eventId ? { $unset: { eventId: 1 } } : {})
+      },
+      { new: true, runValidators: true, overwriteImmutable: true }
+    ).lean<InvoiceRow>().exec();
+    if (!updated) {
+      const current = await this.findById(id);
+      if (!current) throw new AppError(404, 'INVOICE_NOT_FOUND', 'Invoice not found.');
+      if (current.status !== 'DRAFT') throw new AppError(409, 'INVOICE_NOT_DRAFT', 'Only draft invoices can be changed.');
+      throw new AppError(409, 'INVOICE_DRAFT_CHANGED', 'This draft changed while you were editing it. Refresh the invoice and apply your changes again.');
+    }
+    return toInvoice(updated);
   }
 
   async findById(id: string): Promise<Invoice | null> {
@@ -176,7 +226,8 @@ export class MongooseInvoiceRepository implements InvoiceRepository {
         if (!invoice) throw new AppError(404, 'INVOICE_NOT_FOUND', 'Invoice not found.');
         if (invoice.status !== 'ISSUED') throw new AppError(409, 'INVOICE_NOT_ISSUED', 'Payments can only be recorded for issued invoices.');
         const paidMinor = invoice.paidMinor ?? 0;
-        const dueMinor = invoice.totalMinor - paidMinor;
+        const creditedMinor = invoice.creditedMinor ?? 0;
+        const dueMinor = invoice.totalMinor - paidMinor - creditedMinor;
         if (payment.amountMinor > dueMinor) {
           throw new AppError(422, 'PAYMENT_EXCEEDS_BALANCE', 'Payment amount exceeds the invoice balance due.');
         }
@@ -184,7 +235,10 @@ export class MongooseInvoiceRepository implements InvoiceRepository {
           {
             _id: invoice._id,
             status: 'ISSUED',
-            $or: [{ paidMinor }, { paidMinor: { $exists: false } }]
+            $and: [
+              { $or: [{ paidMinor }, { paidMinor: { $exists: false } }] },
+              { $or: [{ creditedMinor }, { creditedMinor: { $exists: false } }] }
+            ]
           },
           { $inc: { paidMinor: payment.amountMinor } },
           { new: true, runValidators: true, session }
@@ -222,6 +276,78 @@ export class MongooseInvoiceRepository implements InvoiceRepository {
     } finally {
       await session.endSession();
     }
+  }
+
+  async findCreditNoteByIdempotencyKey(key: string): Promise<InvoiceCreditNote | null> {
+    const row = await InvoiceCreditNoteModel.findOne({ idempotencyKey: key }).lean().exec();
+    return row ? toCreditNote(row) : null;
+  }
+
+  async recordCreditNote(input: NewInvoiceCreditNote): Promise<{ creditNote: InvoiceCreditNote; invoice: Invoice }> {
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const session = await mongoose.startSession();
+      try {
+        let result: { creditNote: InvoiceCreditNote; invoice: Invoice } | null = null;
+        await session.withTransaction(async () => {
+        const duplicate = await InvoiceCreditNoteModel.findOne({ idempotencyKey: input.idempotencyKey }).session(session).lean().exec();
+        if (duplicate) throw new AppError(409, 'CREDIT_NOTE_ALREADY_RECORDED', 'This credit note idempotency key was already recorded.');
+        const invoice = await InvoiceModel.findById(new Types.ObjectId(input.invoiceId)).session(session).lean<InvoiceRow>().exec();
+        if (!invoice) throw new AppError(404, 'INVOICE_NOT_FOUND', 'Invoice not found.');
+        if (invoice.status !== 'ISSUED') throw new AppError(409, 'INVOICE_NOT_ISSUED', 'Credit notes can only be recorded for issued invoices.');
+        const paidMinor = invoice.paidMinor ?? 0;
+        const creditedMinor = invoice.creditedMinor ?? 0;
+        const dueMinor = invoice.totalMinor - paidMinor - creditedMinor;
+        if (input.amountMinor > dueMinor) throw new AppError(422, 'CREDIT_EXCEEDS_BALANCE', 'Credit note amount exceeds the unpaid invoice balance.');
+        const updated = await InvoiceModel.findOneAndUpdate(
+          {
+            _id: invoice._id,
+            status: 'ISSUED',
+            $and: [
+              { $or: [{ paidMinor }, { paidMinor: { $exists: false } }] },
+              { $or: [{ creditedMinor }, { creditedMinor: { $exists: false } }] }
+            ]
+          },
+          { $inc: { creditedMinor: input.amountMinor } },
+          { new: true, runValidators: true, session }
+        ).lean<InvoiceRow>().exec();
+        if (!updated) throw new AppError(409, 'INVOICE_BALANCE_CHANGED', 'Invoice balance changed; refresh and retry with a new idempotency key.');
+        const year = new Date().getUTCFullYear();
+        const sequence = await CreditNoteSequenceModel.findOneAndUpdate(
+          { year }, { $inc: { value: 1 }, $setOnInsert: { year } },
+          { upsert: true, new: true, session, setDefaultsOnInsert: true }
+        ).lean<{ year: number; value: number }>().exec();
+        if (!sequence) throw new AppError(500, 'CREDIT_NOTE_NUMBER_FAILED', 'Credit note number could not be assigned.');
+        const [row] = await InvoiceCreditNoteModel.create([{
+          invoiceId: invoice._id,
+          creditNoteNumber: `CN-${year}-${String(sequence.value).padStart(6, '0')}`,
+          idempotencyKey: input.idempotencyKey,
+          amountMinor: input.amountMinor,
+          reason: input.reason,
+          recordedByClerkUserId: input.recordedByClerkUserId,
+          createdAt: new Date()
+        }], { session });
+        if (!row) throw new AppError(500, 'CREDIT_NOTE_WRITE_FAILED', 'Credit note could not be recorded.');
+        result = { creditNote: toCreditNote(row), invoice: toInvoice(updated) };
+        });
+        if (!result) throw new AppError(500, 'CREDIT_NOTE_WRITE_FAILED', 'Credit note could not be recorded.');
+        return result;
+      } catch (error) {
+        if (!isDuplicateKeyError(error) || !error.keyPattern || !('year' in error.keyPattern)) throw error;
+      } finally {
+        await session.endSession();
+      }
+    }
+    throw new AppError(503, 'CREDIT_NOTE_NUMBER_BUSY', 'Credit note numbering is temporarily busy. Please retry with the same idempotency key.');
+  }
+
+  async listCreditNotes(invoiceId: string, limit: number, after?: string): Promise<CreditNotePage> {
+    const rows = await InvoiceCreditNoteModel.find({
+      invoiceId: new Types.ObjectId(invoiceId),
+      ...(after ? { _id: { $gt: new Types.ObjectId(after) } } : {})
+    }).sort({ _id: 1 }).limit(limit + 1).lean().exec();
+    const hasMore = rows.length > limit;
+    const creditNotes = rows.slice(0, limit).map(toCreditNote);
+    return { creditNotes, nextCursor: hasMore ? creditNotes.at(-1)?.id ?? null : null };
   }
 
   async listPayments(invoiceId: string, limit: number, after?: string): Promise<PaymentPage> {
@@ -270,25 +396,29 @@ export class MongooseInvoiceRepository implements InvoiceRepository {
       issuedCount: number;
       totalMinor: Types.Decimal128;
       paidMinor: Types.Decimal128;
+      creditedMinor: Types.Decimal128;
     }>([
       { $match: { status: 'ISSUED' } },
       { $group: {
         _id: null,
         issuedCount: { $sum: 1 },
         totalMinor: { $sum: { $toDecimal: '$totalMinor' } },
-        paidMinor: { $sum: { $toDecimal: { $ifNull: ['$paidMinor', 0] } } }
+        paidMinor: { $sum: { $toDecimal: { $ifNull: ['$paidMinor', 0] } } },
+        creditedMinor: { $sum: { $toDecimal: { $ifNull: ['$creditedMinor', 0] } } }
       } }
     ]).exec();
     const toSafeTotal = (value: Types.Decimal128 | undefined): number =>
       decimalToSafeInteger(value?.toString(), 'Invoice report exceeds the supported range.');
     const totalMinor = toSafeTotal(summary?.totalMinor);
     const paidMinor = toSafeTotal(summary?.paidMinor);
+    const creditedMinor = toSafeTotal(summary?.creditedMinor);
     return {
       currency: 'INR',
       issuedCount: summary?.issuedCount ?? 0,
       totalMinor,
       paidMinor,
-      dueMinor: totalMinor - paidMinor
+      creditedMinor,
+      dueMinor: totalMinor - paidMinor - creditedMinor
     };
   }
 

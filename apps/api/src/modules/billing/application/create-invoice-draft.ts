@@ -26,13 +26,12 @@ function calculateRateAmount(amount: number, rateBps: number): number {
   return assertSafeAmount(result);
 }
 
-export async function createInvoiceDraft(
+export async function buildInvoiceDraft(
   request: CreateInvoiceRequest,
-  invoices: InvoiceRepository,
   customers: CustomerRepository,
   events: EventRepository,
   stock: StockUnitOfWork
-): Promise<Invoice> {
+): Promise<NewInvoice> {
   if (!(await customers.find(request.customerId))) {
     throw new AppError(404, 'CUSTOMER_NOT_FOUND', 'Customer not found.');
   }
@@ -81,5 +80,16 @@ export async function createInvoiceDraft(
     totalMinor: assertSafeAmount(subtotalMinor + taxMinor),
     createdByClerkUserId: request.actorClerkUserId
   };
+  return invoice;
+}
+
+export async function createInvoiceDraft(
+  request: CreateInvoiceRequest,
+  invoices: InvoiceRepository,
+  customers: CustomerRepository,
+  events: EventRepository,
+  stock: StockUnitOfWork
+): Promise<Invoice> {
+  const invoice = await buildInvoiceDraft(request, customers, events, stock);
   return invoices.createDraft(invoice);
 }

@@ -28,12 +28,15 @@ interface InvoiceDocument {
   taxMinor: number;
   totalMinor: number;
   paidMinor: number;
+  creditedMinor?: number;
   invoiceNumber?: string;
   finalizationIdempotencyKey?: string;
   createdByClerkUserId: string;
   issuedByClerkUserId?: string;
   createdAt: Date;
   issuedAt?: Date;
+  lastUpdatedByClerkUserId?: string;
+  updatedAt?: Date;
 }
 
 const shortageSourceSchema = new Schema<InvoiceShortageSourceDocument>({
@@ -63,12 +66,15 @@ const invoiceSchema = new Schema<InvoiceDocument>({
   taxMinor: { type: Number, required: true, min: 0, validate: Number.isSafeInteger, immutable: true },
   totalMinor: { type: Number, required: true, min: 0, validate: Number.isSafeInteger, immutable: true },
   paidMinor: { type: Number, required: true, min: 0, validate: Number.isSafeInteger, default: 0 },
+  creditedMinor: { type: Number, required: true, min: 0, validate: Number.isSafeInteger, default: 0 },
   invoiceNumber: { type: String },
   finalizationIdempotencyKey: { type: String },
   createdByClerkUserId: { type: String, required: true, immutable: true },
   issuedByClerkUserId: { type: String },
   createdAt: { type: Date, required: true, immutable: true },
-  issuedAt: { type: Date }
+  issuedAt: { type: Date },
+  lastUpdatedByClerkUserId: { type: String },
+  updatedAt: { type: Date }
 }, { versionKey: false, strict: 'throw' });
 
 invoiceSchema.index({ finalizationIdempotencyKey: 1 }, { unique: true, sparse: true });
@@ -91,6 +97,37 @@ const invoiceSequenceSchema = new Schema<InvoiceSequenceDocument>({
 
 export const InvoiceModel = model<InvoiceDocument>('Invoice', invoiceSchema);
 export const InvoiceSequenceModel = model<InvoiceSequenceDocument>('InvoiceSequence', invoiceSequenceSchema);
+
+interface InvoiceCreditNoteDocument {
+  invoiceId: Types.ObjectId;
+  creditNoteNumber: string;
+  idempotencyKey: string;
+  amountMinor: number;
+  reason: string;
+  recordedByClerkUserId: string;
+  createdAt: Date;
+}
+
+const invoiceCreditNoteSchema = new Schema<InvoiceCreditNoteDocument>({
+  invoiceId: { type: Schema.Types.ObjectId, required: true, immutable: true },
+  creditNoteNumber: { type: String, required: true, immutable: true },
+  idempotencyKey: { type: String, required: true, immutable: true },
+  amountMinor: { type: Number, required: true, min: 1, validate: Number.isSafeInteger, immutable: true },
+  reason: { type: String, required: true, trim: true, maxlength: 240, immutable: true },
+  recordedByClerkUserId: { type: String, required: true, immutable: true },
+  createdAt: { type: Date, required: true, immutable: true }
+}, { versionKey: false, strict: 'throw' });
+invoiceCreditNoteSchema.index({ idempotencyKey: 1 }, { unique: true });
+invoiceCreditNoteSchema.index({ creditNoteNumber: 1 }, { unique: true });
+invoiceCreditNoteSchema.index({ invoiceId: 1, _id: 1 });
+export const InvoiceCreditNoteModel = model<InvoiceCreditNoteDocument>('InvoiceCreditNote', invoiceCreditNoteSchema);
+
+interface CreditNoteSequenceDocument { year: number; value: number }
+const creditNoteSequenceSchema = new Schema<CreditNoteSequenceDocument>({
+  year: { type: Number, required: true, unique: true },
+  value: { type: Number, required: true, min: 0 }
+}, { versionKey: false });
+export const CreditNoteSequenceModel = model<CreditNoteSequenceDocument>('CreditNoteSequence', creditNoteSequenceSchema);
 
 interface InvoicePaymentDocument {
   invoiceId: Types.ObjectId;

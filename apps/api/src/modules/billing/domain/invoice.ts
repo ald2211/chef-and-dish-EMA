@@ -24,13 +24,16 @@ export interface Invoice {
   taxMinor: number;
   totalMinor: number;
   paidMinor: number;
+  creditedMinor: number;
   dueMinor: number;
-  paymentStatus: 'NOT_PAYABLE' | 'UNPAID' | 'PARTIALLY_PAID' | 'PAID';
+  paymentStatus: 'NOT_PAYABLE' | 'UNPAID' | 'PARTIALLY_PAID' | 'PAID' | 'CREDITED';
   invoiceNumber?: string;
   createdByClerkUserId: string;
   issuedByClerkUserId?: string;
   createdAt: string;
   issuedAt?: string;
+  lastUpdatedByClerkUserId?: string;
+  updatedAt?: string;
 }
 
 export interface NewInvoice {
@@ -57,6 +60,22 @@ export interface InvoicePayment {
   createdAt: string;
 }
 
+export interface InvoiceCreditNote {
+  id: string;
+  invoiceId: string;
+  creditNoteNumber: string;
+  idempotencyKey: string;
+  amountMinor: number;
+  reason: string;
+  recordedByClerkUserId: string;
+  createdAt: string;
+}
+
+export interface CreditNotePage {
+  creditNotes: InvoiceCreditNote[];
+  nextCursor: string | null;
+}
+
 export interface PaymentPage {
   payments: InvoicePayment[];
   nextCursor: string | null;
@@ -72,5 +91,6 @@ export interface InvoiceFinancialSummary {
   issuedCount: number;
   totalMinor: number;
   paidMinor: number;
+  creditedMinor: number;
   dueMinor: number;
 }

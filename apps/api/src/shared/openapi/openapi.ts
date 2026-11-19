@@ -136,6 +136,14 @@ export const openApiDocument = {
       '403': { description: 'Administrator access is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
       '404': { description: 'Invoice not found', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
       '503': { description: 'Authentication is not configured', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
+    } }, patch: { summary: 'Update an invoice draft before issue (admin only)', security: [{ bearerAuth: [] }], parameters: [{ name: 'invoiceId', in: 'path', required: true, schema: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' } }], requestBody: { required: true, content: { 'application/json': { schema: { $ref: '#/components/schemas/UpdateInvoiceDraftRequest' } } } }, responses: {
+      '200': { description: 'Recalculated invoice draft', content: { 'application/json': { schema: { type: 'object', required: ['data'], properties: { data: { $ref: '#/components/schemas/Invoice' } } } } } },
+      '400': { description: 'Request validation failed', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+      '401': { description: 'Authentication is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+      '403': { description: 'Administrator access is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+      '404': { description: 'Invoice, event, or customer not found', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+      '409': { description: 'Invoice is no longer a draft', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+      '422': { description: 'Invoice amount or shortage quantity is invalid', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
     } } },
     '/invoices/{invoiceId}/issue': { post: { summary: 'Issue an invoice draft (admin only; idempotency required)', security: [{ bearerAuth: [] }], parameters: [
       { name: 'invoiceId', in: 'path', required: true, schema: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' } },
@@ -176,6 +184,31 @@ export const openApiDocument = {
         '409': { description: 'Invoice is not issued or idempotency key was reused', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
         '422': { description: 'Payment exceeds the outstanding invoice balance', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
         '503': { description: 'Authentication is not configured', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
+      } }
+    },
+    '/invoices/{invoiceId}/credit-notes': {
+      get: { summary: 'List credit notes for an invoice (admin only)', security: [{ bearerAuth: [] }], parameters: [
+        { name: 'invoiceId', in: 'path', required: true, schema: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' } },
+        { name: 'limit', in: 'query', required: false, schema: { type: 'integer', minimum: 1, maximum: 100, default: 50 } },
+        { name: 'after', in: 'query', required: false, schema: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' } }
+      ], responses: {
+        '200': { description: 'Invoice credit note page', content: { 'application/json': { schema: { $ref: '#/components/schemas/InvoiceCreditNotePage' } } } },
+        '401': { description: 'Authentication is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+        '403': { description: 'Administrator access is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+        '404': { description: 'Invoice not found', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
+      } },
+      post: { summary: 'Issue a credit note against unpaid invoice balance (admin only; idempotency required)', security: [{ bearerAuth: [] }], parameters: [
+        { name: 'invoiceId', in: 'path', required: true, schema: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' } },
+        { name: 'Idempotency-Key', in: 'header', required: true, schema: { type: 'string', minLength: 8, maxLength: 128 } }
+      ], requestBody: { required: true, content: { 'application/json': { schema: { $ref: '#/components/schemas/InvoiceCreditNoteRequest' } } } }, responses: {
+        '201': { description: 'Credit note recorded and unpaid balance reduced', content: { 'application/json': { schema: { $ref: '#/components/schemas/InvoiceCreditNoteResponse' } } } },
+        '200': { description: 'Idempotent replay returned the existing credit note', content: { 'application/json': { schema: { $ref: '#/components/schemas/InvoiceCreditNoteResponse' } } } },
+        '400': { description: 'Request validation failed or idempotency key is missing', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+        '401': { description: 'Authentication is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+        '403': { description: 'Administrator access is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+        '404': { description: 'Invoice not found', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+        '409': { description: 'Invoice is not issued, balance changed, or idempotency key was reused', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+        '422': { description: 'Credit exceeds unpaid invoice balance', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
       } }
     },
     '/workers': {
@@ -471,7 +504,7 @@ export const openApiDocument = {
       WorkerLedgerEntry: { type: 'object', required: ['id', 'workerId', 'currency', 'kind', 'amountMinor', 'idempotencyKey', 'reason', 'actorClerkUserId', 'createdAt'], properties: { id: { type: 'string' }, workerId: { type: 'string' }, currency: { type: 'string', const: 'INR' }, kind: { type: 'string', enum: ['EARNING', 'ADDITION', 'ADVANCE', 'PAYMENT', 'DEDUCTION', 'DEDUCTION_APPROVAL', 'DEDUCTION_REJECTION'] }, amountMinor: { type: 'integer', minimum: 0 }, idempotencyKey: { type: 'string' }, reason: { type: 'string' }, actorClerkUserId: { type: 'string' }, eventId: { type: 'string' }, relatedEntryId: { type: 'string' }, createdAt: { type: 'string', format: 'date-time' } } },
       WorkerLedgerPage: { type: 'object', required: ['data', 'pagination'], properties: { data: { type: 'array', items: { $ref: '#/components/schemas/WorkerLedgerEntry' } }, pagination: { type: 'object', required: ['nextCursor'], properties: { nextCursor: { type: ['string', 'null'] } } } } },
       WorkerLedgerResponse: { type: 'object', required: ['data', 'worker'], properties: { data: { $ref: '#/components/schemas/WorkerLedgerEntry' }, worker: { $ref: '#/components/schemas/Worker' } } },
-      OperationsOverview: { type: 'object', required: ['generatedAt', 'events', 'stock', 'invoices', 'workforce'], properties: { generatedAt: { type: 'string', format: 'date-time' }, events: { type: 'object', required: ['count'], properties: { count: { type: 'integer', minimum: 0 } } }, stock: { type: 'object', required: ['balanceCount', 'available', 'reserved', 'outOnEvent', 'damaged', 'missing'], properties: { balanceCount: { type: 'integer', minimum: 0 }, available: { type: 'integer', minimum: 0 }, reserved: { type: 'integer', minimum: 0 }, outOnEvent: { type: 'integer', minimum: 0 }, damaged: { type: 'integer', minimum: 0 }, missing: { type: 'integer', minimum: 0 } } }, invoices: { type: 'object', required: ['currency', 'issuedCount', 'totalMinor', 'paidMinor', 'dueMinor'], properties: { currency: { type: 'string', const: 'INR' }, issuedCount: { type: 'integer', minimum: 0 }, totalMinor: { type: 'integer', minimum: 0 }, paidMinor: { type: 'integer', minimum: 0 }, dueMinor: { type: 'integer', minimum: 0 } } }, workforce: { $ref: '#/components/schemas/WorkerPayableSummary' } } },
+      OperationsOverview: { type: 'object', required: ['generatedAt', 'events', 'stock', 'invoices', 'workforce'], properties: { generatedAt: { type: 'string', format: 'date-time' }, events: { type: 'object', required: ['count'], properties: { count: { type: 'integer', minimum: 0 } } }, stock: { type: 'object', required: ['balanceCount', 'available', 'reserved', 'outOnEvent', 'damaged', 'missing'], properties: { balanceCount: { type: 'integer', minimum: 0 }, available: { type: 'integer', minimum: 0 }, reserved: { type: 'integer', minimum: 0 }, outOnEvent: { type: 'integer', minimum: 0 }, damaged: { type: 'integer', minimum: 0 }, missing: { type: 'integer', minimum: 0 } } }, invoices: { type: 'object', required: ['currency', 'issuedCount', 'totalMinor', 'paidMinor', 'creditedMinor', 'dueMinor'], properties: { currency: { type: 'string', const: 'INR' }, issuedCount: { type: 'integer', minimum: 0 }, totalMinor: { type: 'integer', minimum: 0 }, paidMinor: { type: 'integer', minimum: 0 }, creditedMinor: { type: 'integer', minimum: 0 }, dueMinor: { type: 'integer', minimum: 0 } } }, workforce: { $ref: '#/components/schemas/WorkerPayableSummary' } } },
       WorkerPayableSummary: { type: 'object', required: ['currency', 'workerCount', 'earnedMinor', 'additionsMinor', 'advancesMinor', 'paymentsMinor', 'deductionsMinor', 'pendingMinor'], properties: { currency: { type: 'string', const: 'INR' }, workerCount: { type: 'integer', minimum: 0 }, earnedMinor: { type: 'integer', minimum: 0 }, additionsMinor: { type: 'integer', minimum: 0 }, advancesMinor: { type: 'integer', minimum: 0 }, paymentsMinor: { type: 'integer', minimum: 0 }, deductionsMinor: { type: 'integer', minimum: 0 }, pendingMinor: { type: 'integer', minimum: 0 } } },
       EventAuditReport: { type: 'object', required: ['event', 'stock', 'invoices', 'payments', 'workforceLedger'], properties: { event: { $ref: '#/components/schemas/Event' }, stock: { type: 'object', required: ['trips', 'movements', 'reconciliation'], properties: { trips: { $ref: '#/components/schemas/StockEventTripPage' }, movements: { $ref: '#/components/schemas/StockMovementPage' }, reconciliation: { anyOf: [{ $ref: '#/components/schemas/EventReconciliation' }, { type: 'null' }] } } }, invoices: { $ref: '#/components/schemas/InvoicePage' }, payments: { $ref: '#/components/schemas/InvoicePaymentPage' }, workforceLedger: { $ref: '#/components/schemas/WorkerLedgerPage' } } },
       StockEventTripPage: { type: 'object', required: ['data', 'pagination'], properties: { data: { type: 'array', items: { $ref: '#/components/schemas/StockEventTrip' } }, pagination: { type: 'object', required: ['nextCursor'], properties: { nextCursor: { type: ['string', 'null'] } } } } },
@@ -497,9 +530,10 @@ export const openApiDocument = {
           } }
         }
       },
+      UpdateInvoiceDraftRequest: { type: 'object', additionalProperties: false, required: ['eventId', 'taxRateBps', 'lines'], properties: { eventId: { anyOf: [{ type: 'string', pattern: '^[0-9a-fA-F]{24}$' }, { type: 'null' }] }, taxRateBps: { type: 'integer', minimum: 0, maximum: 10000 }, lines: { type: 'array', minItems: 1, maxItems: 100, items: { $ref: '#/components/schemas/CreateInvoiceRequest/properties/lines/items' } } } },
       Invoice: {
         type: 'object',
-        required: ['id', 'customerId', 'currency', 'status', 'lines', 'subtotalMinor', 'discountMinor', 'taxRateBps', 'taxMinor', 'totalMinor', 'paidMinor', 'dueMinor', 'paymentStatus', 'createdByClerkUserId', 'createdAt'],
+        required: ['id', 'customerId', 'currency', 'status', 'lines', 'subtotalMinor', 'discountMinor', 'taxRateBps', 'taxMinor', 'totalMinor', 'paidMinor', 'creditedMinor', 'dueMinor', 'paymentStatus', 'createdByClerkUserId', 'createdAt'],
         properties: {
           id: { type: 'string' }, customerId: { type: 'string' }, eventId: { type: 'string' },
           currency: { type: 'string', const: 'INR' }, status: { type: 'string', enum: ['DRAFT', 'ISSUED'] },
@@ -510,13 +544,18 @@ export const openApiDocument = {
           } } },
           subtotalMinor: { type: 'integer', minimum: 0 }, discountMinor: { type: 'integer', minimum: 0 },
           taxRateBps: { type: 'integer', minimum: 0, maximum: 10000 }, taxMinor: { type: 'integer', minimum: 0 },
-          totalMinor: { type: 'integer', minimum: 0 }, paidMinor: { type: 'integer', minimum: 0 }, dueMinor: { type: 'integer', minimum: 0 },
-          paymentStatus: { type: 'string', enum: ['NOT_PAYABLE', 'UNPAID', 'PARTIALLY_PAID', 'PAID'] },
+          totalMinor: { type: 'integer', minimum: 0 }, paidMinor: { type: 'integer', minimum: 0 }, creditedMinor: { type: 'integer', minimum: 0 }, dueMinor: { type: 'integer', minimum: 0 },
+          paymentStatus: { type: 'string', enum: ['NOT_PAYABLE', 'UNPAID', 'PARTIALLY_PAID', 'PAID', 'CREDITED'] },
           invoiceNumber: { type: 'string', pattern: '^INV-[0-9]{4}-[0-9]{6,}$' },
           createdByClerkUserId: { type: 'string' }, issuedByClerkUserId: { type: 'string' },
-          createdAt: { type: 'string', format: 'date-time' }, issuedAt: { type: 'string', format: 'date-time' }
+          createdAt: { type: 'string', format: 'date-time' }, issuedAt: { type: 'string', format: 'date-time' },
+          lastUpdatedByClerkUserId: { type: 'string' }, updatedAt: { type: 'string', format: 'date-time' }
         }
       },
+      InvoiceCreditNoteRequest: { type: 'object', additionalProperties: false, required: ['amountMinor', 'reason'], properties: { amountMinor: { type: 'integer', minimum: 1 }, reason: { type: 'string', minLength: 1, maxLength: 240 } } },
+      InvoiceCreditNote: { type: 'object', required: ['id', 'invoiceId', 'creditNoteNumber', 'idempotencyKey', 'amountMinor', 'reason', 'recordedByClerkUserId', 'createdAt'], properties: { id: { type: 'string' }, invoiceId: { type: 'string' }, creditNoteNumber: { type: 'string', pattern: '^CN-[0-9]{4}-[0-9]{6,}$' }, idempotencyKey: { type: 'string' }, amountMinor: { type: 'integer', minimum: 1 }, reason: { type: 'string' }, recordedByClerkUserId: { type: 'string' }, createdAt: { type: 'string', format: 'date-time' } } },
+      InvoiceCreditNoteResponse: { type: 'object', required: ['data', 'invoice'], properties: { data: { $ref: '#/components/schemas/InvoiceCreditNote' }, invoice: { $ref: '#/components/schemas/Invoice' } } },
+      InvoiceCreditNotePage: { type: 'object', required: ['data', 'pagination'], properties: { data: { type: 'array', items: { $ref: '#/components/schemas/InvoiceCreditNote' } }, pagination: { type: 'object', required: ['nextCursor'], properties: { nextCursor: { type: ['string', 'null'] } } } } },
       InvoicePaymentRequest: { type: 'object', additionalProperties: false, required: ['amountMinor', 'paymentMethod'], properties: { amountMinor: { type: 'integer', minimum: 1 }, paymentMethod: { type: 'string', pattern: '^[A-Z][A-Z0-9_-]{1,31}$' }, reference: { type: 'string', minLength: 1, maxLength: 120 } } },
       InvoicePayment: { type: 'object', required: ['id', 'invoiceId', 'idempotencyKey', 'amountMinor', 'paymentMethod', 'recordedByClerkUserId', 'createdAt'], properties: { id: { type: 'string' }, invoiceId: { type: 'string' }, eventId: { type: 'string' }, idempotencyKey: { type: 'string' }, amountMinor: { type: 'integer', minimum: 1 }, paymentMethod: { type: 'string' }, reference: { type: 'string' }, recordedByClerkUserId: { type: 'string' }, createdAt: { type: 'string', format: 'date-time' } } },
       InvoicePaymentResponse: { type: 'object', required: ['data', 'invoice'], properties: { data: { $ref: '#/components/schemas/InvoicePayment' }, invoice: { $ref: '#/components/schemas/Invoice' } } },

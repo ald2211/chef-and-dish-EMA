@@ -23,6 +23,10 @@ function money(minor: number): string {
   return new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' }).format(minor / 100);
 }
 
+function minorInput(minor: number): string {
+  return `${Math.floor(minor / 100)}.${String(minor % 100).padStart(2, '0')}`;
+}
+
 const customerSchema = z.object({
   name: z.string().trim().min(1).max(160),
   billingEmail: z.string().trim().email().max(254).optional(),
@@ -44,14 +48,18 @@ const invoiceSchema = z.object({
     shortageSource: z.object({ itemId: z.string(), locationId: z.string() }).optional()
   })),
   subtotalMinor: z.number(), discountMinor: z.number(), taxRateBps: z.number(), taxMinor: z.number(),
-  totalMinor: z.number(), paidMinor: z.number(), dueMinor: z.number(),
-  paymentStatus: z.enum(['NOT_PAYABLE', 'UNPAID', 'PARTIALLY_PAID', 'PAID']),
-  invoiceNumber: z.string().optional(), createdAt: z.string(), issuedAt: z.string().optional()
+  totalMinor: z.number(), paidMinor: z.number(), creditedMinor: z.number(), dueMinor: z.number(),
+  paymentStatus: z.enum(['NOT_PAYABLE', 'UNPAID', 'PARTIALLY_PAID', 'PAID', 'CREDITED']),
+  invoiceNumber: z.string().optional(), createdAt: z.string(), issuedAt: z.string().optional(),
+  lastUpdatedByClerkUserId: z.string().optional(), updatedAt: z.string().optional()
 });
 const invoicePageSchema = z.object({ data: z.array(invoiceSchema), pagination: z.object({ nextCursor: z.string().nullable() }) });
 const createdInvoiceSchema = z.object({ data: invoiceSchema });
 const paymentResponseSchema = z.object({ data: z.object({ id: z.string(), amountMinor: z.number(), paymentMethod: z.string(), createdAt: z.string() }), invoice: invoiceSchema });
 const paymentPageSchema = z.object({ data: z.array(z.object({ id: z.string(), amountMinor: z.number(), paymentMethod: z.string(), reference: z.string().optional(), createdAt: z.string() })), pagination: z.object({ nextCursor: z.string().nullable() }) });
+const creditNoteSchema = z.object({ id: z.string(), invoiceId: z.string(), creditNoteNumber: z.string(), amountMinor: z.number(), reason: z.string(), recordedByClerkUserId: z.string(), createdAt: z.string() });
+const creditNotePageSchema = z.object({ data: z.array(creditNoteSchema), pagination: z.object({ nextCursor: z.string().nullable() }) });
+const creditNoteResponseSchema = z.object({ data: creditNoteSchema, invoice: invoiceSchema });
 
 interface InvoiceLineDraft {
   rowId: string;
@@ -82,6 +90,7 @@ export function AdminBilling({ events }: { events: EventSummary[] }) {
   const [lines, setLines] = useState<InvoiceLineDraft[]>([blankLine()]);
   const [draftFeedback, setDraftFeedback] = useState<string | null>(null);
   const [draftError, setDraftError] = useState<string | null>(null);
+  const [editingInvoiceId, setEditingInvoiceId] = useState<string | null>(null);
 
   const customersQuery = useInfiniteQuery({
     queryKey: ['customers'], initialPageParam: 'first',
@@ -128,6 +137,36 @@ export function AdminBilling({ events }: { events: EventSummary[] }) {
     }
   });
 
+  const updateDraft = useMutation({
+    mutationFn: async (input: { invoiceId: string; body: { eventId: string | null; taxRateBps: number; lines: Array<{ description: string; quantity: number; unitRateMinor: number; discountRateBps: number; shortageSource?: { itemId: string; locationId: string } }> } }) => apiRequest(
+      `/invoices/${input.invoiceId}`, requireToken(await getToken()), createdInvoiceSchema,
+      { method: 'PATCH', body: JSON.stringify(input.body) }
+    ),
+    onSuccess: async () => {
+      setDraftFeedback('Invoice draft updated and totals recalculated.'); setDraftError(null); setEditingInvoiceId(null);
+      setLines([blankLine()]); setCustomerId(''); setEventId(''); setTaxPercent('0');
+      await queryClient.invalidateQueries({ queryKey: ['invoices'] });
+    }
+  });
+
+  function startEditing(invoice: z.infer<typeof invoiceSchema>, customerName: string) {
+    setEditingInvoiceId(invoice.id);
+    setRecentCustomer({ id: invoice.customerId, name: customerName });
+    setCustomerId(invoice.customerId);
+    setEventId(invoice.eventId ?? '');
+    setTaxPercent(String(invoice.taxRateBps / 100));
+    setLines(invoice.lines.map((line) => ({
+      rowId: crypto.randomUUID(), description: line.description, quantity: String(line.quantity),
+      rate: minorInput(line.unitRateMinor), discountPercent: String(line.discountRateBps / 100),
+      ...(line.shortageSource ? { shortageSource: line.shortageSource } : {})
+    })));
+    setDraftFeedback(null); setDraftError(null);
+  }
+
+  function cancelEditing() {
+    setEditingInvoiceId(null); setLines([blankLine()]); setCustomerId(''); setEventId(''); setTaxPercent('0'); setDraftError(null); setDraftFeedback(null);
+  }
+
   function submitCustomer(formEvent: FormEvent<HTMLFormElement>) {
     formEvent.preventDefault(); setCustomerError(null); setCustomerFeedback(null);
     const parsed = customerSchema.safeParse({ name: customerName, ...(billingEmail.trim() ? { billingEmail } : {}), ...(phone.trim() ? { phone } : {}), ...(billingAddress.trim() ? { billingAddress } : {}) });
@@ -159,6 +198,10 @@ export function AdminBilling({ events }: { events: EventSummary[] }) {
       }
       requestLines.push({ description: line.description.trim(), quantity, unitRateMinor, discountRateBps: discountPercentNumber * 100, ...(line.shortageSource ? { shortageSource: line.shortageSource } : {}) });
     }
+    if (editingInvoiceId) {
+      updateDraft.mutate({ invoiceId: editingInvoiceId, body: { eventId: eventId || null, taxRateBps: taxNumber * 100, lines: requestLines } });
+      return;
+    }
     createDraft.mutate({ customerId, ...(eventId ? { eventId } : {}), taxRateBps: taxNumber * 100, lines: requestLines });
   }
 
@@ -178,10 +221,10 @@ export function AdminBilling({ events }: { events: EventSummary[] }) {
     </section>
 
     <section className="panel">
-      <div className="panel-heading"><div><p className="eyebrow">BILLING</p><h2>Create invoice draft</h2><p className="muted">Amounts are entered in INR and stored as integer paise.</p></div></div>
+      <div className="panel-heading"><div><p className="eyebrow">BILLING</p><h2>{editingInvoiceId ? 'Edit invoice draft' : 'Create invoice draft'}</h2><p className="muted">Amounts are entered in INR and stored as integer paise.</p></div></div>
       <form className="invoice-form" onSubmit={submitDraft}>
         <div className="form-grid two-column">
-          <label>Customer<select value={customerId} onChange={(event) => setCustomerId(event.target.value)} required><option value="">Choose a customer</option>{recentCustomer && !customers.some((customer) => customer.id === recentCustomer.id) && <option value={recentCustomer.id}>{recentCustomer.name}</option>}{customers.map((customer) => <option key={customer.id} value={customer.id}>{customer.name}</option>)}</select></label>
+          <label>Customer<select value={customerId} disabled={Boolean(editingInvoiceId)} onChange={(event) => setCustomerId(event.target.value)} required><option value="">Choose a customer</option>{recentCustomer && !customers.some((customer) => customer.id === recentCustomer.id) && <option value={recentCustomer.id}>{recentCustomer.name}</option>}{customers.map((customer) => <option key={customer.id} value={customer.id}>{customer.name}</option>)}</select></label>
           <label>Event (optional)<select value={eventId} onChange={(event) => { setEventId(event.target.value); setLines((current) => current.filter((line) => !line.shortageSource)); }}><option value="">No event</option>{events.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}</select></label>
           <label>Tax rate (%)<input type="number" min="0" max="100" step="1" value={taxPercent} onChange={(event) => setTaxPercent(event.target.value)} required /></label>
         </div>
@@ -207,14 +250,15 @@ export function AdminBilling({ events }: { events: EventSummary[] }) {
         {itemsAndLocationsMore(customersQuery.hasNextPage, () => void customersQuery.fetchNextPage())}
         {draftError && <p className="error-message" role="status">{draftError}</p>}
         {createDraft.isError && <p className="error-message" role="status">{createDraft.error.message}</p>}
+        {updateDraft.isError && <p className="error-message" role="status">{updateDraft.error.message}</p>}
         {draftFeedback && <p className="success-message" role="status">{draftFeedback}</p>}
-        <button className="button" type="submit" disabled={createDraft.isPending || customers.length === 0}>{createDraft.isPending ? 'Saving draft...' : 'Save invoice draft'}</button>
+        <div className="invoice-form-actions"><button className="button" type="submit" disabled={createDraft.isPending || updateDraft.isPending || customers.length === 0}>{createDraft.isPending || updateDraft.isPending ? 'Saving draft...' : editingInvoiceId ? 'Update invoice draft' : 'Save invoice draft'}</button>{editingInvoiceId && <button className="button button-secondary" type="button" onClick={cancelEditing} disabled={updateDraft.isPending}>Cancel edit</button>}</div>
       </form>
     </section>
 
     <section className="panel">
       <div className="panel-heading"><div><p className="eyebrow">INVOICE REGISTER</p><h2>Invoices and payments</h2></div><button className="button button-secondary button-small" type="button" onClick={() => void queryClient.invalidateQueries({ queryKey: ['invoices'] })}>Refresh</button></div>
-      {invoicesQuery.isPending ? <p className="muted">Loading invoices...</p> : invoicesQuery.isError ? <p className="error-message">{invoicesQuery.error.message}</p> : invoices.length === 0 ? <p className="muted">No invoices yet. Create a draft above.</p> : <div className="invoice-list">{invoices.map((invoice) => <InvoiceCard key={invoice.id} invoice={invoice} customerName={customerNames.get(invoice.customerId) ?? invoice.customerId} />)}</div>}
+      {invoicesQuery.isPending ? <p className="muted">Loading invoices...</p> : invoicesQuery.isError ? <p className="error-message">{invoicesQuery.error.message}</p> : invoices.length === 0 ? <p className="muted">No invoices yet. Create a draft above.</p> : <div className="invoice-list">{invoices.map((invoice) => { const name = customerNames.get(invoice.customerId) ?? (recentCustomer?.id === invoice.customerId ? recentCustomer.name : invoice.customerId); return <InvoiceCard key={invoice.id} invoice={invoice} customerName={name} onEdit={() => startEditing(invoice, name)} />; })}</div>}
       {invoicesQuery.hasNextPage && <button className="text-button" type="button" disabled={invoicesQuery.isFetchingNextPage} onClick={() => void invoicesQuery.fetchNextPage()}>{invoicesQuery.isFetchingNextPage ? 'Loading...' : 'Load more invoices'}</button>}
     </section>
   </>;
@@ -224,12 +268,16 @@ function itemsAndLocationsMore(hasMoreCustomers: boolean, loadMoreCustomers: () 
   return hasMoreCustomers ? <button className="text-button" type="button" onClick={loadMoreCustomers}>Load more customers</button> : null;
 }
 
-function InvoiceCard({ invoice, customerName }: { invoice: z.infer<typeof invoiceSchema>; customerName: string }) {
+function InvoiceCard({ invoice, customerName, onEdit }: { invoice: z.infer<typeof invoiceSchema>; customerName: string; onEdit: () => void }) {
   const { getToken } = useAuth();
   const queryClient = useQueryClient();
   const [issueKey] = useState(newKey);
   const [paymentKey, setPaymentKey] = useState(newKey);
+  const [creditNoteKey, setCreditNoteKey] = useState(newKey);
   const [paymentAmount, setPaymentAmount] = useState('');
+  const [creditNoteAmount, setCreditNoteAmount] = useState('');
+  const [creditNoteReason, setCreditNoteReason] = useState('');
+  const [creditNoteFeedback, setCreditNoteFeedback] = useState<string | null>(null);
   const [paymentMethod, setPaymentMethod] = useState('UPI');
   const [reference, setReference] = useState('');
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -241,6 +289,14 @@ function InvoiceCard({ invoice, customerName }: { invoice: z.infer<typeof invoic
       const params = new URLSearchParams({ limit: '50' });
       if (pageParam !== 'first') params.set('after', pageParam);
       return apiRequest(`/invoices/${invoice.id}/payments?${params}`, requireToken(await getToken()), paymentPageSchema);
+    }, getNextPageParam: (page) => page.pagination.nextCursor ?? undefined
+  });
+  const creditNotesQuery = useInfiniteQuery({
+    queryKey: ['invoices', invoice.id, 'credit-notes'], enabled: invoice.status === 'ISSUED', initialPageParam: 'first',
+    queryFn: async ({ pageParam }) => {
+      const params = new URLSearchParams({ limit: '50' });
+      if (pageParam !== 'first') params.set('after', pageParam);
+      return apiRequest(`/invoices/${invoice.id}/credit-notes?${params}`, requireToken(await getToken()), creditNotePageSchema);
     }, getNextPageParam: (page) => page.pagination.nextCursor ?? undefined
   });
 
@@ -257,14 +313,31 @@ function InvoiceCard({ invoice, customerName }: { invoice: z.infer<typeof invoic
     },
     onSuccess: async (result) => { setFeedback(`Payment recorded. Balance due: ${money(result.invoice.dueMinor)}.`); setErrorMessage(null); setPaymentAmount(''); setReference(''); setPaymentKey(newKey()); await queryClient.invalidateQueries({ queryKey: ['invoices'] }); await queryClient.invalidateQueries({ queryKey: ['reports', 'overview'] }); }
   });
+  const creditNoteMutation = useMutation({
+    mutationFn: async () => {
+      const amountMinor = parseMinorUnits(creditNoteAmount);
+      if (amountMinor === null || amountMinor < 1 || amountMinor > invoice.dueMinor) throw new Error('Enter a credit amount no greater than the unpaid balance.');
+      const body = z.object({ amountMinor: z.number().int().positive(), reason: z.string().trim().min(1).max(240) }).strict().parse({ amountMinor, reason: creditNoteReason });
+      return apiRequest(`/invoices/${invoice.id}/credit-notes`, requireToken(await getToken()), creditNoteResponseSchema, { method: 'POST', headers: { 'Idempotency-Key': creditNoteKey }, body: JSON.stringify(body) });
+    },
+    onSuccess: async (result) => {
+      setCreditNoteFeedback(`${result.data.creditNoteNumber} recorded. Remaining due: ${money(result.invoice.dueMinor)}.`);
+      setCreditNoteAmount(''); setCreditNoteReason(''); setCreditNoteKey(newKey());
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['invoices'] }),
+        queryClient.invalidateQueries({ queryKey: ['invoices', invoice.id, 'credit-notes'] }),
+        queryClient.invalidateQueries({ queryKey: ['reports', 'overview'] })
+      ]);
+    }
+  });
 
   const payments = paymentsQuery.data?.pages.flatMap((page) => page.data) ?? [];
   return <article className="invoice-card">
     <div className="invoice-card-header"><div><p className="eyebrow">{invoice.status === 'DRAFT' ? 'DRAFT' : invoice.invoiceNumber ?? 'ISSUED'}</p><h3>{customerName}</h3><p className="muted">{invoice.lines.length} line{invoice.lines.length === 1 ? '' : 's'} · {invoice.eventId ? `Event ${invoice.eventId.slice(-6)}` : 'No linked event'}</p></div>
-      <div className="invoice-total"><strong>{money(invoice.totalMinor)}</strong><span>{invoice.status === 'DRAFT' ? 'Not payable' : `${invoice.paymentStatus.replace('_', ' ').toLowerCase()} · due ${money(invoice.dueMinor)}`}</span></div>
+      <div className="invoice-total"><strong>{money(invoice.totalMinor)}</strong><span>{invoice.status === 'DRAFT' ? 'Not payable' : `${invoice.paymentStatus.replace('_', ' ').toLowerCase()} · due ${money(invoice.dueMinor)}`}</span>{invoice.creditedMinor > 0 && <small>Credits: {money(invoice.creditedMinor)}</small>}</div>
     </div>
     <div className="invoice-lines-summary">{invoice.lines.map((line, index) => <p key={`${invoice.id}-${index}`}>{line.description} <span>{line.quantity} × {money(line.unitRateMinor)}</span></p>)}</div>
-    {invoice.status === 'DRAFT' ? <button className="button button-small" type="button" disabled={issueMutation.isPending} onClick={() => { setErrorMessage(null); issueMutation.mutate(); }}>{issueMutation.isPending ? 'Issuing...' : 'Issue invoice'}</button> : invoice.dueMinor > 0 && <form className="payment-form" onSubmit={(event) => { event.preventDefault(); setFeedback(null); setErrorMessage(null); paymentMutation.mutate(); }}>
+    {invoice.status === 'DRAFT' ? <div className="invoice-action-row"><button className="button button-secondary button-small" type="button" onClick={onEdit}>Edit draft</button><button className="button button-small" type="button" disabled={issueMutation.isPending} onClick={() => { setErrorMessage(null); issueMutation.mutate(); }}>{issueMutation.isPending ? 'Issuing...' : 'Issue invoice'}</button></div> : invoice.dueMinor > 0 && <form className="payment-form" onSubmit={(event) => { event.preventDefault(); setFeedback(null); setErrorMessage(null); paymentMutation.mutate(); }}>
       <label>Payment (INR)<input type="number" min="0.01" step="0.01" value={paymentAmount} onChange={(event) => { setPaymentAmount(event.target.value); setPaymentKey(newKey()); }} required /></label>
       <label>Method<select value={paymentMethod} onChange={(event) => { setPaymentMethod(event.target.value); setPaymentKey(newKey()); }}><option value="UPI">UPI</option><option value="CASH">Cash</option><option value="BANK_TRANSFER">Bank transfer</option><option value="CARD">Card</option><option value="CHEQUE">Cheque</option></select></label>
       <label>Reference<input value={reference} maxLength={120} onChange={(event) => { setReference(event.target.value); setPaymentKey(newKey()); }} /></label>
@@ -274,5 +347,15 @@ function InvoiceCard({ invoice, customerName }: { invoice: z.infer<typeof invoic
     {errorMessage && <p className="error-message" role="status">{errorMessage}</p>}
     {feedback && <p className="success-message" role="status">{feedback}</p>}
     {invoice.status === 'ISSUED' && <div className="payment-history"><h4>Payments</h4>{payments.length ? payments.map((payment) => <p key={payment.id}>{money(payment.amountMinor)} · {payment.paymentMethod} · {new Date(payment.createdAt).toLocaleDateString()}</p>) : <p className="muted">No payments recorded yet.</p>}{paymentsQuery.hasNextPage && <button className="text-button" type="button" onClick={() => void paymentsQuery.fetchNextPage()}>More payment history</button>}</div>}
+    {invoice.status === 'ISSUED' && invoice.dueMinor > 0 && <form className="credit-note-form" onSubmit={(event) => { event.preventDefault(); setCreditNoteFeedback(null); creditNoteMutation.mutate(); }}>
+      <div><h4>Credit note</h4><p className="muted">Credit only the unpaid balance. Already recorded payments remain unchanged.</p></div>
+      <label>Credit amount (INR)<input type="number" min="0.01" max={minorInput(invoice.dueMinor)} step="0.01" value={creditNoteAmount} onChange={(event) => { setCreditNoteAmount(event.target.value); setCreditNoteKey(newKey()); }} required /></label>
+      <label>Reason<input value={creditNoteReason} maxLength={240} onChange={(event) => { setCreditNoteReason(event.target.value); setCreditNoteKey(newKey()); }} required /></label>
+      <button className="button button-small" type="submit" disabled={creditNoteMutation.isPending}>{creditNoteMutation.isPending ? 'Recording...' : 'Issue credit note'}</button>
+    </form>}
+    {invoice.status === 'ISSUED' && <div className="payment-history"><h4>Credit notes</h4>{(creditNotesQuery.data?.pages.flatMap((page) => page.data) ?? []).length ? creditNotesQuery.data?.pages.flatMap((page) => page.data).map((note) => <p key={note.id}>{note.creditNoteNumber} · {money(note.amountMinor)} · {note.reason} · {new Date(note.createdAt).toLocaleDateString()}</p>) : <p className="muted">No credit notes recorded.</p>}{creditNotesQuery.hasNextPage && <button className="text-button" type="button" disabled={creditNotesQuery.isFetchingNextPage} onClick={() => void creditNotesQuery.fetchNextPage()}>More credit note history</button>}</div>}
+    {creditNotesQuery.isError && <p className="error-message" role="status">{creditNotesQuery.error.message}</p>}
+    {creditNoteMutation.isError && <p className="error-message" role="status">{creditNoteMutation.error.message}</p>}
+    {creditNoteFeedback && <p className="success-message" role="status">{creditNoteFeedback}</p>}
   </article>;
 }

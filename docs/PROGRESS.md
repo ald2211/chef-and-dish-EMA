@@ -139,7 +139,7 @@
 
 These tasks were checked against the business invariants, current API routes, and current web screens. Implement them one phase at a time; do not treat API-only support as a completed user workflow.
 
-Immediate next slice: Phase 18, issued-invoice corrections. Define limits and payment/due balance effects before implementing money changes.
+Immediate next slice: Phase 19, durable identity access audit.
 
 ### Phase 15 — Admin inventory catalog UI (complete)
 
@@ -164,13 +164,13 @@ Immediate next slice: Phase 18, issued-invoice corrections. Define limits and pa
 - [x] Use the admin movement-history endpoint to show adjustments, reserves/releases, LOAD/UNLOAD, and reconciliation movements with readable item/location names, reasons, actor IDs, and timestamps.
 - Stock and driver trip mutations invalidate the relevant balance and movement queries. API/web typecheck, lint, OpenAPI validation, and `git diff --check` passed; tests were not run.
 
-### Phase 18 — Issued-invoice corrections
+### Phase 18 — Issued-invoice corrections (complete)
 
-- [ ] Allow admins to edit a draft invoice before issuing it, with server-side status checks and recalculation of totals.
-- [ ] Add authorized credit-note/adjustment records for issued invoices without modifying issued invoice snapshots.
-- [ ] Define amount limits, reason requirements, numbering, and payment/due-balance effects before implementation.
-- [ ] Add admin UI and OpenAPI contracts for creation and history.
-- The business invariant requires corrections to issued invoices, but no backend operation or UI exists yet.
+- [x] Allow admins to edit a draft invoice before issuing it, with server-side status checks, optimistic conflict detection, and recalculation of totals.
+- [x] Add authorized, idempotent credit notes for issued invoices without changing issued invoice lines or totals.
+- [x] User chose to limit credits to the current unpaid due. Credit notes require a reason, receive yearly `CN-YYYY-000001` numbers, and reduce due without changing recorded payments.
+- [x] Add admin UI and bounded credit-note history plus OpenAPI contracts. The credit note, number, and credited balance update atomically.
+- API/web typecheck, lint, OpenAPI validation, and `git diff --check` passed; tests were not run. Policy documented in `docs/decisions/0004-invoice-corrections.md`.
 
 ### Phase 19 — Identity access audit
 

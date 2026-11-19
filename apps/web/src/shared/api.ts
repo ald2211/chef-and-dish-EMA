@@ -60,7 +60,7 @@ export const overviewResponseSchema = z.object({
     }),
     invoices: z.object({
       currency: z.literal('INR'), issuedCount: z.number().int().nonnegative(),
-      totalMinor: z.number().int().nonnegative(), paidMinor: z.number().int().nonnegative(),
+      totalMinor: z.number().int().nonnegative(), paidMinor: z.number().int().nonnegative(), creditedMinor: z.number().int().nonnegative(),
       dueMinor: z.number().int().nonnegative()
     }),
     workforce: z.object({
