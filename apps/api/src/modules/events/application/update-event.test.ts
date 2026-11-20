@@ -1,0 +1,46 @@
+import { describe, expect, it } from 'vitest';
+import type { EventRecord, NewEvent } from '../domain/event.js';
+import type { EventRepository } from './event-repository.js';
+import { updateEvent } from './update-event.js';
+
+const id = '64b000000000000000000001';
+const eventInput: NewEvent = { name: 'Dinner', startsAt: new Date('2026-12-01T18:00:00.000Z'), location: 'Hall', status: 'ACTIVE' };
+
+function setup(status: EventRecord['status'], reconciled = false) {
+  let saved: EventRecord = { id, name: 'Dinner', startsAt: '2026-12-01T18:00:00.000Z', location: 'Hall', status, assignedDriverClerkUserIds: [] };
+  const events: EventRepository = {
+    create: async () => saved,
+    listForAdmin: async () => ({ events: [saved], nextCursor: null }),
+    listForActor: async () => [saved],
+    findById: async () => saved,
+    findAccessibleById: async () => saved,
+    update: async (_id, input) => { saved = { ...saved, ...input, startsAt: input.startsAt.toISOString() }; return saved; },
+    delete: async () => true,
+    assignDriver: async () => saved,
+    countAll: async () => 1
+  };
+  const closeout = { hasFinalizedReconciliation: async () => reconciled };
+  return { events, closeout };
+}
+
+describe('updateEvent status transitions', () => {
+  it('allows an upcoming event to become active', async () => {
+    const { events, closeout } = setup('UPCOMING');
+    await expect(updateEvent(id, eventInput, events, closeout)).resolves.toMatchObject({ status: 'ACTIVE' });
+  });
+
+  it('requires finalized reconciliation before closing an active event', async () => {
+    const { events, closeout } = setup('ACTIVE');
+    await expect(updateEvent(id, { ...eventInput, status: 'CLOSED' }, events, closeout)).rejects.toMatchObject({ code: 'EVENT_RECONCILIATION_REQUIRED' });
+  });
+
+  it('allows closing an active event after reconciliation', async () => {
+    const { events, closeout } = setup('ACTIVE', true);
+    await expect(updateEvent(id, { ...eventInput, status: 'CLOSED' }, events, closeout)).resolves.toMatchObject({ status: 'CLOSED' });
+  });
+
+  it('rejects skipping the active state', async () => {
+    const { events, closeout } = setup('UPCOMING', true);
+    await expect(updateEvent(id, { ...eventInput, status: 'CLOSED' }, events, closeout)).rejects.toMatchObject({ code: 'INVALID_EVENT_STATUS_TRANSITION' });
+  });
+});

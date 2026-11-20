@@ -252,6 +252,13 @@ Immediate next slice: continue Phase 20 with isolated API persistence and browse
 - E2E journey updated and its TypeScript check passed; it exercises direct LOAD from available stock, event detail tabs, reconciliation, and final stock totals. Browser journey/discovery was not run because `.env.e2e` is not configured with the dedicated Atlas and Clerk development credentials; no database writes were made.
 - Existing reservation API/data are retained for compatibility. Unused quantities are released and logged automatically when an event is reconciled; the earlier reservation-first decision is marked superseded in `docs/decisions/0003-event-stock-reservations.md`.
 
+### Event status lifecycle (complete)
+
+- [x] Add event detail actions for Upcoming → Active and Active → Closed, with close confirmation. Closing requires finalized stock reconciliation.
+- [x] Drivers can record loads, returns, and trip corrections only while an event is Active. Upcoming and Closed event details stay read-only; the API enforces the same rule.
+- [x] Enforce valid event status transitions in the API and document them in OpenAPI. Added tests for activation, closeout requirement, successful close, and invalid transition.
+- [x] Verify API/web typecheck, lint, API tests (9 files, 19 tests), OpenAPI validation, web build, and E2E journey TypeScript check. Browser E2E remains unavailable without the dedicated `.env.e2e` Atlas/Clerk setup; build has existing dependency annotation and bundle-size warnings.
+
 ### Deferred separately
 
 - Production hosting, production Clerk domain/settings, CSP finalization against production origins, backups/restore exercises, production alerts, and release/deploy procedures remain in `docs/DEPLOYMENT.md` and are intentionally deferred.

@@ -95,7 +95,9 @@ eventsRouter.patch('/:eventId', async (request, response) => {
   requireAdmin(actor);
   const eventId = eventIdSchema.parse(request.params.eventId);
   const input = updateEventSchema.parse(request.body);
-  const event = await updateEvent(eventId, input, events);
+  const event = await updateEvent(eventId, input, events, {
+    hasFinalizedReconciliation: async (requestedEventId) => Boolean(await stock.findReconciliationByEvent(requestedEventId))
+  });
   response.status(200).json({ data: event });
 });
 

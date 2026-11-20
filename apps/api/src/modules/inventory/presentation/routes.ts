@@ -251,7 +251,7 @@ inventoryRouter.post('/load-trips', async (request, response) => {
   const actor = await authenticatedUser(request);
   const input = eventTripSchema.parse(request.body);
   const event = await getEvent(input.eventId, actor.role, actor.clerkUserId, events);
-  if (event.status === 'CLOSED') throw new AppError(409, 'EVENT_CLOSED', 'This event is closed and cannot accept new stock loads.');
+  if (event.status !== 'ACTIVE') throw new AppError(409, 'EVENT_NOT_ACTIVE', 'Drivers can only record stock trips while the event is active.');
   const idempotencyKey = idempotencyKeySchema.parse(request.get('Idempotency-Key'));
   const result = await recordLoadTrip(
     {
@@ -267,7 +267,8 @@ inventoryRouter.post('/load-trips', async (request, response) => {
 inventoryRouter.post('/unload-trips', async (request, response) => {
   const actor = await authenticatedUser(request);
   const input = unloadTripSchema.parse(request.body);
-  await getEvent(input.eventId, actor.role, actor.clerkUserId, events);
+  const event = await getEvent(input.eventId, actor.role, actor.clerkUserId, events);
+  if (event.status !== 'ACTIVE') throw new AppError(409, 'EVENT_NOT_ACTIVE', 'Drivers can only record stock trips while the event is active.');
   const idempotencyKey = idempotencyKeySchema.parse(request.get('Idempotency-Key'));
   const result = await recordUnloadTrip(
     { ...input, idempotencyKey, actorClerkUserId: actor.clerkUserId },
@@ -336,7 +337,8 @@ inventoryRouter.post('/trips/:tripId/corrections', async (request, response) => 
   const tripId = eventIdSchema.parse(request.params.tripId);
   const target = await stockUnitOfWork.findTripById(tripId);
   if (!target) throw new AppError(404, 'TRIP_NOT_FOUND', 'Stock trip not found.');
-  await getEvent(target.eventId, actor.role, actor.clerkUserId, events);
+  const event = await getEvent(target.eventId, actor.role, actor.clerkUserId, events);
+  if (event.status !== 'ACTIVE') throw new AppError(409, 'EVENT_NOT_ACTIVE', 'Trips can only be corrected while the event is active.');
   const lineSchema = z.object({
     itemId: z.string().regex(/^[0-9a-fA-F]{24}$/),
     quantity: z.number().int().safe().nonnegative(),

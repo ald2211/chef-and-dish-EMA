@@ -62,6 +62,10 @@ test('admin and assigned driver complete an event stock lifecycle', async ({ pag
   await eventCard.getByLabel('Driver').selectOption(driverId);
   await eventCard.getByRole('button', { name: 'Assign' }).click();
   await expect(page.getByRole('status').filter({ hasText: 'Driver assigned.' })).toBeVisible();
+  await eventCard.getByRole('button', { name: 'Open event' }).click();
+  await page.getByRole('button', { name: 'Make active' }).click();
+  await expect(page.locator('.status-badge.active')).toBeVisible();
+  await page.getByRole('button', { name: '← All events' }).click();
 
   const driverContext = await browser.newContext();
   try {
@@ -100,6 +104,22 @@ test('admin and assigned driver complete an event stock lifecycle', async ({ pag
   await outstandingRow.getByLabel('Missing quantity').fill('1');
   await reconciliationPanel.getByRole('button', { name: 'Finalize reconciliation' }).click();
   await expect(page.getByRole('status').filter({ hasText: 'Event stock reconciliation finalized.' })).toBeVisible();
+  await page.getByRole('button', { name: 'Close event' }).click();
+  const closeDialog = page.getByRole('dialog').filter({ has: page.getByRole('heading', { name: 'Close this event?' }) });
+  await closeDialog.getByRole('button', { name: 'Close event' }).click();
+  await expect(page.locator('.status-badge.closed')).toBeVisible();
+
+  const closedDriverContext = await browser.newContext();
+  try {
+    const closedDriverPage = await closedDriverContext.newPage();
+    await closedDriverPage.goto('/');
+    await clerk.signIn({ page: closedDriverPage, emailAddress: driverEmail });
+    await closedDriverPage.locator('.driver-event-card').filter({ hasText: eventName }).click();
+    await expect(closedDriverPage.getByText('This event is closed')).toBeVisible();
+    await expect(closedDriverPage.locator('.trip-panel')).toHaveCount(0);
+  } finally {
+    await closedDriverContext.close();
+  }
 
   await page.getByRole('button', { name: 'Stock management' }).click();
   await page.getByRole('tab', { name: 'Stock management' }).click();
