@@ -9,6 +9,7 @@ import type { IdentityUser } from '../../identity/domain/user.js';
 import { MongooseUserRepository } from '../../identity/infrastructure/mongoose-user-repository.js';
 import { createItem } from '../application/create-item.js';
 import { createLocation } from '../application/create-location.js';
+import { updateLocation } from '../application/update-location.js';
 import { listLocations } from '../application/list-locations.js';
 import { listItems } from '../application/list-items.js';
 import { adjustStock } from '../application/adjust-stock.js';
@@ -217,6 +218,16 @@ inventoryRouter.post('/locations', async (request, response) => {
   const input = createLocationSchema.parse(request.body);
   const location = await createLocation(input, locations);
   response.status(201).json({ data: location });
+});
+
+inventoryRouter.patch('/locations/:locationId', async (request, response) => {
+  const actor = await authenticatedUser(request);
+  requireAdmin(actor);
+  const locationId = eventIdSchema.parse(request.params.locationId);
+  const input = createLocationSchema.parse(request.body);
+  const location = await updateLocation(locationId, input, locations);
+  if (!location) throw new AppError(404, 'LOCATION_NOT_FOUND', 'Stock location not found.');
+  response.status(200).json({ data: location });
 });
 
 inventoryRouter.post('/stock-adjustments', async (request, response) => {

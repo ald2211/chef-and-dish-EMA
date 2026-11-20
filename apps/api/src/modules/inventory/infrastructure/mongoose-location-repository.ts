@@ -29,6 +29,20 @@ export class MongooseLocationRepository implements LocationRepository {
     }
   }
 
+  async update(id: string, location: { code: string; name: string }): Promise<StockLocation | null> {
+    try {
+      const row = await LocationModel.findByIdAndUpdate(
+        new Types.ObjectId(id),
+        { $set: { code: location.code, name: location.name } },
+        { new: true, runValidators: true }
+      ).lean<LocationRow>().exec();
+      return row ? toLocation(row) : null;
+    } catch (error) {
+      if (isDuplicateKeyError(error)) throw new AppError(409, 'LOCATION_CODE_ALREADY_EXISTS', 'A stock location with this code already exists.');
+      throw error;
+    }
+  }
+
   async list(limit: number, after?: string): Promise<LocationPage> {
     const filter = after ? { _id: { $gt: new Types.ObjectId(after) } } : {};
     const rows = await LocationModel.find(filter).sort({ _id: 1 }).limit(limit + 1).lean<LocationRow[]>().exec();

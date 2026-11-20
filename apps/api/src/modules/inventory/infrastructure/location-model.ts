@@ -6,7 +6,7 @@ interface LocationDocument {
 }
 
 const locationSchema = new Schema<LocationDocument>({
-  code: { type: String, required: true, unique: true, immutable: true, uppercase: true, trim: true, maxlength: 32 },
+  code: { type: String, required: true, unique: true, uppercase: true, trim: true, maxlength: 32 },
   name: { type: String, required: true, trim: true, maxlength: 120 }
 }, { timestamps: true, versionKey: false });
 

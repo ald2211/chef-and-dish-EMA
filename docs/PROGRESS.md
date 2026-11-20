@@ -230,6 +230,12 @@ Immediate next slice: continue Phase 20 with isolated API persistence and browse
 - [x] Admin sees the driver-reported count beside the outstanding amount, can change the proposed missing count, and must review the reports before finalizing. Driver reports remain distinct from confirmed missing stock until admin finalization.
 - [x] Web typecheck and lint passed. No database changes; production build was previously run for the event details UI and the latest changes are web-only.
 
+### Stock location management (complete)
+
+- [x] Move location creation into the dedicated Stock Management workspace under a second-level Locations tab; Stock management remains the first tab, with Update stock and Add item actions inside it.
+- [x] Add a searchable-ready location directory and inline edit flow for location code and name. Location identity stays stable so balances, reservations, and history retain their links.
+- [x] Verify API/web typecheck, lint, API tests (8 files, 14 tests), OpenAPI validation, web production build, and `git diff --check`. No database-backed location edit test was run.
+
 ### Deferred separately
 
 - Production hosting, production Clerk domain/settings, CSP finalization against production origins, backups/restore exercises, production alerts, and release/deploy procedures remain in `docs/DEPLOYMENT.md` and are intentionally deferred.

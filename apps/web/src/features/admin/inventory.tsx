@@ -35,10 +35,6 @@ const itemSchema = z.object({
   name: z.string().trim().min(1).max(160),
   unit: z.string().trim().min(1).max(40)
 }).strict();
-const locationSchema = z.object({
-  code: z.string().trim().toUpperCase().regex(/^[A-Z0-9][A-Z0-9_-]{0,31}$/),
-  name: z.string().trim().min(1).max(120)
-}).strict();
 const reservationChangeSchema = z.object({
   itemId: z.string().regex(/^[0-9a-fA-F]{24}$/),
   locationId: z.string().regex(/^[0-9a-fA-F]{24}$/),
@@ -64,8 +60,6 @@ export function AdminInventory({ events, initialEventId }: { events: EventSummar
   const [reconciliationFeedback, setReconciliationFeedback] = useState<{ error: boolean; text: string } | null>(null);
   const [newItem, setNewItem] = useState({ sku: '', name: '', unit: '' });
   const [itemFeedback, setItemFeedback] = useState<{ error: boolean; text: string } | null>(null);
-  const [newLocation, setNewLocation] = useState({ code: '', name: '' });
-  const [locationFeedback, setLocationFeedback] = useState<{ error: boolean; text: string } | null>(null);
   const [reservationInput, setReservationInput] = useState({ itemId: '', locationId: '', quantity: '', action: 'RESERVE' as 'RESERVE' | 'RELEASE', reason: '' });
   const [reservationKey, setReservationKey] = useState(newKey);
   const [reservationFeedback, setReservationFeedback] = useState<{ error: boolean; text: string } | null>(null);
@@ -147,17 +141,6 @@ export function AdminInventory({ events, initialEventId }: { events: EventSummar
       setNewItem({ sku: '', name: '', unit: '' });
       setItemFeedback({ error: false, text: 'Inventory item added.' });
       await queryClient.invalidateQueries({ queryKey: ['inventory', 'items'] });
-    }
-  });
-  const createLocationMutation = useMutation({
-    mutationFn: async (body: z.infer<typeof locationSchema>) => apiRequest(
-      '/inventory/locations', requireToken(await getToken()), z.object({ data: locationPageSchema.shape.data.element }),
-      { method: 'POST', body: JSON.stringify(body) }
-    ),
-    onSuccess: async () => {
-      setNewLocation({ code: '', name: '' });
-      setLocationFeedback({ error: false, text: 'Stock location added.' });
-      await queryClient.invalidateQueries({ queryKey: ['inventory', 'locations'] });
     }
   });
   const reservationMutation = useMutation({
@@ -261,17 +244,6 @@ export function AdminInventory({ events, initialEventId }: { events: EventSummar
     createItemMutation.mutate(parsed.data);
   }
 
-  function submitLocation(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const parsed = locationSchema.safeParse(newLocation);
-    if (!parsed.success) {
-      setLocationFeedback({ error: true, text: parsed.error.issues[0]?.message ?? 'Check the location details.' });
-      return;
-    }
-    setLocationFeedback(null);
-    createLocationMutation.mutate(parsed.data);
-  }
-
   function submitReservation(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const parsed = reservationChangeSchema.safeParse({ ...reservationInput, quantity: Number(reservationInput.quantity) });
@@ -313,16 +285,6 @@ export function AdminInventory({ events, initialEventId }: { events: EventSummar
         </form>
         {(itemFeedback || createItemMutation.isError) && <p className={itemFeedback?.error || createItemMutation.isError ? 'error-message' : 'success-message'} role="status">{createItemMutation.isError ? createItemMutation.error.message : itemFeedback?.text}</p>}
         <div className="catalog-list"><h3>Items ({items.length}{itemsQuery.hasNextPage ? '+' : ''})</h3>{items.map((item) => <div className="catalog-row" key={item.id}><strong>{item.sku}</strong><span>{item.name}</span><small>{item.unit}</small></div>)}{itemsQuery.hasNextPage && <button className="text-button" type="button" disabled={itemsQuery.isFetchingNextPage} onClick={() => void itemsQuery.fetchNextPage()}>Load more items</button>}</div>
-      </section>
-      <section className="panel">
-        <div className="panel-heading"><div><p className="eyebrow">STOCK LOCATIONS</p><h2>Add stock location</h2><p className="muted">Create named places where equipment is stored.</p></div></div>
-        <form className="catalog-form" onSubmit={submitLocation}>
-          <label>Location code<input value={newLocation.code} maxLength={32} onChange={(event) => { setNewLocation({ ...newLocation, code: event.target.value }); setLocationFeedback(null); }} placeholder="e.g. MAIN-WH" required /></label>
-          <label>Location name<input value={newLocation.name} maxLength={120} onChange={(event) => { setNewLocation({ ...newLocation, name: event.target.value }); setLocationFeedback(null); }} placeholder="Main warehouse" required /></label>
-          <button className="button" disabled={createLocationMutation.isPending}>{createLocationMutation.isPending ? 'Adding...' : 'Add location'}</button>
-        </form>
-        {(locationFeedback || createLocationMutation.isError) && <p className={locationFeedback?.error || createLocationMutation.isError ? 'error-message' : 'success-message'} role="status">{createLocationMutation.isError ? createLocationMutation.error.message : locationFeedback?.text}</p>}
-        <div className="catalog-list"><h3>Locations ({locations.length}{locationsQuery.hasNextPage ? '+' : ''})</h3>{locations.map((location) => <div className="catalog-row" key={location.id}><strong>{location.code}</strong><span>{location.name}</span></div>)}{locationsQuery.hasNextPage && <button className="text-button" type="button" disabled={locationsQuery.isFetchingNextPage} onClick={() => void locationsQuery.fetchNextPage()}>Load more locations</button>}</div>
       </section>
     </div>
     <section className="panel">

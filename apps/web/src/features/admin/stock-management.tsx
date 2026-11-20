@@ -10,6 +10,7 @@ const itemStockSchema = itemSchema.extend({ available: z.number().int(), reserve
 const stockPageSchema = z.object({ data: z.array(itemStockSchema), pagination: z.object({ nextCursor: z.string().nullable() }) });
 const itemFormSchema = z.object({ sku: z.string().trim().toUpperCase().regex(/^[A-Z0-9][A-Z0-9_-]{0,39}$/), name: z.string().trim().min(1).max(160), unit: z.string().trim().min(1).max(40), locationId: z.string().optional(), initialQuantity: z.number().int().min(0).max(MAX_STOCK_UNITS) }).strict().refine((input) => input.initialQuantity === 0 || Boolean(input.locationId), 'Choose a location for the opening stock.');
 const adjustmentSchema = z.object({ itemId: z.string().regex(/^[0-9a-fA-F]{24}$/), locationId: z.string().regex(/^[0-9a-fA-F]{24}$/), action: z.enum(['ADD', 'REMOVE']), quantity: z.number().int().min(1).max(MAX_STOCK_UNITS), reason: z.string().trim().min(1).max(240) }).strict();
+const locationFormSchema = z.object({ code: z.string().trim().toUpperCase().regex(/^[A-Z0-9][A-Z0-9_-]{0,31}$/), name: z.string().trim().min(1).max(120) }).strict();
 const movementPageSchema = stockMovementPageSchema;
 type StockItem = z.infer<typeof itemStockSchema>;
 
@@ -21,7 +22,8 @@ function sumBuckets(balance: z.infer<typeof stockBalancePageSchema>['data'][numb
 export function AdminStockManagement() {
   const { getToken } = useAuth();
   const client = useQueryClient();
-  const [tab, setTab] = useState<'update' | 'add'>('update');
+  const [tab, setTab] = useState<'stock' | 'locations'>('stock');
+  const [stockTab, setStockTab] = useState<'update' | 'add'>('update');
   const [search, setSearch] = useState('');
   const [selectedItem, setSelectedItem] = useState<StockItem | null>(null);
   const [showingDetails, setShowingDetails] = useState(false);
@@ -34,6 +36,9 @@ export function AdminStockManagement() {
   const [feedback, setFeedback] = useState<{ error: boolean; text: string } | null>(null);
   const [newItem, setNewItem] = useState({ sku: '', name: '', unit: '', locationId: '', initialQuantity: '0' });
   const [pendingOpeningStock, setPendingOpeningStock] = useState<{ itemId: string; locationId: string; quantity: number; idempotencyKey: string } | null>(null);
+  const [locationDraft, setLocationDraft] = useState({ code: '', name: '' });
+  const [editingLocationId, setEditingLocationId] = useState<string | null>(null);
+  const [locationFeedback, setLocationFeedback] = useState<{ error: boolean; text: string } | null>(null);
 
   const stockQuery = useInfiniteQuery({
     queryKey: ['inventory', 'stock-summary'], initialPageParam: '',
@@ -96,7 +101,7 @@ export function AdminStockManagement() {
       setShowingDetails(true);
       setSelectedItemId(result.item.id);
       setSelectedLocationId(newItem.locationId);
-      setTab('update');
+      setTab('stock'); setStockTab('update');
       setPendingOpeningStock(result.openingStockRequest);
       setFeedback(result.openingStockAdded ? { error: false, text: 'Item added. You can now review its stock history.' } : { error: true, text: `Item was added, but opening stock was not recorded: ${result.stockError} You can add it now in Update Stock.` });
       await Promise.all([client.invalidateQueries({ queryKey: ['inventory', 'stock-summary'] }), client.invalidateQueries({ queryKey: ['inventory', 'items'] }), client.invalidateQueries({ queryKey: ['inventory', 'balances'] }), client.invalidateQueries({ queryKey: ['inventory', 'movements'] })]);
@@ -114,6 +119,20 @@ export function AdminStockManagement() {
     }
   });
 
+  const saveLocation = useMutation({
+    mutationFn: async (input: z.infer<typeof locationFormSchema>) => apiRequest(
+      editingLocationId ? `/inventory/locations/${editingLocationId}` : '/inventory/locations',
+      tokenOrThrow(await getToken()), z.object({ data: locationPageSchema.shape.data.element }),
+      { method: editingLocationId ? 'PATCH' : 'POST', body: JSON.stringify(input) }
+    ),
+    onSuccess: async (result) => {
+      setLocationDraft({ code: '', name: '' }); setEditingLocationId(null);
+      setLocationFeedback({ error: false, text: editingLocationId ? 'Location updated.' : 'Location added.' });
+      await client.invalidateQueries({ queryKey: ['inventory', 'locations'] });
+      if (selectedLocationId === result.data.id) setSelectedLocationId(result.data.id);
+    }
+  });
+
   function submitAdjustment(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); setFeedback(null);
     const parsed = adjustmentSchema.safeParse({ itemId: selectedItemId, locationId: selectedLocationId, action, quantity: Number(quantity), reason });
@@ -128,18 +147,26 @@ export function AdminStockManagement() {
     if (!parsed.success) { setFeedback({ error: true, text: parsed.error.issues[0]?.message ?? 'Check the item details.' }); return; }
     addItem.mutate({ input: parsed.data, idempotencyKey: newKey() });
   }
+  function submitLocation(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault(); setLocationFeedback(null);
+    const parsed = locationFormSchema.safeParse(locationDraft);
+    if (!parsed.success) { setLocationFeedback({ error: true, text: parsed.error.issues[0]?.message ?? 'Check the location details.' }); return; }
+    saveLocation.mutate(parsed.data);
+  }
 
   if (selectedItem && showingDetails) return <StockItemDetails item={selectedItem} balances={balances} locations={locations} history={itemHistory} balancesLoading={balancesQuery.isPending} historyLoading={historyQuery.isPending} balancesError={balancesQuery.error?.message} historyError={historyQuery.error?.message} canLoadBalances={balancesQuery.hasNextPage} canLoadHistory={historyQuery.hasNextPage} loadingBalances={balancesQuery.isFetchingNextPage} loadingHistory={historyQuery.isFetchingNextPage} onLoadBalances={() => void balancesQuery.fetchNextPage()} onLoadHistory={() => void historyQuery.fetchNextPage()} onBack={() => { setSelectedItem(null); setSelectedItemId(''); setShowingDetails(false); }} />;
 
   const filteredItems = items.filter((item) => `${item.sku} ${item.name}`.toLowerCase().includes(search.trim().toLowerCase()));
   return <div className="dashboard-grid stock-management-page">
     <section className="section-heading"><div><p className="eyebrow">INVENTORY</p><h1>Stock management</h1><p className="muted">Keep item quantities accurate and review every change.</p></div><button className="button button-secondary" type="button" onClick={() => void stockQuery.refetch()}>Refresh</button></section>
-    <div className="stock-tabs" role="tablist" aria-label="Stock management"><button role="tab" aria-selected={tab === 'update'} className={tab === 'update' ? 'stock-tab active' : 'stock-tab'} type="button" onClick={() => { setTab('update'); setFeedback(null); }}>Update Stock</button><button role="tab" aria-selected={tab === 'add'} className={tab === 'add' ? 'stock-tab active' : 'stock-tab'} type="button" onClick={() => { setTab('add'); setFeedback(null); }}>Add Item</button></div>
+    <div className="stock-tabs" role="tablist" aria-label="Stock workspace"><button role="tab" aria-selected={tab === 'stock'} className={tab === 'stock' ? 'stock-tab active' : 'stock-tab'} type="button" onClick={() => { setTab('stock'); setFeedback(null); }}>Stock management</button><button role="tab" aria-selected={tab === 'locations'} className={tab === 'locations' ? 'stock-tab active' : 'stock-tab'} type="button" onClick={() => { setTab('locations'); setLocationFeedback(null); }}>Locations</button></div>
     {feedback && <p className={feedback.error ? 'error-message' : 'success-message'} role="status">{feedback.text}</p>}
     {pendingOpeningStock && <div className="stock-opening-retry"><p className="error-message">The item was created, but opening stock was not confirmed. Retry safely with the same request key before recording another quantity.</p><button className="button button-secondary" type="button" disabled={retryOpeningStock.isPending} onClick={() => retryOpeningStock.mutate(pendingOpeningStock)}>{retryOpeningStock.isPending ? 'Checking stock record…' : 'Retry opening stock safely'}</button>{retryOpeningStock.isError && <p className="error-message">{retryOpeningStock.error.message}</p>}</div>}
-    {tab === 'update' && <>
+    {tab === 'stock' && <>
+      <div className="stock-subtabs" role="tablist" aria-label="Stock management actions"><button role="tab" aria-selected={stockTab === 'update'} className={stockTab === 'update' ? 'stock-subtab active' : 'stock-subtab'} type="button" onClick={() => setStockTab('update')}>Update stock</button><button role="tab" aria-selected={stockTab === 'add'} className={stockTab === 'add' ? 'stock-subtab active' : 'stock-subtab'} type="button" onClick={() => setStockTab('add')}>Add item</button></div>
+    {stockTab === 'update' && <>
       <section className="panel stock-adjust-panel"><div className="panel-heading"><div><p className="eyebrow">STOCK MOVEMENT</p><h2>Add or remove stock</h2><p className="muted">Updates are recorded with the admin, date, quantity, and reason.</p></div></div>
-        {locations.length === 0 && !locationsQuery.isPending ? <p className="muted">Add a stock location first from Event inventory &amp; reconciliation.</p> : <form className="stock-update-form" onSubmit={submitAdjustment}>
+        {locations.length === 0 && !locationsQuery.isPending ? <p className="muted">Add a location from the Locations tab before updating stock.</p> : <form className="stock-update-form" onSubmit={submitAdjustment}>
           <label>Item<select value={selectedItemId} onChange={(event) => { const nextId = event.target.value; setSelectedItemId(nextId); setSelectedItem(items.find((item) => item.id === nextId) ?? null); setShowingDetails(false); setAdjustmentKey(newKey()); setFeedback(null); }} required><option value="">Choose item</option>{items.map((item) => <option key={item.id} value={item.id}>{item.sku} · {item.name}</option>)}</select></label>
           <label>Location<select value={selectedLocationId} onChange={(event) => { setSelectedLocationId(event.target.value); setAdjustmentKey(newKey()); setFeedback(null); }} required><option value="">Choose location</option>{locations.map((location) => <option key={location.id} value={location.id}>{location.name} ({location.code})</option>)}</select></label>
           <label>Update type<select value={action} onChange={(event) => { setAction(event.target.value as 'ADD' | 'REMOVE'); setAdjustmentKey(newKey()); }}><option value="ADD">Add stock (+)</option><option value="REMOVE">Remove stock (−)</option></select></label>
@@ -153,7 +180,7 @@ export function AdminStockManagement() {
         {stockQuery.hasNextPage && <button className="text-button" type="button" disabled={stockQuery.isFetchingNextPage} onClick={() => void stockQuery.fetchNextPage()}>{stockQuery.isFetchingNextPage ? 'Loading…' : 'Load more items'}</button>}
       </section>
     </>}
-    {tab === 'add' && <section className="panel stock-add-panel"><div className="panel-heading"><div><p className="eyebrow">ITEM CATALOG</p><h2>Add an item</h2><p className="muted">Every item needs a unique SKU. You can also record its opening quantity.</p></div></div><form className="stock-add-form" onSubmit={submitNewItem}>
+    {stockTab === 'add' && <section className="panel stock-add-panel"><div className="panel-heading"><div><p className="eyebrow">ITEM CATALOG</p><h2>Add an item</h2><p className="muted">Every item needs a unique SKU. You can also record its opening quantity.</p></div></div><form className="stock-add-form" onSubmit={submitNewItem}>
       <label>Item name<input value={newItem.name} maxLength={160} onChange={(event) => setNewItem({ ...newItem, name: event.target.value })} placeholder="Dinner plate" required /></label>
       <label>Unique SKU<input value={newItem.sku} maxLength={40} onChange={(event) => setNewItem({ ...newItem, sku: event.target.value.toUpperCase() })} placeholder="PLATE-DINNER" required /><small>Letters, numbers, hyphens, and underscores.</small></label>
       <label>Unit<input value={newItem.unit} maxLength={40} onChange={(event) => setNewItem({ ...newItem, unit: event.target.value })} placeholder="pieces" required /></label>
@@ -161,6 +188,14 @@ export function AdminStockManagement() {
       <label>Opening quantity<input type="number" min="0" max={MAX_STOCK_UNITS} step="1" value={newItem.initialQuantity} onChange={(event) => setNewItem({ ...newItem, initialQuantity: event.target.value })} /><small>Whole units only; maximum {MAX_STOCK_UNITS.toLocaleString()} per item at this location.</small></label>
       <button className="button" disabled={addItem.isPending}>{addItem.isPending ? 'Adding…' : 'Add item'}</button>
     </form></section>}
+    </>}
+    {tab === 'locations' && <section className="panel location-management-panel"><div className="panel-heading"><div><p className="eyebrow">STOCK LOCATIONS</p><h2>{editingLocationId ? 'Edit location' : 'Add a location'}</h2><p className="muted">Locations are named places where stock is stored. Editing a location keeps its stock and history linked.</p></div></div>
+      <form className="location-form" onSubmit={submitLocation}><label>Location name<input value={locationDraft.name} maxLength={120} onChange={(event) => { setLocationDraft((current) => ({ ...current, name: event.target.value })); setLocationFeedback(null); }} placeholder="Main warehouse" required /></label><label>Location code<input value={locationDraft.code} maxLength={32} onChange={(event) => { setLocationDraft((current) => ({ ...current, code: event.target.value.toUpperCase() })); setLocationFeedback(null); }} placeholder="MAIN-WH" required /><small>Unique; letters, numbers, hyphens, and underscores.</small></label><div className="location-form-actions"><button className="button" disabled={saveLocation.isPending}>{saveLocation.isPending ? 'Saving...' : editingLocationId ? 'Save changes' : 'Add location'}</button>{editingLocationId && <button className="button button-secondary" type="button" onClick={() => { setEditingLocationId(null); setLocationDraft({ code: '', name: '' }); setLocationFeedback(null); }}>Cancel</button>}</div></form>
+      {(locationFeedback || saveLocation.isError) && <p className={locationFeedback?.error || saveLocation.isError ? 'error-message' : 'success-message'} role="status">{saveLocation.isError ? saveLocation.error.message : locationFeedback?.text}</p>}
+      <div className="location-list-heading"><div><p className="eyebrow">LOCATION DIRECTORY</p><h3>All locations</h3></div><span>{locations.length}{locationsQuery.hasNextPage ? '+' : ''} total</span></div>
+      {locationsQuery.isPending ? <p className="muted">Loading locations...</p> : locationsQuery.isError ? <p className="error-message">{locationsQuery.error.message}</p> : locations.length === 0 ? <div className="empty-state"><h3>No stock locations yet</h3><p className="muted">Add your first location above.</p></div> : <div className="location-directory">{locations.map((location) => <article className="location-directory-row" key={location.id}><span className="location-mark" aria-hidden="true">⌖</span><div><strong>{location.name}</strong><small>{location.code}</small></div><button className="button button-secondary button-small" type="button" onClick={() => { setEditingLocationId(location.id); setLocationDraft({ code: location.code, name: location.name }); setLocationFeedback(null); window.scrollTo({ top: 0, behavior: 'smooth' }); }}>Edit</button></article>)}</div>}
+      {locationsQuery.hasNextPage && <button className="text-button" type="button" disabled={locationsQuery.isFetchingNextPage} onClick={() => void locationsQuery.fetchNextPage()}>{locationsQuery.isFetchingNextPage ? 'Loading...' : 'Load more locations'}</button>}
+    </section>}
   </div>;
 }
 
