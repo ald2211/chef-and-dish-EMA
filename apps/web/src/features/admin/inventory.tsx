@@ -2,7 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { useAuth } from '@clerk/react';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
-import { apiRequest, itemPageSchema, locationPageSchema, stockBalancePageSchema, stockMovementPageSchema, type EventSummary } from '../../shared/api.js';
+import { apiRequest, itemPageSchema, locationPageSchema, stockBalancePageSchema, stockMovementPageSchema, tripListSchema, type EventSummary } from '../../shared/api.js';
 
 function requireToken(token: string | null): string {
   if (!token) throw new Error('Your session expired. Please sign in again.');
@@ -133,6 +133,10 @@ export function AdminInventory({ events, initialEventId }: { events: EventSummar
       }));
     }, getNextPageParam: (page) => page.pagination.nextCursor ?? undefined
   });
+  const tripsQuery = useQuery({
+    queryKey: ['inventory', 'trips', eventId], enabled: Boolean(eventId),
+    queryFn: async () => apiRequest(`/inventory/events/${eventId}/trips?limit=100`, requireToken(await getToken()), tripListSchema)
+  });
 
   const createItemMutation = useMutation({
     mutationFn: async (body: z.infer<typeof itemSchema>) => apiRequest(
@@ -221,6 +225,14 @@ export function AdminInventory({ events, initialEventId }: { events: EventSummar
   const stockBalanceRows = stockBalancesQuery.data?.pages.flatMap((page) => page.data) ?? [];
   const movementRows = movementsQuery.data?.pages.flatMap((page) => page.data) ?? [];
   const selectedEvent = events.find((event) => event.id === eventId);
+  const driverReportedMissing = new Map<string, number>();
+  for (const trip of tripsQuery.data?.data ?? []) {
+    if (trip.operation !== 'UNLOAD') continue;
+    for (const line of trip.lines) {
+      const key = `${line.itemId}:${trip.locationId}`;
+      driverReportedMissing.set(key, (driverReportedMissing.get(key) ?? 0) + line.missingQuantity);
+    }
+  }
 
   function updateAdjustment(action: () => void) {
     action();
@@ -402,6 +414,7 @@ export function AdminInventory({ events, initialEventId }: { events: EventSummar
         <label className="event-picker">Event<select value={eventId} disabled={reconciliationMutation.isPending} onChange={(event) => { setEventId(event.target.value); setAllocations({}); setReconciliationKey(newKey()); setReconciliationFeedback(null); }}><option value="">Choose an event</option>{events.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}</select></label>
       </div>
       {selectedEvent && <div className="reconciliation-toolbar"><span className="muted">Current quantities are read directly from event stock balances.</span></div>}
+      {eventId && tripsQuery.isError && <p className="error-message">Driver reports could not be loaded: {tripsQuery.error.message}</p>}
       {outstandingQuery.isPending && selectedEvent && <p className="muted">Loading current outstanding stock...</p>}
       {outstandingQuery.isError && <p className="error-message">{outstandingQuery.error.message}</p>}
       {selectedEvent && outstandingQuery.data && outstandingLines.length === 0 && <p className="muted reconciliation-empty">No stock remains outstanding. You can finalize this event with an empty allocation.</p>}
@@ -409,15 +422,16 @@ export function AdminInventory({ events, initialEventId }: { events: EventSummar
         <div className="reconciliation-table-head"><span>Item / location</span><span>Outstanding</span><span>Damaged</span><span>Missing</span></div>
         {outstandingLines.map((line) => {
           const key = `${line.itemId}:${line.locationId}`;
-          const allocation = allocations[key] ?? { damaged: '', missing: '' };
-          return <div className="reconciliation-row" key={key}><div><strong>{itemNames.get(line.itemId) ?? line.itemId}</strong><small>{locationNames.get(line.locationId) ?? line.locationId}</small></div><span>{line.quantity}</span>
+          const reportedMissing = driverReportedMissing.get(key) ?? 0;
+          const allocation = allocations[key] ?? { damaged: '', missing: String(reportedMissing) };
+          return <div className="reconciliation-row" key={key}><div><strong>{itemNames.get(line.itemId) ?? line.itemId}</strong><small>{locationNames.get(line.locationId) ?? line.locationId}</small>{reportedMissing > 0 && <small className="reported-missing-note">Driver reported {reportedMissing} missing · review and confirm</small>}</div><span>{line.quantity}</span>
             <label className="sr-only" htmlFor={`damaged-${key}`}>Damaged quantity</label><input id={`damaged-${key}`} type="number" min="0" step="1" value={allocation.damaged} disabled={reconciliationMutation.isPending} onChange={(event) => { setAllocations((current) => ({ ...current, [key]: { ...allocation, damaged: event.target.value } })); setReconciliationKey(newKey()); setReconciliationFeedback(null); }} required />
             <label className="sr-only" htmlFor={`missing-${key}`}>Missing quantity</label><input id={`missing-${key}`} type="number" min="0" step="1" value={allocation.missing} disabled={reconciliationMutation.isPending} onChange={(event) => { setAllocations((current) => ({ ...current, [key]: { ...allocation, missing: event.target.value } })); setReconciliationKey(newKey()); setReconciliationFeedback(null); }} required />
           </div>;
         })}
         {reconciliationFeedback && <p className={reconciliationFeedback.error ? 'error-message' : 'success-message'} role="status">{reconciliationFeedback.text}</p>}
         {reconciliationMutation.isError && <p className="error-message" role="status">{reconciliationMutation.error.message}</p>}
-        <button className="button" type="submit" disabled={reconciliationMutation.isPending}>{reconciliationMutation.isPending ? 'Finalizing...' : 'Finalize reconciliation'}</button>
+        <button className="button" type="submit" disabled={reconciliationMutation.isPending || tripsQuery.isPending || tripsQuery.isError}>{reconciliationMutation.isPending ? 'Finalizing...' : tripsQuery.isPending ? 'Loading driver reports...' : tripsQuery.isError ? 'Driver reports unavailable' : 'Finalize reconciliation'}</button>
       </form>}
       {selectedEvent && outstandingQuery.data && outstandingLines.length === 0 && <form onSubmit={submitReconciliation} className="empty-reconciliation"><button className="button" type="submit" disabled={reconciliationMutation.isPending}>{reconciliationMutation.isPending ? 'Finalizing...' : 'Finalize empty reconciliation'}</button></form>}
     </section>

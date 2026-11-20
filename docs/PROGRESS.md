@@ -224,6 +224,12 @@ Immediate next slice: continue Phase 20 with isolated API persistence and browse
 - [x] Driver landing page lists assigned events; opening one brings the driver to that event's stock operations and trip history. Closed events allow return workflows while disabling new loads in the UI.
 - [x] Web typecheck, lint, and production build passed. Authenticated browser walkthrough remains unavailable; database-backed behavior is unchanged.
 
+### Driver missing report closeout (complete)
+
+- [x] Admin event stock reconciliation now reads the driver's reported missing quantities and pre-fills them as proposed missing allocations for each item/location.
+- [x] Admin sees the driver-reported count beside the outstanding amount, can change the proposed missing count, and must review the reports before finalizing. Driver reports remain distinct from confirmed missing stock until admin finalization.
+- [x] Web typecheck and lint passed. No database changes; production build was previously run for the event details UI and the latest changes are web-only.
+
 ### Deferred separately
 
 - Production hosting, production Clerk domain/settings, CSP finalization against production origins, backups/restore exercises, production alerts, and release/deploy procedures remain in `docs/DEPLOYMENT.md` and are intentionally deferred.
