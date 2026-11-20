@@ -134,6 +134,7 @@ const stockMovementSchema = new Schema<StockMovementDocument>(
 stockMovementSchema.index({ operation: 1, idempotencyKey: 1 }, { unique: true });
 stockMovementSchema.index({ locationId: 1, _id: 1 });
 stockMovementSchema.index({ locationId: 1, itemId: 1, _id: 1 });
+stockMovementSchema.index({ itemId: 1, _id: 1 });
 stockMovementSchema.index({ eventId: 1, _id: 1 });
 
 const stockTripSchema = new Schema<StockTripDocument>(

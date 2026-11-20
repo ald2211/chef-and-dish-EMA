@@ -22,7 +22,7 @@ function dateTime(value: string): string {
   return new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value));
 }
 
-export type AdminSection = 'overview' | 'events' | 'drivers' | 'user-access' | 'inventory' | 'billing' | 'workforce';
+export type AdminSection = 'overview' | 'events' | 'stock-management' | 'drivers' | 'user-access' | 'inventory' | 'billing' | 'workforce';
 
 export function AdminDashboard({ section }: { section: AdminSection }) {
   const { getToken } = useAuth();

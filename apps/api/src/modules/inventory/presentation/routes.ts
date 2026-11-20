@@ -21,6 +21,7 @@ import { MongooseLocationRepository } from '../infrastructure/mongoose-location-
 import { MongooseItemRepository } from '../infrastructure/mongoose-item-repository.js';
 import { MongooseEventRepository } from '../../events/infrastructure/mongoose-event-repository.js';
 import { getEvent } from '../../events/application/get-event.js';
+import { MAX_TRACKED_UNITS_PER_ITEM_LOCATION } from '../domain/stock.js';
 
 export const inventoryRouter = Router();
 
@@ -67,13 +68,15 @@ const stockAdjustmentSchema = z
       .number()
       .int()
       .safe()
+      .min(-MAX_TRACKED_UNITS_PER_ITEM_LOCATION)
+      .max(MAX_TRACKED_UNITS_PER_ITEM_LOCATION)
       .refine((quantity) => quantity !== 0),
     reason: z.string().trim().min(1).max(240)
   })
   .strict();
 const balanceQuery = z
   .object({
-    locationId: z.string().regex(/^[0-9a-fA-F]{24}$/),
+    locationId: z.string().regex(/^[0-9a-fA-F]{24}$/).optional(),
     itemId: z.string().regex(/^[0-9a-fA-F]{24}$/).optional(),
     limit: z.coerce.number().int().min(1).max(100).default(50),
     after: z
@@ -81,7 +84,8 @@ const balanceQuery = z
       .regex(/^[0-9a-fA-F]{24}$/)
       .optional()
   })
-  .strict();
+  .strict()
+  .refine((query) => Boolean(query.locationId || query.itemId), 'Choose a stock location or item.');
 const movementQuery = balanceQuery;
 const idempotencyKeySchema = z
   .string()
@@ -155,6 +159,23 @@ inventoryRouter.get('/items', async (request, response) => {
   const query = listItemsQuery.parse(request.query);
   const page = await listItems(query.limit, query.after, items);
   response.status(200).json({ data: page.items, pagination: { nextCursor: page.nextCursor } });
+});
+
+inventoryRouter.get('/items/stock-summary', async (request, response) => {
+  const actor = await authenticatedUser(request);
+  requireAdmin(actor);
+  const query = listItemsQuery.parse(request.query);
+  const page = await listItems(query.limit, query.after, items);
+  const totals = await stockUnitOfWork.getItemStockTotals(page.items.map((item) => item.id));
+  const totalsById = new Map(totals.map((total) => [total.itemId, total]));
+  const data = page.items.map((item) => {
+    const stock = totalsById.get(item.id) ?? { itemId: item.id, available: 0, reserved: 0, outOnEvent: 0, damaged: 0, missing: 0 };
+    const current = stock.available + stock.reserved + stock.outOnEvent;
+    const total = current + stock.damaged + stock.missing;
+    if (!Number.isSafeInteger(total)) throw new AppError(422, 'STOCK_TOTAL_OUT_OF_RANGE', 'Item stock total exceeds the supported range.');
+    return { ...item, ...stock, current, total };
+  });
+  response.status(200).json({ data, pagination: { nextCursor: page.nextCursor } });
 });
 
 inventoryRouter.post('/items', async (request, response) => {

@@ -1,3 +1,5 @@
+export const MAX_TRACKED_UNITS_PER_ITEM_LOCATION = 10_000;
+
 export interface StockBalance {
   itemId: string;
   locationId: string;
@@ -117,6 +119,15 @@ export interface StockTripPage {
 
 export interface StockBalanceSummary {
   balanceCount: number;
+  available: number;
+  reserved: number;
+  outOnEvent: number;
+  damaged: number;
+  missing: number;
+}
+
+export interface ItemStockTotals {
+  itemId: string;
   available: number;
   reserved: number;
   outOnEvent: number;

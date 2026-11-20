@@ -74,6 +74,7 @@ function makeUnitOfWork(outstanding: OutstandingStock[]) {
     listMovements: async () => ({ movements: [], nextCursor: null }),
     listTripsForEvent: async () => ({ trips: [], nextCursor: null }),
     listMovementsForEvent: async () => ({ movements: [], nextCursor: null }),
+    getItemStockTotals: async () => [],
     getBalanceSummary: async () => ({ balanceCount: 0, available: 0, reserved: 0, outOnEvent: 0, damaged: 0, missing: 0 })
   };
 

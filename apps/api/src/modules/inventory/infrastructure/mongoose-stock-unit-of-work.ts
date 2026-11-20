@@ -11,8 +11,10 @@ import type {
   StockTripPage,
   StockBalanceSummary,
   OutstandingStock,
-  EventReservation
+  EventReservation,
+  ItemStockTotals
 } from '../domain/stock.js';
+import { MAX_TRACKED_UNITS_PER_ITEM_LOCATION } from '../domain/stock.js';
 import {
   IdempotencyRaceError,
   type StockTransaction,
@@ -216,31 +218,51 @@ export class MongooseStockUnitOfWork implements StockUnitOfWork {
             adjustAvailable: async (itemId, locationId, quantityDelta) => {
               const itemObjectId = new Types.ObjectId(itemId);
               const locationObjectId = new Types.ObjectId(locationId);
-              const filter =
-                quantityDelta < 0
-                  ? {
+              let row: BalanceRow | null;
+              if (quantityDelta < 0) {
+                row = await StockBalanceModel.findOneAndUpdate(
+                  { itemId: itemObjectId, locationId: locationObjectId, available: { $gte: -quantityDelta } },
+                  { $inc: { available: quantityDelta } },
+                  { new: true, runValidators: true, session }
+                ).lean<BalanceRow>().exec();
+              } else {
+                const existing = await StockBalanceModel.findOne({ itemId: itemObjectId, locationId: locationObjectId }).session(session).lean<BalanceRow>().exec();
+                if (!existing && quantityDelta > MAX_TRACKED_UNITS_PER_ITEM_LOCATION) {
+                  throw new AppError(422, 'STOCK_LIMIT_EXCEEDED', 'Total tracked stock cannot exceed 10,000 units per item at one location.');
+                }
+                if (existing) {
+                  row = await StockBalanceModel.findOneAndUpdate(
+                    {
                       itemId: itemObjectId,
                       locationId: locationObjectId,
-                      available: { $gte: -quantityDelta }
-                    }
-                  : { itemId: itemObjectId, locationId: locationObjectId };
-              const row = await StockBalanceModel.findOneAndUpdate(
-                filter,
-                {
-                  $inc: { available: quantityDelta },
-                  $setOnInsert: {
+                      $expr: { $lte: [{ $add: ['$available', '$reserved', '$outOnEvent', '$damaged', '$missing'] }, MAX_TRACKED_UNITS_PER_ITEM_LOCATION - quantityDelta] }
+                    },
+                    { $inc: { available: quantityDelta } },
+                    { new: true, runValidators: true, session }
+                  ).lean<BalanceRow>().exec();
+                  if (!row) throw new AppError(422, 'STOCK_LIMIT_EXCEEDED', 'Total tracked stock cannot exceed 10,000 units per item at one location.');
+                } else {
+                  const [created] = await StockBalanceModel.create([{
                     itemId: itemObjectId,
                     locationId: locationObjectId,
+                    available: quantityDelta,
                     reserved: 0,
                     outOnEvent: 0,
                     damaged: 0,
                     missing: 0
-                  }
-                },
-                { upsert: quantityDelta > 0, new: true, runValidators: true, session }
-              )
-                .lean<BalanceRow>()
-                .exec();
+                  }], { session });
+                  row = created ? {
+                    _id: created._id,
+                    itemId: created.itemId,
+                    locationId: created.locationId,
+                    available: created.available,
+                    reserved: created.reserved,
+                    outOnEvent: created.outOnEvent,
+                    damaged: created.damaged,
+                    missing: created.missing
+                  } : null;
+                }
+              }
               if (!row) {
                 throw new AppError(
                   422,
@@ -617,10 +639,12 @@ export class MongooseStockUnitOfWork implements StockUnitOfWork {
     return { reservations, nextCursor: hasMore ? rows[limit - 1]?._id.toHexString() ?? null : null };
   }
 
-  async listBalances(locationId: string, limit: number, after?: string, itemId?: string): Promise<StockBalancePage> {
-    const filter = after
-      ? { locationId: new Types.ObjectId(locationId), ...(itemId ? { itemId: new Types.ObjectId(itemId) } : {}), _id: { $gt: new Types.ObjectId(after) } }
-      : { locationId: new Types.ObjectId(locationId), ...(itemId ? { itemId: new Types.ObjectId(itemId) } : {}) };
+  async listBalances(locationId: string | undefined, limit: number, after?: string, itemId?: string): Promise<StockBalancePage> {
+    const filter = {
+      ...(locationId ? { locationId: new Types.ObjectId(locationId) } : {}),
+      ...(itemId ? { itemId: new Types.ObjectId(itemId) } : {}),
+      ...(after ? { _id: { $gt: new Types.ObjectId(after) } } : {})
+    };
     const rows = await StockBalanceModel.find(filter)
       .sort({ _id: 1 })
       .limit(limit + 1)
@@ -632,14 +656,14 @@ export class MongooseStockUnitOfWork implements StockUnitOfWork {
   }
 
   async listMovements(
-    locationId: string,
+    locationId: string | undefined,
     itemId: string | undefined,
     limit: number,
     after?: string
   ): Promise<StockMovementPage> {
     const filter = {
       operation: { $in: ['ADJUSTMENT', 'RESERVE', 'RELEASE', 'LOAD', 'UNLOAD', 'RECONCILIATION'] as const },
-      locationId: new Types.ObjectId(locationId),
+      ...(locationId ? { locationId: new Types.ObjectId(locationId) } : {}),
       ...(itemId ? { itemId: new Types.ObjectId(itemId) } : {}),
       ...(after ? { _id: { $gt: new Types.ObjectId(after) } } : {})
     };
@@ -673,6 +697,38 @@ export class MongooseStockUnitOfWork implements StockUnitOfWork {
     const hasMore = rows.length > limit;
     const movements = rows.slice(0, limit).map(toMovement);
     return { movements, nextCursor: hasMore ? movements.at(-1)?.id ?? null : null };
+  }
+
+  async getItemStockTotals(itemIds: string[]): Promise<ItemStockTotals[]> {
+    if (itemIds.length === 0) return [];
+    const rows = await StockBalanceModel.aggregate<{
+      _id: Types.ObjectId;
+      available: Types.Decimal128;
+      reserved: Types.Decimal128;
+      outOnEvent: Types.Decimal128;
+      damaged: Types.Decimal128;
+      missing: Types.Decimal128;
+    }>([
+      { $match: { itemId: { $in: itemIds.map((id) => new Types.ObjectId(id)) } } },
+      { $group: {
+        _id: '$itemId',
+        available: { $sum: { $toDecimal: '$available' } },
+        reserved: { $sum: { $toDecimal: '$reserved' } },
+        outOnEvent: { $sum: { $toDecimal: '$outOnEvent' } },
+        damaged: { $sum: { $toDecimal: '$damaged' } },
+        missing: { $sum: { $toDecimal: '$missing' } }
+      } }
+    ]).exec();
+    const safeTotal = (value: Types.Decimal128 | undefined): number =>
+      decimalToSafeInteger(value?.toString(), 'Item stock total exceeds the supported range.');
+    return rows.map((row) => ({
+      itemId: row._id.toHexString(),
+      available: safeTotal(row.available),
+      reserved: safeTotal(row.reserved),
+      outOnEvent: safeTotal(row.outOnEvent),
+      damaged: safeTotal(row.damaged),
+      missing: safeTotal(row.missing)
+    }));
   }
 
   async getBalanceSummary(): Promise<StockBalanceSummary> {

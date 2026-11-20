@@ -9,7 +9,8 @@ import type {
   StockTrip,
   OutstandingStock,
   ReconciliationLine,
-  StockReconciliation
+  StockReconciliation,
+  ItemStockTotals
 } from '../domain/stock.js';
 
 export interface StockTransaction {
@@ -55,13 +56,14 @@ export interface StockUnitOfWork {
   findReconciliationByEvent(eventId: string): Promise<StockReconciliation | null>;
   listOutstandingForEvent(eventId: string): Promise<OutstandingStock[]>;
   listReservationsForEvent(eventId: string, limit: number, after?: string): Promise<{ reservations: EventReservation[]; nextCursor: string | null }>;
-  listBalances(locationId: string, limit: number, after?: string, itemId?: string): Promise<StockBalancePage>;
+  listBalances(locationId: string | undefined, limit: number, after?: string, itemId?: string): Promise<StockBalancePage>;
   listMovements(
-    locationId: string,
+    locationId: string | undefined,
     itemId: string | undefined,
     limit: number,
     after?: string
   ): Promise<StockMovementPage>;
+  getItemStockTotals(itemIds: string[]): Promise<ItemStockTotals[]>;
   listTripsForEvent(eventId: string, limit: number, after?: string): Promise<StockTripPage>;
   listMovementsForEvent(eventId: string, limit: number, after?: string): Promise<StockMovementPage>;
   getBalanceSummary(): Promise<StockBalanceSummary>;

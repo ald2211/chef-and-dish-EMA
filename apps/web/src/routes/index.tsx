@@ -5,6 +5,7 @@ import { createRoute } from '@tanstack/react-router';
 import { apiRequest, identityResponseSchema } from '../shared/api.js';
 import { AdminDashboard, type AdminSection } from '../features/admin/dashboard.js';
 import { AdminEvents } from '../features/admin/events.js';
+import { AdminStockManagement } from '../features/admin/stock-management.js';
 import { DriverOperations } from '../features/driver/operations.js';
 import { Route as rootRoute } from './__root';
 
@@ -34,9 +35,10 @@ function HomePage() {
   const adminNavigation: Array<{ id: AdminSection; label: string }> = [
     { id: 'overview', label: 'Operations overview' },
     { id: 'events', label: 'Events' },
+    { id: 'stock-management', label: 'Stock management' },
     { id: 'drivers', label: 'Drivers' },
     { id: 'user-access', label: 'User management' },
-    { id: 'inventory', label: 'Inventory & reconciliation' },
+    { id: 'inventory', label: 'Event stock & reconciliation' },
     { id: 'billing', label: 'Customers & billing' },
     { id: 'workforce', label: 'Workforce ledger' }
   ];
@@ -51,7 +53,7 @@ function HomePage() {
     </aside>
     <div className="main-column"><header className="topbar"><div><span className="topbar-label">CHEF &amp; DISH</span><span className="topbar-separator">/</span><span>{role === 'DRIVER' ? 'Driver' : role === 'ADMIN' ? 'Admin' : 'Workspace'}</span></div><UserButton /></header>
       <main className="workspace-content">
-        {identityQuery.isPending ? <p className="muted">Checking access...</p> : identityQuery.isError ? <section className="panel access-error"><p className="eyebrow">ACCESS CHECK</p><h1>Workspace unavailable</h1><p className="error-message">{identityQuery.error.message}</p><button className="button button-secondary" type="button" onClick={() => void identityQuery.refetch()}>Try again</button></section> : role === 'ADMIN' ? adminSection === 'events' ? <AdminEvents /> : <AdminDashboard section={adminSection} /> : role === 'DRIVER' ? <DriverOperations /> : null}
+        {identityQuery.isPending ? <p className="muted">Checking access...</p> : identityQuery.isError ? <section className="panel access-error"><p className="eyebrow">ACCESS CHECK</p><h1>Workspace unavailable</h1><p className="error-message">{identityQuery.error.message}</p><button className="button button-secondary" type="button" onClick={() => void identityQuery.refetch()}>Try again</button></section> : role === 'ADMIN' ? adminSection === 'events' ? <AdminEvents /> : adminSection === 'stock-management' ? <AdminStockManagement /> : <AdminDashboard section={adminSection} /> : role === 'DRIVER' ? <DriverOperations /> : null}
       </main>
     </div>
   </div>;

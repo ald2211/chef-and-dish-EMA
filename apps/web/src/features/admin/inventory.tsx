@@ -21,6 +21,7 @@ const adjustmentSchema = z.object({
   quantityDelta: z.number().int().safe().refine((value) => value !== 0, 'Quantity change cannot be zero.'),
   reason: z.string().trim().min(1).max(240)
 }).strict();
+
 const reconciliationSchema = z.object({
   lines: z.array(z.object({
     itemId: z.string().regex(/^[0-9a-fA-F]{24}$/),
@@ -190,6 +191,7 @@ export function AdminInventory({ events }: { events: EventSummary[] }) {
       ]);
     }
   });
+
 
   const reconciliationMutation = useMutation({
     mutationFn: async (body: z.infer<typeof reconciliationSchema>) => apiRequest(

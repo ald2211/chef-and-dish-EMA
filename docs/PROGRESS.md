@@ -196,6 +196,13 @@ Immediate next slice: continue Phase 20 with isolated API persistence and browse
 - [x] Protect stock, invoice and worker ledger history from deletion: events with operational records return `EVENT_HAS_OPERATIONAL_HISTORY`.
 - [x] Verify API/web typecheck, lint, all API tests (8 files, 12 tests), OpenAPI validation and `git diff --check`. Database-backed UI verification is not available in this slice.
 
+### Stock management slice (complete)
+
+- [x] Add a dedicated Stock Management page with Update Stock and Add Item tabs, searchable item list, opening quantities, and an item detail view with location balances and paginated immutable movement history.
+- [x] Show total tracked, current, available, damaged, and missing quantities across locations. Stock changes show signed quantities and preserve item, actor, reason, and time in the movement ledger.
+- [x] Enforce whole-unit stock changes, nonnegative available quantities, unique SKUs, and a 10,000 tracked-unit maximum per item at each location with an atomic database condition. The ceiling is location-scoped to match location-based stock balances.
+- [x] Verify API/web typecheck, lint, all API tests (8 files, 12 tests), OpenAPI validation, and `git diff --check`. No database-backed stock-limit test was run because the isolated Atlas/Clerk E2E configuration is not available.
+
 ### Deferred separately
 
 - Production hosting, production Clerk domain/settings, CSP finalization against production origins, backups/restore exercises, production alerts, and release/deploy procedures remain in `docs/DEPLOYMENT.md` and are intentionally deferred.

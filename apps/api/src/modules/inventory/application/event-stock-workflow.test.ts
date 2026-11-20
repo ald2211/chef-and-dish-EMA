@@ -74,6 +74,7 @@ function makeUnitOfWork() {
     listMovements: async () => ({ movements: [...movements], nextCursor: null }),
     listTripsForEvent: async () => ({ trips: [...trips], nextCursor: null }),
     listMovementsForEvent: async () => ({ movements: [...movements], nextCursor: null }),
+    getItemStockTotals: async () => [],
     getBalanceSummary: async () => ({ balanceCount: 1, available: balance.available, reserved: balance.reserved, outOnEvent: balance.outOnEvent, damaged: balance.damaged, missing: balance.missing })
   };
   return { unitOfWork, balance };
