@@ -182,11 +182,12 @@ Immediate next slice: continue Phase 20 with isolated API persistence and browse
 
 ### Phase 20 — Critical workflow verification
 
-- [ ] Set up an isolated MongoDB replica-set test database and Clerk test identities; do not use the developer's or production database for write tests. The configured local MongoDB was checked and is standalone (`hello` returned no replica-set name); no database write tests were run against it. Atlas M0 is available to use with a dedicated test database once configured locally.
+- [ ] Set up an isolated MongoDB replica-set test database and Clerk test identities; do not use the developer's or production database for write tests. The configured local MongoDB was checked and is standalone (`hello` returned no replica-set name); no database write tests were run against it. An E2E launcher now refuses to run unless pointed at the dedicated Atlas database `chef-and-dish-e2e` with Clerk development keys.
 - [ ] Add API tests for authentication/authorization failures, invitation acceptance/provisioning, role changes and last-admin protection, stock idempotency/concurrency, invoice issue/payment limits, and worker ledger double-payment/deduction decisions. Added database-free application tests for self-access protection, reserve/load/return stock flow and idempotent retries, invoice issue/payment idempotency, and worker ledger idempotency; route authorization, invitation, database concurrency, payment limits, and deduction decisions remain uncovered.
 - [ ] Add browser journeys for catalog setup, event assignment, driver LOAD/UNLOAD, reconciliation, invoicing/payment, and worker ledger approval.
+- The first Playwright journey is scaffolded for admin catalog/stock setup, event creation, driver provisioning/assignment, reservation, driver LOAD/UNLOAD, reconciliation, and final balance assertions. The local `.env.e2e` values and Clerk test users still need to be configured before running it. It retains records only in the isolated E2E database.
 - [x] Existing CI workflow runs `pnpm test`; newly added API tests are included in that command.
-- Verification for this slice: targeted API tests passed (4 files, 5 tests); API typecheck, API lint, and `git diff --check` passed. No MongoDB or browser tests were run.
+- Verification: workspace typecheck, lint, and tests passed (7 API files, 10 tests; web has no unit tests); E2E typecheck/lint and Playwright test discovery passed. Chromium is installed. The browser journey was not run because `.env.e2e` and its dedicated Atlas/Clerk test setup are not configured; no database writes were made.
 
 ### Deferred separately
 
