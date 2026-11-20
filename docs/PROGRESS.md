@@ -189,6 +189,13 @@ Immediate next slice: continue Phase 20 with isolated API persistence and browse
 - [x] Existing CI workflow runs `pnpm test`; newly added API tests are included in that command.
 - Verification: workspace typecheck, lint, and tests passed (7 API files, 10 tests; web has no unit tests); E2E typecheck/lint and Playwright test discovery passed. Chromium is installed. The browser journey was not run because `.env.e2e` and its dedicated Atlas/Clerk test setup are not configured; no database writes were made.
 
+### Event management slice (complete)
+
+- [x] Add a dedicated admin Events workspace with searchable, filterable and paginated event cards; responsive add/edit and delete confirmation modals; manually selected Upcoming, Active and Closed status; searchable driver assignment.
+- [x] Add event management API operations, safe search and status filtering, OpenAPI definitions, and legacy records defaulting to Upcoming. Closed events reject new reservations, loads and driver assignments while allowing returns and reservation releases.
+- [x] Protect stock, invoice and worker ledger history from deletion: events with operational records return `EVENT_HAS_OPERATIONAL_HISTORY`.
+- [x] Verify API/web typecheck, lint, all API tests (8 files, 12 tests), OpenAPI validation and `git diff --check`. Database-backed UI verification is not available in this slice.
+
 ### Deferred separately
 
 - Production hosting, production Clerk domain/settings, CSP finalization against production origins, backups/restore exercises, production alerts, and release/deploy procedures remain in `docs/DEPLOYMENT.md` and are intentionally deferred.

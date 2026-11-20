@@ -1,8 +1,12 @@
+export const eventStatuses = ['UPCOMING', 'ACTIVE', 'CLOSED'] as const;
+export type EventStatus = (typeof eventStatuses)[number];
+
 export interface EventRecord {
   id: string;
   name: string;
   startsAt: string;
   location: string;
+  status: EventStatus;
   assignedDriverClerkUserIds: string[];
 }
 
@@ -10,4 +14,17 @@ export interface NewEvent {
   name: string;
   startsAt: Date;
   location: string;
+  status: EventStatus;
+}
+
+export interface EventListQuery {
+  search?: string;
+  status?: EventStatus;
+  limit: number;
+  after?: string;
+}
+
+export interface EventPage {
+  events: EventRecord[];
+  nextCursor: string | null;
 }

@@ -8,6 +8,9 @@ export async function assignDriver(eventId: string, driverClerkUserId: string, u
     throw new AppError(422, 'DRIVER_NOT_AVAILABLE', 'The selected account is not an active driver.');
   }
 
+  const existingEvent = await events.findById(eventId);
+  if (!existingEvent) throw new AppError(404, 'EVENT_NOT_FOUND', 'Event not found.');
+  if (existingEvent.status === 'CLOSED') throw new AppError(409, 'EVENT_CLOSED', 'Drivers cannot be assigned to a closed event.');
   const event = await events.assignDriver(eventId, driverClerkUserId);
-  if (!event) throw new AppError(404, 'EVENT_NOT_FOUND', 'Event not found.');
+  if (!event) throw new AppError(409, 'EVENT_CLOSED', 'Drivers cannot be assigned to a closed event.');
 }

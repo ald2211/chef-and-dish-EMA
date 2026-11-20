@@ -195,7 +195,8 @@ inventoryRouter.post('/stock-adjustments', async (request, response) => {
 inventoryRouter.post('/load-trips', async (request, response) => {
   const actor = await authenticatedUser(request);
   const input = eventTripSchema.parse(request.body);
-  await getEvent(input.eventId, actor.role, actor.clerkUserId, events);
+  const event = await getEvent(input.eventId, actor.role, actor.clerkUserId, events);
+  if (event.status === 'CLOSED') throw new AppError(409, 'EVENT_CLOSED', 'This event is closed and cannot accept new stock loads.');
   const idempotencyKey = idempotencyKeySchema.parse(request.get('Idempotency-Key'));
   const result = await recordLoadTrip(
     {
@@ -242,8 +243,9 @@ inventoryRouter.post('/events/:eventId/reservations', async (request, response) 
   const actor = await authenticatedUser(request);
   requireAdmin(actor);
   const eventId = eventIdSchema.parse(request.params.eventId);
-  await getEvent(eventId, actor.role, actor.clerkUserId, events);
   const input = eventReservationSchema.parse(request.body);
+  const event = await getEvent(eventId, actor.role, actor.clerkUserId, events);
+  if (event.status === 'CLOSED' && input.action === 'RESERVE') throw new AppError(409, 'EVENT_CLOSED', 'This event is closed and cannot reserve stock.');
   const idempotencyKey = idempotencyKeySchema.parse(request.get('Idempotency-Key'));
   const result = await changeEventReservation({ ...input, eventId, idempotencyKey, actorClerkUserId: actor.clerkUserId }, stockUnitOfWork);
   response.status(result.replayed ? 200 : 201).json({ data: result.movement });

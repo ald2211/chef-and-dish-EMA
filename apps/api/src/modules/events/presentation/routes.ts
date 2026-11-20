@@ -8,18 +8,40 @@ import type { IdentityUser } from '../../identity/domain/user.js';
 import { MongooseUserRepository } from '../../identity/infrastructure/mongoose-user-repository.js';
 import { assignDriver } from '../application/assign-driver.js';
 import { createEvent } from '../application/create-event.js';
+import { deleteEvent } from '../application/delete-event.js';
 import { getEvent, listEvents } from '../application/get-event.js';
+import { updateEvent } from '../application/update-event.js';
 import { MongooseEventRepository } from '../infrastructure/mongoose-event-repository.js';
+import { MongooseStockUnitOfWork } from '../../inventory/infrastructure/mongoose-stock-unit-of-work.js';
+import { MongooseInvoiceRepository } from '../../billing/infrastructure/mongoose-invoice-repository.js';
+import { MongooseWorkerLedgerRepository } from '../../workforce/infrastructure/mongoose-worker-ledger-repository.js';
+import { eventStatuses } from '../domain/event.js';
 
 export const eventsRouter = Router();
 
 const users = new MongooseUserRepository();
 const events = new MongooseEventRepository();
+const stock = new MongooseStockUnitOfWork();
+const invoices = new MongooseInvoiceRepository();
+const workforce = new MongooseWorkerLedgerRepository();
 const eventIdSchema = z.string().regex(/^[0-9a-fA-F]{24}$/);
 const createEventSchema = z.object({
   name: z.string().trim().min(1).max(160),
   startsAt: z.string().datetime({ offset: true }).transform((value) => new Date(value)),
-  location: z.string().trim().min(1).max(240)
+  location: z.string().trim().min(1).max(240),
+  status: z.enum(eventStatuses).default('UPCOMING')
+}).strict();
+const updateEventSchema = z.object({
+  name: z.string().trim().min(1).max(160),
+  startsAt: z.string().datetime({ offset: true }).transform((value) => new Date(value)),
+  location: z.string().trim().min(1).max(240),
+  status: z.enum(eventStatuses)
+}).strict();
+const listAdminEventsSchema = z.object({
+  search: z.string().trim().max(100).optional(),
+  status: z.enum(eventStatuses).optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(50),
+  after: z.string().regex(/^[0-9a-fA-F]{24}$/).optional()
 }).strict();
 const assignDriverSchema = z.object({ clerkUserId: z.string().regex(/^user_[A-Za-z0-9]+$/) }).strict();
 
@@ -48,11 +70,41 @@ eventsRouter.get('/', async (request, response) => {
   response.status(200).json({ data: result });
 });
 
+eventsRouter.get('/manage', async (request, response) => {
+  const actor = await authenticatedUser(request);
+  requireAdmin(actor);
+  const query = listAdminEventsSchema.parse(request.query);
+  const page = await events.listForAdmin({
+    limit: query.limit,
+    ...(query.search ? { search: query.search } : {}),
+    ...(query.status ? { status: query.status } : {}),
+    ...(query.after ? { after: query.after } : {})
+  });
+  response.status(200).json({ data: page.events, pagination: { nextCursor: page.nextCursor } });
+});
+
 eventsRouter.get('/:eventId', async (request, response) => {
   const actor = await authenticatedUser(request);
   const eventId = eventIdSchema.parse(request.params.eventId);
   const event = await getEvent(eventId, actor.role, actor.clerkUserId, events);
   response.status(200).json({ data: event });
+});
+
+eventsRouter.patch('/:eventId', async (request, response) => {
+  const actor = await authenticatedUser(request);
+  requireAdmin(actor);
+  const eventId = eventIdSchema.parse(request.params.eventId);
+  const input = updateEventSchema.parse(request.body);
+  const event = await updateEvent(eventId, input, events);
+  response.status(200).json({ data: event });
+});
+
+eventsRouter.delete('/:eventId', async (request, response) => {
+  const actor = await authenticatedUser(request);
+  requireAdmin(actor);
+  const eventId = eventIdSchema.parse(request.params.eventId);
+  await deleteEvent(eventId, actor.clerkUserId, events, stock, invoices, workforce);
+  response.status(204).end();
 });
 
 eventsRouter.post('/:eventId/drivers', async (request, response) => {

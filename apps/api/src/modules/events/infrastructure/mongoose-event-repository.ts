@@ -1,6 +1,6 @@
 import { Types } from 'mongoose';
 import type { EventRepository } from '../application/event-repository.js';
-import type { EventRecord, NewEvent } from '../domain/event.js';
+import type { EventListQuery, EventPage, EventRecord, NewEvent } from '../domain/event.js';
 import { EventModel } from './event-model.js';
 
 interface EventRow {
@@ -8,6 +8,7 @@ interface EventRow {
   name: string;
   startsAt: Date;
   location: string;
+  status?: EventRecord['status'];
   assignedDriverClerkUserIds: string[];
 }
 
@@ -17,6 +18,7 @@ function toRecord(row: EventRow): EventRecord {
     name: row.name,
     startsAt: row.startsAt.toISOString(),
     location: row.location,
+    status: row.status ?? 'UPCOMING',
     assignedDriverClerkUserIds: row.assignedDriverClerkUserIds
   };
 }
@@ -29,8 +31,24 @@ export class MongooseEventRepository implements EventRepository {
       name: row.name,
       startsAt: row.startsAt,
       location: row.location,
+      status: row.status,
       assignedDriverClerkUserIds: row.assignedDriverClerkUserIds
     });
+  }
+
+  async listForAdmin(query: EventListQuery): Promise<EventPage> {
+    const escapedSearch = query.search?.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    let request = EventModel.find();
+    if (query.status) request = request.where('status').equals(query.status);
+    if (escapedSearch) request = request.or([
+      { name: { $regex: escapedSearch, $options: 'i' } },
+      { location: { $regex: escapedSearch, $options: 'i' } }
+    ]);
+    if (query.after) request = request.merge({ _id: { $gt: new Types.ObjectId(query.after) } });
+    const rows = await request.sort({ _id: 1 }).limit(query.limit + 1).lean<EventRow[]>().exec();
+    const hasMore = rows.length > query.limit;
+    const events = rows.slice(0, query.limit).map(toRecord);
+    return { events, nextCursor: hasMore ? rows[query.limit - 1]?._id.toHexString() ?? null : null };
   }
 
   async listForActor(role: 'ADMIN' | 'DRIVER', clerkUserId: string): Promise<EventRecord[]> {
@@ -47,9 +65,25 @@ export class MongooseEventRepository implements EventRepository {
     return row ? toRecord(row) : null;
   }
 
+  async findById(id: string): Promise<EventRecord | null> {
+    const row = await EventModel.findById(new Types.ObjectId(id)).lean<EventRow>().exec();
+    return row ? toRecord(row) : null;
+  }
+
+  async update(id: string, event: NewEvent): Promise<EventRecord | null> {
+    const row = await EventModel.findByIdAndUpdate(new Types.ObjectId(id), { $set: event }, { new: true, runValidators: true })
+      .lean<EventRow>().exec();
+    return row ? toRecord(row) : null;
+  }
+
+  async delete(id: string): Promise<boolean> {
+    const result = await EventModel.deleteOne({ _id: new Types.ObjectId(id) }).exec();
+    return result.deletedCount === 1;
+  }
+
   async assignDriver(id: string, clerkUserId: string): Promise<EventRecord | null> {
     const row = await EventModel.findByIdAndUpdate(
-      new Types.ObjectId(id),
+      { _id: new Types.ObjectId(id), status: { $ne: 'CLOSED' } },
       { $addToSet: { assignedDriverClerkUserIds: clerkUserId } },
       { new: true, runValidators: true }
     ).lean<EventRow>().exec();

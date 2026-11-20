@@ -44,6 +44,7 @@ export const eventSchema = z.object({
   name: z.string(),
   startsAt: z.string(),
   location: z.string(),
+  status: z.enum(['UPCOMING', 'ACTIVE', 'CLOSED']).default('UPCOMING'),
   assignedDriverClerkUserIds: z.array(z.string())
 });
 
