@@ -103,15 +103,24 @@ export const stockMovementPageSchema = z.object({
 });
 
 export const tripResponseSchema = z.object({
-  data: z.object({ id: z.string(), operation: z.enum(['LOAD', 'UNLOAD']), lines: z.array(z.object({ itemId: z.string(), quantity: z.number() })) })
+  data: z.object({ id: z.string(), eventId: z.string(), locationId: z.string(), actorClerkUserId: z.string(), operation: z.enum(['LOAD', 'UNLOAD']), createdAt: z.string(), correctsTripId: z.string().optional(), correctionReason: z.string().optional(), lines: z.array(z.object({ itemId: z.string(), quantity: z.number(), damagedQuantity: z.number().default(0), missingQuantity: z.number().default(0) })) })
 });
+
+export const tripPageSchema = z.object({
+  data: z.array(z.object({ id: z.string(), eventId: z.string(), locationId: z.string(), actorClerkUserId: z.string(), operation: z.enum(['LOAD', 'UNLOAD']), createdAt: z.string(), correctsTripId: z.string().optional(), correctionReason: z.string().optional(), lines: z.array(z.object({ itemId: z.string(), quantity: z.number(), damagedQuantity: z.number().default(0), missingQuantity: z.number().default(0) })) })),
+  pagination: paginationSchema
+});
+
+export const tripListSchema = z.object({ data: tripPageSchema.shape.data });
+
+export const eventStockLinesSchema = z.object({ data: z.array(z.object({ itemId: z.string(), locationId: z.string(), quantity: z.number().int().nonnegative() })) });
 
 export const eventAuditResponseSchema = z.object({
   data: z.object({
     event: eventSchema,
     stock: z.object({
       trips: z.object({
-        data: z.array(z.object({ id: z.string(), operation: z.enum(['LOAD', 'UNLOAD']), eventId: z.string(), locationId: z.string(), createdAt: z.string(), lines: z.array(z.object({ itemId: z.string(), quantity: z.number() })) })),
+        data: z.array(z.object({ id: z.string(), operation: z.enum(['LOAD', 'UNLOAD']), eventId: z.string(), locationId: z.string(), actorClerkUserId: z.string(), createdAt: z.string(), correctsTripId: z.string().optional(), correctionReason: z.string().optional(), lines: z.array(z.object({ itemId: z.string(), quantity: z.number(), damagedQuantity: z.number().default(0), missingQuantity: z.number().default(0) })) })),
         pagination: paginationSchema
       }),
       movements: z.object({

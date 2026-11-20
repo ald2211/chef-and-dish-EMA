@@ -16,6 +16,7 @@ import type {
 export interface StockTransaction {
   findMovement(idempotencyKey: string, operation?: StockMovement['operation']): Promise<StockMovement | null>;
   findTrip(operation: 'LOAD' | 'UNLOAD', idempotencyKey: string): Promise<StockTrip | null>;
+  findTripById(id: string): Promise<StockTrip | null>;
   itemExists(itemId: string): Promise<boolean>;
   locationExists(locationId: string): Promise<boolean>;
   beginEventLoad(eventId: string): Promise<boolean>;
@@ -31,8 +32,13 @@ export interface StockTransaction {
     eventId: string,
     itemId: string,
     locationId: string,
-    quantity: number
+    quantity: number,
+    damagedQuantity: number,
+    missingQuantity: number
   ): Promise<{ balance: StockBalance; outstandingBefore: number; outstandingAfter: number }>;
+  reverseLoadForEvent(eventId: string, itemId: string, locationId: string, quantity: number): Promise<{ balance: StockBalance; outstandingBefore: number; outstandingAfter: number }>;
+  reverseUnloadForEvent(eventId: string, itemId: string, locationId: string, quantity: number, damagedQuantity: number): Promise<{ balance: StockBalance; outstandingBefore: number; outstandingAfter: number }>;
+  findLatestTripForEvent(eventId: string): Promise<StockTrip | null>;
   beginEventReconciliation(eventId: string): Promise<boolean>;
   listOutstanding(eventId: string): Promise<OutstandingStock[]>;
   listEventReservations(eventId: string): Promise<EventReservation[]>;
@@ -52,6 +58,7 @@ export interface StockUnitOfWork {
   execute<T>(work: (transaction: StockTransaction) => Promise<T>): Promise<T>;
   findMovement(idempotencyKey: string, operation?: StockMovement['operation']): Promise<StockMovement | null>;
   findTrip(operation: 'LOAD' | 'UNLOAD', idempotencyKey: string): Promise<StockTrip | null>;
+  findTripById(id: string): Promise<StockTrip | null>;
   findReconciliation(idempotencyKey: string): Promise<StockReconciliation | null>;
   findReconciliationByEvent(eventId: string): Promise<StockReconciliation | null>;
   listOutstandingForEvent(eventId: string): Promise<OutstandingStock[]>;
@@ -65,6 +72,7 @@ export interface StockUnitOfWork {
   ): Promise<StockMovementPage>;
   getItemStockTotals(itemIds: string[]): Promise<ItemStockTotals[]>;
   listTripsForEvent(eventId: string, limit: number, after?: string): Promise<StockTripPage>;
+  listLatestTripsForEvent(eventId: string, limit: number): Promise<StockTrip[]>;
   listMovementsForEvent(eventId: string, limit: number, after?: string): Promise<StockMovementPage>;
   getBalanceSummary(): Promise<StockBalanceSummary>;
 }

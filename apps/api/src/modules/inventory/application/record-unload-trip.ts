@@ -23,7 +23,9 @@ function sameRequest(trip: StockUnloadTrip, request: StockUnloadRequest): boolea
       return (
         requestedLine !== undefined &&
         line.itemId === requestedLine.itemId &&
-        line.quantity === requestedLine.quantity
+        line.quantity === requestedLine.quantity &&
+        (line.damagedQuantity ?? 0) === (requestedLine.damagedQuantity ?? 0) &&
+        (line.missingQuantity ?? 0) === (requestedLine.missingQuantity ?? 0)
       );
     })
   );
@@ -60,6 +62,10 @@ export async function recordUnloadTrip(
       const existing = await transaction.findTrip('UNLOAD', request.idempotencyKey);
       if (existing) return { trip: returnExisting(existing, request), replayed: true };
 
+      if (!(await transaction.beginEventLoad(request.eventId))) {
+        throw new AppError(409, 'EVENT_STOCK_FINALIZED', 'Stock movement is closed for this event.');
+      }
+
       if (!(await transaction.locationExists(request.locationId))) {
         throw new AppError(404, 'LOCATION_NOT_FOUND', 'Stock location not found.');
       }
@@ -75,16 +81,20 @@ export async function recordUnloadTrip(
           request.eventId,
           line.itemId,
           request.locationId,
-          line.quantity
+          line.quantity,
+          line.damagedQuantity ?? 0,
+          line.missingQuantity ?? 0
         );
+        const stockOutQuantity = line.quantity + (line.damagedQuantity ?? 0);
         const movement: Omit<StockMovement, 'id' | 'createdAt'> = {
           operation: 'UNLOAD',
           idempotencyKey: `${request.idempotencyKey}:line:${lineIndex}`,
           itemId: line.itemId,
           locationId: request.locationId,
           quantityDelta: line.quantity,
-          outOnEventDelta: -line.quantity,
-          reason: 'Event unload',
+          outOnEventDelta: -stockOutQuantity,
+          damagedDelta: line.damagedQuantity ?? 0,
+          reason: 'Driver event return',
           actorClerkUserId: request.actorClerkUserId,
           availableBefore: balance.available - line.quantity,
           availableAfter: balance.available,

@@ -14,6 +14,7 @@ import { listItems } from '../application/list-items.js';
 import { adjustStock } from '../application/adjust-stock.js';
 import { recordLoadTrip } from '../application/record-load-trip.js';
 import { recordUnloadTrip } from '../application/record-unload-trip.js';
+import { correctStockTrip } from '../application/correct-stock-trip.js';
 import { reconcileEventStock } from '../application/reconcile-event-stock.js';
 import { changeEventReservation } from '../application/change-event-reservation.js';
 import type { StockUnitOfWork } from '../application/stock-unit-of-work.js';
@@ -122,6 +123,23 @@ const eventTripSchema = z
       })
   })
   .strict();
+const unloadTripSchema = z.object({
+  eventId: z.string().regex(/^[0-9a-fA-F]{24}$/),
+  locationId: z.string().regex(/^[0-9a-fA-F]{24}$/),
+  lines: z.array(z.object({
+    itemId: z.string().regex(/^[0-9a-fA-F]{24}$/),
+    quantity: z.number().int().safe().nonnegative(),
+    damagedQuantity: z.number().int().safe().nonnegative().default(0),
+    missingQuantity: z.number().int().safe().nonnegative().default(0)
+  }).strict().refine((line) => line.quantity + line.damagedQuantity + line.missingQuantity > 0, 'Enter a returned, damaged, or missing quantity.'))
+    .min(1).max(100).superRefine((lines, context) => {
+      const itemIds = new Set<string>();
+      for (const [index, line] of lines.entries()) {
+        if (itemIds.has(line.itemId)) context.addIssue({ code: 'custom', path: [index, 'itemId'], message: 'Each item may appear only once per trip.' });
+        itemIds.add(line.itemId);
+      }
+    })
+}).strict();
 const reconciliationSchema = z.object({
   lines: z.array(z.object({
     itemId: z.string().regex(/^[0-9a-fA-F]{24}$/).transform((id) => id.toLowerCase()),
@@ -232,7 +250,7 @@ inventoryRouter.post('/load-trips', async (request, response) => {
 
 inventoryRouter.post('/unload-trips', async (request, response) => {
   const actor = await authenticatedUser(request);
-  const input = eventTripSchema.parse(request.body);
+  const input = unloadTripSchema.parse(request.body);
   await getEvent(input.eventId, actor.role, actor.clerkUserId, events);
   const idempotencyKey = idempotencyKeySchema.parse(request.get('Idempotency-Key'));
   const result = await recordUnloadTrip(
@@ -252,7 +270,6 @@ const eventReservationSchema = z.object({
 
 inventoryRouter.get('/events/:eventId/reservations', async (request, response) => {
   const actor = await authenticatedUser(request);
-  requireAdmin(actor);
   const eventId = eventIdSchema.parse(request.params.eventId);
   await getEvent(eventId, actor.role, actor.clerkUserId, events);
   const query = listItemsQuery.parse(request.query);
@@ -274,11 +291,51 @@ inventoryRouter.post('/events/:eventId/reservations', async (request, response) 
 
 inventoryRouter.get('/events/:eventId/outstanding', async (request, response) => {
   const actor = await authenticatedUser(request);
-  requireAdmin(actor);
   const eventId = eventIdSchema.parse(request.params.eventId);
   await getEvent(eventId, actor.role, actor.clerkUserId, events);
   const outstanding = await stockUnitOfWork.listOutstandingForEvent(eventId);
   response.status(200).json({ data: outstanding });
+});
+
+inventoryRouter.get('/events/:eventId/trips', async (request, response) => {
+  const actor = await authenticatedUser(request);
+  const eventId = eventIdSchema.parse(request.params.eventId);
+  await getEvent(eventId, actor.role, actor.clerkUserId, events);
+  const query = z.object({ limit: z.coerce.number().int().min(1).max(100).default(50) }).strict().parse(request.query);
+  const trips = await stockUnitOfWork.listLatestTripsForEvent(eventId, query.limit);
+  response.status(200).json({ data: trips });
+});
+
+inventoryRouter.post('/trips/:tripId/corrections', async (request, response) => {
+  const actor = await authenticatedUser(request);
+  const tripId = eventIdSchema.parse(request.params.tripId);
+  const target = await stockUnitOfWork.findTripById(tripId);
+  if (!target) throw new AppError(404, 'TRIP_NOT_FOUND', 'Stock trip not found.');
+  await getEvent(target.eventId, actor.role, actor.clerkUserId, events);
+  const lineSchema = z.object({
+    itemId: z.string().regex(/^[0-9a-fA-F]{24}$/),
+    quantity: z.number().int().safe().nonnegative(),
+    damagedQuantity: z.number().int().safe().nonnegative().default(0),
+    missingQuantity: z.number().int().safe().nonnegative().default(0)
+  }).strict().refine((line) => target.operation === 'LOAD' ? line.quantity > 0 : line.quantity + line.damagedQuantity + line.missingQuantity > 0, 'Enter a valid quantity for each line.');
+  const input = z.object({
+    reason: z.string().trim().min(1).max(240),
+    lines: z.array(lineSchema).min(1).max(100).superRefine((lines, context) => {
+      const ids = new Set<string>();
+      for (const [index, line] of lines.entries()) {
+        if (ids.has(line.itemId)) context.addIssue({ code: 'custom', path: [index, 'itemId'], message: 'Each item may appear only once per trip.' });
+        ids.add(line.itemId);
+      }
+    })
+  }).strict().parse(request.body);
+  const result = await correctStockTrip({
+    tripId,
+    ...input,
+    idempotencyKey: idempotencyKeySchema.parse(request.get('Idempotency-Key')),
+    actorClerkUserId: actor.clerkUserId,
+    actorRole: actor.role
+  }, stockUnitOfWork);
+  response.status(result.replayed ? 200 : 201).json({ data: result.trip });
 });
 
 inventoryRouter.post('/events/:eventId/reconciliation', async (request, response) => {

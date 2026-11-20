@@ -38,6 +38,8 @@ export interface StockMovement extends StockAdjustment {
 export interface StockTripLine {
   itemId: string;
   quantity: number;
+  damagedQuantity?: number;
+  missingQuantity?: number;
 }
 
 export interface StockTrip {
@@ -48,6 +50,8 @@ export interface StockTrip {
   locationId: string;
   actorClerkUserId: string;
   lines: StockTripLine[];
+  correctsTripId?: string;
+  correctionReason?: string;
   createdAt: string;
 }
 

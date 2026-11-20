@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useAuth } from '@clerk/react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { apiRequest, eventAuditResponseSchema, eventsResponseSchema, overviewResponseSchema } from '../../shared/api.js';
+import { apiRequest, eventAuditResponseSchema, eventsResponseSchema, itemPageSchema, overviewResponseSchema } from '../../shared/api.js';
 import { AdminInventory } from './inventory.js';
 import { AdminBilling } from './billing.js';
 import { AdminWorkforce } from './workforce.js';
@@ -47,11 +47,16 @@ export function AdminDashboard({ section }: { section: AdminSection }) {
       return apiRequest(`/reports/events/${selectedEventId}/audit?${params}`, requireToken(await getToken()), eventAuditResponseSchema);
     }
   });
+  const auditItemsQuery = useQuery({
+    queryKey: ['inventory', 'items', 'event-audit'], enabled: section === 'overview' && Boolean(selectedEventId),
+    queryFn: async () => apiRequest('/inventory/items?limit=100', requireToken(await getToken()), itemPageSchema)
+  });
 
 
   const overview = overviewQuery.data?.data;
   const events = eventsQuery.data?.data ?? [];
   const audit = auditQuery.data?.data;
+  const itemNames = new Map((auditItemsQuery.data?.data ?? []).map((item) => [item.id, item.name]));
 
   return <div className="dashboard-grid">
     {section === 'overview' && <>
@@ -77,7 +82,12 @@ export function AdminDashboard({ section }: { section: AdminSection }) {
       {auditQuery.isPending && selectedEventId && <p className="muted">Loading event activity…</p>}
       {auditQuery.isError && <p className="error-message">{auditQuery.error.message}</p>}
       {audit && <div className="audit-grid">
-        <AuditSection title="Stock trips" entries={audit.stock.trips.data.map((trip) => `${trip.operation} · ${trip.lines.length} item lines · ${dateTime(trip.createdAt)}`)} cursor={audit.stock.trips.pagination.nextCursor} onNext={(cursor) => setCursors((value) => ({ ...value, tripAfter: cursor }))} />
+        <AuditSection title="Stock trips" entries={audit.stock.trips.data.map((trip) => {
+          const lines = trip.lines.map((line) => trip.operation === 'LOAD'
+            ? `${itemNames.get(line.itemId) ?? line.itemId}: ${line.quantity} loaded`
+            : `${itemNames.get(line.itemId) ?? line.itemId}: ${line.quantity} returned${line.damagedQuantity ? `, ${line.damagedQuantity} damaged` : ''}${line.missingQuantity ? `, ${line.missingQuantity} reported missing` : ''}`);
+          return `${trip.operation}${trip.correctsTripId ? ' correction' : ''} · ${lines.join('; ')} · by ${trip.actorClerkUserId}${trip.correctionReason ? ` · Reason: ${trip.correctionReason}` : ''} · ${dateTime(trip.createdAt)}`;
+        })} cursor={audit.stock.trips.pagination.nextCursor} onNext={(cursor) => setCursors((value) => ({ ...value, tripAfter: cursor }))} />
         <AuditSection title="Stock movements" entries={audit.stock.movements.data.map((movement) => `${movement.operation} · ${movement.quantityDelta} · ${movement.reason} · ${dateTime(movement.createdAt)}`)} cursor={audit.stock.movements.pagination.nextCursor} onNext={(cursor) => setCursors((value) => ({ ...value, movementAfter: cursor }))} />
         <AuditSection title="Invoices" entries={audit.invoices.data.map((invoice) => `${invoice.invoiceNumber ?? 'Draft'} · ${invoice.paymentStatus} · due ${money(invoice.dueMinor)}`)} cursor={audit.invoices.pagination.nextCursor} onNext={(cursor) => setCursors((value) => ({ ...value, invoiceAfter: cursor }))} />
         <AuditSection title="Payments" entries={audit.payments.data.map((payment) => `${money(payment.amountMinor)} · ${payment.paymentMethod} · ${dateTime(payment.createdAt)}`)} cursor={audit.payments.pagination.nextCursor} onNext={(cursor) => setCursors((value) => ({ ...value, paymentAfter: cursor }))} />

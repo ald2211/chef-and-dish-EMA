@@ -203,6 +203,15 @@ Immediate next slice: continue Phase 20 with isolated API persistence and browse
 - [x] Enforce whole-unit stock changes, nonnegative available quantities, unique SKUs, and a 10,000 tracked-unit maximum per item at each location with an atomic database condition. The ceiling is location-scoped to match location-based stock balances.
 - [x] Verify API/web typecheck, lint, all API tests (8 files, 12 tests), OpenAPI validation, and `git diff --check`. No database-backed stock-limit test was run because the isolated Atlas/Clerk E2E configuration is not available.
 
+### Driver event stock workflow (complete)
+
+- [x] Drivers can view their assigned event's reserved and outstanding quantities by location; the item picker filters to quantities they can act on, and server-side stock checks remain authoritative.
+- [x] UNLOAD trips record intact returns, damaged units, and driver-reported missing units separately. Damaged units move to the damaged bucket; reported missing remains outstanding until an admin confirms it during reconciliation.
+- [x] Drivers see recent event trips and per-item loaded, returned, damaged, and reported-missing totals. Admin event audit shows item details, actor, quantities, correction reason, and timestamp.
+- [x] Corrections append an immutable replacement trip and compensating stock movements, and are limited to the latest trip before reconciliation. Drivers can correct only their own trip; admin access is audited.
+- [x] API contract updated. API/web typecheck and lint, API tests (8 files, 14 tests), OpenAPI validation, and `git diff --check` passed. No database-backed transaction test was run; Atlas E2E credentials are not configured.
+- Next: verify the complete driver/admin journey in the isolated Atlas/Clerk E2E setup once its local test credentials are configured.
+
 ### Deferred separately
 
 - Production hosting, production Clerk domain/settings, CSP finalization against production origins, backups/restore exercises, production alerts, and release/deploy procedures remain in `docs/DEPLOYMENT.md` and are intentionally deferred.

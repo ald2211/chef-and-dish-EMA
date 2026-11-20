@@ -35,6 +35,8 @@ interface StockMovementDocument {
 interface StockTripLineDocument {
   itemId: Types.ObjectId;
   quantity: number;
+  damagedQuantity?: number;
+  missingQuantity?: number;
 }
 
 interface StockTripDocument {
@@ -44,6 +46,8 @@ interface StockTripDocument {
   locationId: Types.ObjectId;
   actorClerkUserId: string;
   lines: StockTripLineDocument[];
+  correctsTripId?: Types.ObjectId;
+  correctionReason?: string;
   createdAt: Date;
 }
 
@@ -148,12 +152,16 @@ const stockTripSchema = new Schema<StockTripDocument>(
       type: [
         {
           itemId: { type: Schema.Types.ObjectId, required: true },
-          quantity: { type: Number, required: true, validate: Number.isSafeInteger }
+          quantity: { type: Number, required: true, validate: Number.isSafeInteger },
+          damagedQuantity: { type: Number, validate: Number.isSafeInteger },
+          missingQuantity: { type: Number, validate: Number.isSafeInteger }
         }
       ],
       required: true,
       immutable: true
     },
+    correctsTripId: { type: Schema.Types.ObjectId, immutable: true },
+    correctionReason: { type: String, immutable: true, maxlength: 240 },
     createdAt: { type: Date, required: true, immutable: true }
   },
   { versionKey: false }

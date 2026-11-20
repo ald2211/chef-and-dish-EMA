@@ -155,7 +155,10 @@ input::placeholder { color: #abb4ac; }
 .two-column { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .trip-lines-heading { display: flex; align-items: center; justify-content: space-between; margin-bottom: -8px; }
 .trip-lines-heading h2 { margin-top: 4px; }
-.trip-line { display: grid; grid-template-columns: minmax(0, 2fr) minmax(100px, .7fr) auto; align-items: end; gap: 12px; padding-top: 13px; border-top: 1px solid #edf0ec; }
+.trip-line { display: grid; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); align-items: end; gap: 12px; padding-top: 13px; border-top: 1px solid #edf0ec; }
+.trip-line label { min-width: 0; }
+.trip-line small { display: block; margin-top: 5px; }
+.remove-line { justify-self: start; }
 .remove-line { height: 38px; border: 0; background: transparent; color: #9b5e56; font-size: 10px; }
 .list-more-row { display: flex; gap: 20px; }
 .trip-submit { justify-self: start; min-width: 170px; }
@@ -262,7 +265,7 @@ input::placeholder { color: #abb4ac; }
 @media (max-width: 600px) { .reconciliation-table-head, .reconciliation-row { grid-template-columns: minmax(0, 1fr) 58px 65px 65px; gap: 7px; } .reconciliation-row { padding: 8px 6px; } .reconciliation-row input { padding: 0 5px; } }
 @media (max-width: 760px) { .invoice-line { grid-template-columns: minmax(0, 1fr) 75px 100px; } .invoice-line label:first-child { grid-column: 1 / -1; } .payment-form { grid-template-columns: 1fr 1fr; } .customer-form { grid-template-columns: 1fr 1fr; } }
 @media (max-width: 760px) { .credit-note-form { grid-template-columns: 1fr 1fr; } .credit-note-form > div { grid-column: 1 / -1; } .credit-note-form > button { justify-self: start; } }
-@media (max-width: 480px) { .metric-grid, .audit-grid, .form-grid, .two-column { grid-template-columns: 1fr; } .metric-grid { gap: 9px; } .metric-card { padding: 13px; } .metric-value { font-size: 19px; } .section-heading { align-items: flex-start; } .trip-form { padding: 17px; } .trip-line { grid-template-columns: minmax(0, 1fr) 85px auto; gap: 8px; } .remove-line { padding: 0 4px; } .login-card { padding: 27px; } }
+@media (max-width: 480px) { .metric-grid, .audit-grid, .form-grid, .two-column { grid-template-columns: 1fr; } .metric-grid { gap: 9px; } .metric-card { padding: 13px; } .metric-value { font-size: 19px; } .section-heading { align-items: flex-start; } .trip-form { padding: 17px; } .trip-line { grid-template-columns: 1fr; gap: 8px; } .remove-line { padding: 0 4px; } .login-card { padding: 27px; } }
 @media (max-width: 600px) { .event-filters, .event-assign-form { grid-template-columns: 1fr; } .event-filters > button, .event-assign-form > button { justify-self: start; } .managed-event-heading { flex-direction: column; } .managed-event-actions { width: 100%; } .managed-event-actions button { flex: 1; } .modal-card { padding: 17px; } }
 @media (max-width: 760px) { .stock-update-form, .stock-add-form { grid-template-columns: 1fr 1fr; } .stock-update-form .stock-reason { grid-column: 1 / -1; } .stock-metric-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .stock-list-heading { align-items: flex-start; flex-direction: column; } .stock-search { width: 100%; } }
 @media (max-width: 480px) { .stock-update-form, .stock-add-form { grid-template-columns: 1fr; } .stock-update-form .stock-reason { grid-column: auto; } .stock-history-main { grid-template-columns: 58px minmax(0, 1fr); } .stock-history-main time { grid-column: 2; } .stock-history-row > small { padding-left: 70px; } .stock-detail-total strong { font-size: 20px; } }

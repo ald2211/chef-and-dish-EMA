@@ -72,7 +72,9 @@ interface TripRow {
   eventId: Types.ObjectId;
   locationId: Types.ObjectId;
   actorClerkUserId: string;
-  lines: Array<{ itemId: Types.ObjectId; quantity: number }>;
+  lines: Array<{ itemId: Types.ObjectId; quantity: number; damagedQuantity?: number; missingQuantity?: number }>;
+  correctsTripId?: Types.ObjectId;
+  correctionReason?: string;
   createdAt: Date;
 }
 
@@ -146,8 +148,12 @@ function toTrip(row: TripRow): StockTrip {
     actorClerkUserId: row.actorClerkUserId,
     lines: row.lines.map((line) => ({
       itemId: line.itemId.toHexString(),
-      quantity: line.quantity
+      quantity: line.quantity,
+      damagedQuantity: line.damagedQuantity ?? 0,
+      missingQuantity: line.missingQuantity ?? 0
     })),
+    ...(row.correctsTripId ? { correctsTripId: row.correctsTripId.toHexString() } : {}),
+    ...(row.correctionReason ? { correctionReason: row.correctionReason } : {}),
     createdAt: row.createdAt.toISOString()
   };
 }
@@ -193,6 +199,14 @@ export class MongooseStockUnitOfWork implements StockUnitOfWork {
                 .session(session)
                 .lean<TripRow>()
                 .exec();
+              return row ? toTrip(row) : null;
+            },
+            findTripById: async (id) => {
+              const row = await StockTripModel.findById(new Types.ObjectId(id)).session(session).lean<TripRow>().exec();
+              return row ? toTrip(row) : null;
+            },
+            findLatestTripForEvent: async (eventId) => {
+              const row = await StockTripModel.findOne({ eventId: new Types.ObjectId(eventId) }).sort({ _id: -1 }).session(session).lean<TripRow>().exec();
               return row ? toTrip(row) : null;
             },
             itemExists: async (itemId) =>
@@ -359,18 +373,20 @@ export class MongooseStockUnitOfWork implements StockUnitOfWork {
                 outstandingAfter: outstandingRow.quantity
               };
             },
-            unloadFromEvent: async (eventId, itemId, locationId, quantity) => {
+            unloadFromEvent: async (eventId, itemId, locationId, quantity, damagedQuantity, missingQuantity) => {
               const eventObjectId = new Types.ObjectId(eventId);
               const itemObjectId = new Types.ObjectId(itemId);
               const locationObjectId = new Types.ObjectId(locationId);
+              const stockOutQuantity = quantity + damagedQuantity;
+              const reportedQuantity = stockOutQuantity + missingQuantity;
               const outstandingRow = await EventOutstandingModel.findOneAndUpdate(
                 {
                   eventId: eventObjectId,
                   itemId: itemObjectId,
                   locationId: locationObjectId,
-                  quantity: { $gte: quantity }
+                  quantity: { $gte: reportedQuantity }
                 },
-                { $inc: { quantity: -quantity } },
+                { $inc: { quantity: -stockOutQuantity } },
                 { new: true, runValidators: true, session }
               )
                 .lean<OutstandingRow>()
@@ -386,9 +402,9 @@ export class MongooseStockUnitOfWork implements StockUnitOfWork {
                 {
                   itemId: itemObjectId,
                   locationId: locationObjectId,
-                  outOnEvent: { $gte: quantity }
+                  outOnEvent: { $gte: stockOutQuantity }
                 },
-                { $inc: { available: quantity, outOnEvent: -quantity } },
+                { $inc: { available: quantity, outOnEvent: -stockOutQuantity, damaged: damagedQuantity } },
                 { new: true, runValidators: true, session }
               )
                 .lean<BalanceRow>()
@@ -398,9 +414,51 @@ export class MongooseStockUnitOfWork implements StockUnitOfWork {
               }
               return {
                 balance: toBalance(balanceRow),
-                outstandingBefore: outstandingRow.quantity + quantity,
+                outstandingBefore: outstandingRow.quantity + stockOutQuantity,
                 outstandingAfter: outstandingRow.quantity
               };
+            },
+            reverseLoadForEvent: async (eventId, itemId, locationId, quantity) => {
+              const eventObjectId = new Types.ObjectId(eventId);
+              const itemObjectId = new Types.ObjectId(itemId);
+              const locationObjectId = new Types.ObjectId(locationId);
+              const outstandingRow = await EventOutstandingModel.findOneAndUpdate(
+                { eventId: eventObjectId, itemId: itemObjectId, locationId: locationObjectId, quantity: { $gte: quantity } },
+                { $inc: { quantity: -quantity } },
+                { new: true, runValidators: true, session }
+              ).lean<OutstandingRow>().exec();
+              if (!outstandingRow) throw new AppError(409, 'TRIP_STOCK_CHANGED', 'This trip can no longer be corrected because its outstanding quantity changed.');
+              const balanceRow = await StockBalanceModel.findOneAndUpdate(
+                { itemId: itemObjectId, locationId: locationObjectId, outOnEvent: { $gte: quantity } },
+                { $inc: { reserved: quantity, outOnEvent: -quantity } },
+                { new: true, runValidators: true, session }
+              ).lean<BalanceRow>().exec();
+              if (!balanceRow) throw new AppError(409, 'TRIP_STOCK_CHANGED', 'This trip can no longer be corrected because its stock balance changed.');
+              await EventReservationModel.findOneAndUpdate(
+                { eventId: eventObjectId, itemId: itemObjectId, locationId: locationObjectId },
+                { $inc: { quantity }, $setOnInsert: { eventId: eventObjectId, itemId: itemObjectId, locationId: locationObjectId } },
+                { upsert: true, new: true, runValidators: true, session }
+              ).exec();
+              return { balance: toBalance(balanceRow), outstandingBefore: outstandingRow.quantity + quantity, outstandingAfter: outstandingRow.quantity };
+            },
+            reverseUnloadForEvent: async (eventId, itemId, locationId, quantity, damagedQuantity) => {
+              const eventObjectId = new Types.ObjectId(eventId);
+              const itemObjectId = new Types.ObjectId(itemId);
+              const locationObjectId = new Types.ObjectId(locationId);
+              const stockOutQuantity = quantity + damagedQuantity;
+              const outstandingRow = await EventOutstandingModel.findOneAndUpdate(
+                { eventId: eventObjectId, itemId: itemObjectId, locationId: locationObjectId },
+                { $inc: { quantity: stockOutQuantity }, $setOnInsert: { eventId: eventObjectId, itemId: itemObjectId, locationId: locationObjectId } },
+                { upsert: true, new: true, runValidators: true, session }
+              ).lean<OutstandingRow>().exec();
+              if (!outstandingRow) throw new AppError(500, 'TRIP_CORRECTION_FAILED', 'The event stock correction could not be recorded.');
+              const balanceRow = await StockBalanceModel.findOneAndUpdate(
+                { itemId: itemObjectId, locationId: locationObjectId, available: { $gte: quantity }, damaged: { $gte: damagedQuantity } },
+                { $inc: { available: -quantity, outOnEvent: stockOutQuantity, damaged: -damagedQuantity } },
+                { new: true, runValidators: true, session }
+              ).lean<BalanceRow>().exec();
+              if (!balanceRow) throw new AppError(409, 'TRIP_STOCK_CHANGED', 'This trip can no longer be corrected because returned stock has since moved or changed.');
+              return { balance: toBalance(balanceRow), outstandingBefore: outstandingRow.quantity - stockOutQuantity, outstandingAfter: outstandingRow.quantity };
             },
             beginEventReconciliation: async (eventId) => {
               const eventObjectId = new Types.ObjectId(eventId);
@@ -572,6 +630,8 @@ export class MongooseStockUnitOfWork implements StockUnitOfWork {
                 locationId: row.locationId,
                 actorClerkUserId: row.actorClerkUserId,
                 lines: row.lines,
+                ...(row.correctsTripId ? { correctsTripId: row.correctsTripId } : {}),
+                ...(row.correctionReason ? { correctionReason: row.correctionReason } : {}),
                 createdAt: row.createdAt
               });
             }
@@ -597,6 +657,11 @@ export class MongooseStockUnitOfWork implements StockUnitOfWork {
 
   async findTrip(operation: 'LOAD' | 'UNLOAD', idempotencyKey: string): Promise<StockTrip | null> {
     const row = await StockTripModel.findOne({ operation, idempotencyKey }).lean<TripRow>().exec();
+    return row ? toTrip(row) : null;
+  }
+
+  async findTripById(id: string): Promise<StockTrip | null> {
+    const row = await StockTripModel.findById(new Types.ObjectId(id)).lean<TripRow>().exec();
     return row ? toTrip(row) : null;
   }
 
@@ -686,6 +751,12 @@ export class MongooseStockUnitOfWork implements StockUnitOfWork {
     const hasMore = rows.length > limit;
     const trips = rows.slice(0, limit).map(toTrip);
     return { trips, nextCursor: hasMore ? trips.at(-1)?.id ?? null : null };
+  }
+
+  async listLatestTripsForEvent(eventId: string, limit: number): Promise<StockTrip[]> {
+    const rows = await StockTripModel.find({ eventId: new Types.ObjectId(eventId) })
+      .sort({ _id: -1 }).limit(limit).lean<TripRow[]>().exec();
+    return rows.map(toTrip);
   }
 
   async listMovementsForEvent(eventId: string, limit: number, after?: string): Promise<StockMovementPage> {

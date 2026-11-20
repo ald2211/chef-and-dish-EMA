@@ -27,6 +27,8 @@ function makeUnitOfWork(outstanding: OutstandingStock[]) {
   const transaction: StockTransaction = {
     findMovement: async () => null,
     findTrip: async () => null,
+    findTripById: async () => null,
+    findLatestTripForEvent: async () => null,
     itemExists: async () => true,
     locationExists: async () => true,
     beginEventLoad: async () => true,
@@ -38,6 +40,8 @@ function makeUnitOfWork(outstanding: OutstandingStock[]) {
     unloadFromEvent: async (requestedEventId, itemId, locationId, quantity) => ({
       balance: makeStockBalance(itemId, locationId), outstandingBefore: quantity, outstandingAfter: 0
     }),
+    reverseLoadForEvent: async (_eventId, itemId, locationId, quantity) => ({ balance: makeStockBalance(itemId, locationId), outstandingBefore: quantity, outstandingAfter: 0 }),
+    reverseUnloadForEvent: async (_eventId, itemId, locationId, quantity) => ({ balance: makeStockBalance(itemId, locationId), outstandingBefore: 0, outstandingAfter: quantity }),
     beginEventReconciliation: async () => true,
     listOutstanding: async () => outstanding,
     listEventReservations: async () => [],
@@ -66,6 +70,7 @@ function makeUnitOfWork(outstanding: OutstandingStock[]) {
     execute: async (work) => work(transaction),
     findMovement: async () => null,
     findTrip: async () => null,
+    findTripById: async () => null,
     findReconciliation: async (key) => reconciliation?.idempotencyKey === key ? reconciliation : null,
     findReconciliationByEvent: async (requestedEventId) => reconciliation?.eventId === requestedEventId ? reconciliation : null,
     listOutstandingForEvent: async () => outstanding,
@@ -73,6 +78,7 @@ function makeUnitOfWork(outstanding: OutstandingStock[]) {
     listBalances: async () => ({ balances: [], nextCursor: null }),
     listMovements: async () => ({ movements: [], nextCursor: null }),
     listTripsForEvent: async () => ({ trips: [], nextCursor: null }),
+    listLatestTripsForEvent: async () => [],
     listMovementsForEvent: async () => ({ movements: [], nextCursor: null }),
     getItemStockTotals: async () => [],
     getBalanceSummary: async () => ({ balanceCount: 0, available: 0, reserved: 0, outOnEvent: 0, damaged: 0, missing: 0 })
