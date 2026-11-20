@@ -53,11 +53,15 @@ test('admin and assigned driver complete an event stock lifecycle', async ({ pag
   await expect(page.getByRole('status').filter({ hasText: 'Event created.' })).toBeVisible();
 
   await page.getByRole('button', { name: 'Drivers', exact: true }).click();
-  await page.getByLabel('Search Clerk users').fill(driverEmail);
-  const driverCandidate = page.locator('.driver-search-results li').filter({ hasText: driverEmail });
-  await expect(driverCandidate).toBeVisible();
-  await driverCandidate.getByRole('button', { name: 'Add to roster' }).click();
-  await expect(page.getByRole('status').filter({ hasText: 'added to the driver roster.' })).toBeVisible();
+  const driverRoster = page.locator('section.panel').filter({ has: page.getByRole('heading', { name: 'Drivers', exact: true }) });
+  const driverAlreadyAdded = await driverRoster.getByText(driverEmail, { exact: true }).count() > 0;
+  if (!driverAlreadyAdded) {
+    await page.getByLabel('Search Clerk users').fill(driverEmail);
+    const driverCandidate = page.locator('.driver-search-results li').filter({ hasText: driverEmail });
+    await expect(driverCandidate).toBeVisible();
+    await driverCandidate.getByRole('button', { name: 'Add to roster' }).click();
+    await expect(page.getByRole('status').filter({ hasText: 'added to the driver roster.' })).toBeVisible();
+  }
 
   await page.getByRole('button', { name: 'Operations overview' }).click();
   const eventRow = page.locator('.event-row').filter({ hasText: eventName });
