@@ -81,6 +81,7 @@ export function DriverOperations() {
   const tripPage = tripsQuery.data?.data ?? [];
   const itemById = new Map(items.map((item) => [item.id, item]));
   const itemCapacity = new Map(stockRows.filter((row) => row.locationId === locationId).map((row) => [row.itemId, row.quantity]));
+  const selectedEvent = events.find((event) => event.id === eventId);
 
   function changeForm(action: () => void) { action(); setIdempotencyKey(newIdempotencyKey()); setFeedback(null); }
   function submitTrip(formEvent: React.FormEvent<HTMLFormElement>) {
@@ -129,21 +130,29 @@ export function DriverOperations() {
     totals.set(line.itemId, total);
   }
 
-  return <div className="driver-layout driver-workspace">
-    <section className="section-heading driver-heading"><div><p className="eyebrow">DRIVER WORKSPACE</p><h1>Event stock</h1><p className="muted">Choose an event, record what moves, and review your trip history.</p></div><span className="driver-live-badge"><i /> Live stock limits</span></section>
-    {eventsQuery.isError && <section className="panel driver-notice error-message" role="alert">Could not load your assigned events: {eventsQuery.error.message}</section>}
+  if (!eventId) return <div className="driver-layout driver-workspace">
+    <section className="section-heading driver-heading"><div><p className="eyebrow">DRIVER WORKSPACE</p><h1>Your events</h1><p className="muted">Open an event to load or return equipment and review its trip history.</p></div><span className="driver-live-badge"><i /> Live stock limits</span></section>
+    {eventsQuery.isPending && <section className="panel"><p className="muted">Loading your assigned events…</p></section>}
+    {eventsQuery.isError && <section className="panel driver-notice error-message" role="alert">Could not load your assigned events: {eventsQuery.error.message}<button className="button button-secondary" type="button" onClick={() => void eventsQuery.refetch()}>Try again</button></section>}
     {!eventsQuery.isPending && !eventsQuery.isError && events.length === 0 && <section className="panel driver-empty"><strong>No events assigned yet</strong><span>Ask your admin to assign you to an event. It will appear here when it is ready.</span></section>}
+    {events.length > 0 && <section className="driver-event-list">{events.map((event) => <button className="driver-event-card" type="button" key={event.id} onClick={() => { setEventId(event.id); setLocationId(''); if (event.status === 'CLOSED') setOperation('UNLOAD'); }}>
+      <span className={`status-badge ${event.status.toLowerCase()}`}>{event.status === 'UPCOMING' ? 'Upcoming' : event.status === 'ACTIVE' ? 'Active' : 'Closed'}</span><strong>{event.name}</strong><span className="driver-event-meta">{new Date(event.startsAt).toLocaleString()} · {event.location}</span><span className="driver-event-action">Open event <b aria-hidden="true">→</b></span>
+    </button>)}</section>}
+  </div>;
+
+  return <div className="driver-layout driver-workspace">
+    <section className="section-heading driver-heading"><div><button type="button" className="driver-back-link" onClick={() => { setEventId(''); setLocationId(''); setCorrectionTripId(null); setCorrectionReason(''); setLines([blankLine()]); }}>← All events</button><p className="eyebrow">EVENT DETAILS</p><h1>{selectedEvent?.name ?? 'Event stock'}</h1><p className="muted">{selectedEvent ? `${new Date(selectedEvent.startsAt).toLocaleString()} · ${selectedEvent.location}` : 'Record what you load and return. Your event totals and trip history appear below.'}</p></div><div className="driver-heading-side">{selectedEvent && <span className={`status-badge ${selectedEvent.status.toLowerCase()}`}>{selectedEvent.status === 'UPCOMING' ? 'Upcoming' : selectedEvent.status === 'ACTIVE' ? 'Active' : 'Closed'}</span>}<span className="driver-live-badge"><i /> Live stock limits</span></div></section>
     {itemsQuery.isError && <section className="panel driver-notice error-message" role="alert">Could not load inventory items: {itemsQuery.error.message}</section>}
     {locationsQuery.isError && <section className="panel driver-notice error-message" role="alert">Could not load stock locations: {locationsQuery.error.message}</section>}
     <section className="panel trip-panel">
       {correctionTripId && <p className="driver-correction-banner" role="status"><strong>Correcting your latest trip</strong><span>The original will stay in the history. Enter the corrected quantities and a reason.</span></p>}
       <div className="driver-form-heading"><div><p className="eyebrow">{correctionTripId ? 'CORRECTION' : 'NEW TRIP'}</p><h2>{correctionTripId ? 'Review trip details' : 'What are you doing?'}</h2></div><div className="operation-toggle" role="group" aria-label="Trip operation">
-        <button type="button" disabled={Boolean(correctionTripId)} className={operation === 'LOAD' ? 'toggle-button selected' : 'toggle-button'} onClick={() => changeForm(() => setOperation('LOAD'))}>Load</button>
+        <button type="button" disabled={Boolean(correctionTripId) || selectedEvent?.status === 'CLOSED'} className={operation === 'LOAD' ? 'toggle-button selected' : 'toggle-button'} onClick={() => changeForm(() => setOperation('LOAD'))}>Load</button>
         <button type="button" disabled={Boolean(correctionTripId)} className={operation === 'UNLOAD' ? 'toggle-button selected' : 'toggle-button'} onClick={() => changeForm(() => setOperation('UNLOAD'))}>Unload return</button>
       </div></div>
       <form className="trip-form" onSubmit={submitTrip}>
         <div className="form-grid two-column">
-          <label>Assigned event<select value={eventId} disabled={Boolean(correctionTripId)} onChange={(event) => changeForm(() => { setEventId(event.target.value); setLocationId(''); })} required><option value="">Choose an event</option>{events.map((event) => <option key={event.id} value={event.id}>{event.name} · {new Date(event.startsAt).toLocaleDateString()}</option>)}</select></label>
+          <label>Event<select value={eventId} disabled required><option value={eventId}>{selectedEvent?.name ?? 'Selected event'}</option></select></label>
           <label>{operation === 'LOAD' ? 'Load location' : 'Original load location'}<select value={locationId} disabled={Boolean(correctionTripId)} onChange={(event) => changeForm(() => setLocationId(event.target.value))} required><option value="">Choose a stock location</option>{locations.map((location) => <option key={location.id} value={location.id}>{location.name} ({location.code})</option>)}</select></label>
         </div>
         {operation === 'LOAD' && <p className="muted reservation-guidance">Loads can use only quantities the admin reserved for this event. Available to load: {stockRows.filter((row) => row.locationId === locationId).reduce((sum, row) => sum + row.quantity, 0)} units.</p>}

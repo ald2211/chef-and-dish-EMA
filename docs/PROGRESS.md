@@ -218,6 +218,12 @@ Immediate next slice: continue Phase 20 with isolated API persistence and browse
 - [x] Replaced the dense totals table and generic audit entries with responsive per-item total cards and readable trip history cards that show quantities, damage/missing tags, correction reasons, and timestamps.
 - [x] Verified web typecheck, lint, and production build. Build emits existing dependency annotation and large-bundle warnings; build succeeds. No authenticated browser session was available for a live visual walkthrough.
 
+### Event-centered operations navigation (complete)
+
+- [x] Admin event cards now open an event details view with status, schedule, assigned drivers, stock trip history, and a dedicated Stock operations tab for reservations and reconciliation.
+- [x] Driver landing page lists assigned events; opening one brings the driver to that event's stock operations and trip history. Closed events allow return workflows while disabling new loads in the UI.
+- [x] Web typecheck, lint, and production build passed. Authenticated browser walkthrough remains unavailable; database-backed behavior is unchanged.
+
 ### Deferred separately
 
 - Production hosting, production Clerk domain/settings, CSP finalization against production origins, backups/restore exercises, production alerts, and release/deploy procedures remain in `docs/DEPLOYMENT.md` and are intentionally deferred.

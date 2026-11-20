@@ -49,7 +49,7 @@ const reservationChangeSchema = z.object({
 
 interface AllocationInput { damaged: string; missing: string }
 
-export function AdminInventory({ events }: { events: EventSummary[] }) {
+export function AdminInventory({ events, initialEventId }: { events: EventSummary[]; initialEventId?: string }) {
   const { getToken } = useAuth();
   const queryClient = useQueryClient();
   const [itemId, setItemId] = useState('');
@@ -58,7 +58,7 @@ export function AdminInventory({ events }: { events: EventSummary[] }) {
   const [reason, setReason] = useState('');
   const [adjustmentKey, setAdjustmentKey] = useState(newKey);
   const [adjustmentFeedback, setAdjustmentFeedback] = useState<{ error: boolean; text: string } | null>(null);
-  const [eventId, setEventId] = useState('');
+  const [eventId, setEventId] = useState(initialEventId ?? '');
   const [allocations, setAllocations] = useState<Record<string, AllocationInput>>({});
   const [reconciliationKey, setReconciliationKey] = useState(newKey);
   const [reconciliationFeedback, setReconciliationFeedback] = useState<{ error: boolean; text: string } | null>(null);
