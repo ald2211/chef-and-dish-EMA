@@ -182,11 +182,11 @@ Immediate next slice: continue Phase 20 with isolated API persistence and browse
 
 ### Phase 20 — Critical workflow verification
 
-- [ ] Set up an isolated MongoDB replica-set test database and Clerk test identities; do not use the developer's or production database for write tests. Local Docker is unavailable and the configured local MongoDB target is not verified as an isolated replica set, so no write tests were run against it.
-- [ ] Add API tests for authentication/authorization failures, invitation acceptance/provisioning, role changes and last-admin protection, stock idempotency/concurrency, invoice issue/payment limits, and worker ledger double-payment/deduction decisions. Added database-free application tests for self-access protection, invoice issue/payment idempotency, and worker ledger idempotency; route authorization, invitation, stock concurrency, payment limits, and deduction decisions remain uncovered.
+- [ ] Set up an isolated MongoDB replica-set test database and Clerk test identities; do not use the developer's or production database for write tests. The configured local MongoDB was checked and is standalone (`hello` returned no replica-set name); no database write tests were run against it. Atlas M0 is available to use with a dedicated test database once configured locally.
+- [ ] Add API tests for authentication/authorization failures, invitation acceptance/provisioning, role changes and last-admin protection, stock idempotency/concurrency, invoice issue/payment limits, and worker ledger double-payment/deduction decisions. Added database-free application tests for self-access protection, reserve/load/return stock flow and idempotent retries, invoice issue/payment idempotency, and worker ledger idempotency; route authorization, invitation, database concurrency, payment limits, and deduction decisions remain uncovered.
 - [ ] Add browser journeys for catalog setup, event assignment, driver LOAD/UNLOAD, reconciliation, invoicing/payment, and worker ledger approval.
 - [x] Existing CI workflow runs `pnpm test`; newly added API tests are included in that command.
-- Verification for this slice: targeted API tests passed (3 files, 4 tests); API typecheck, API lint, and `git diff --check` passed. No MongoDB or browser tests were run.
+- Verification for this slice: targeted API tests passed (4 files, 5 tests); API typecheck, API lint, and `git diff --check` passed. No MongoDB or browser tests were run.
 
 ### Deferred separately
 
