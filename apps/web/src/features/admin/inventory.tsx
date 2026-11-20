@@ -15,13 +15,6 @@ function signedQuantity(value: number): string {
   return `${value > 0 ? '+' : ''}${value}`;
 }
 
-const adjustmentSchema = z.object({
-  itemId: z.string().regex(/^[0-9a-fA-F]{24}$/),
-  locationId: z.string().regex(/^[0-9a-fA-F]{24}$/),
-  quantityDelta: z.number().int().safe().refine((value) => value !== 0, 'Quantity change cannot be zero.'),
-  reason: z.string().trim().min(1).max(240)
-}).strict();
-
 const reconciliationSchema = z.object({
   lines: z.array(z.object({
     itemId: z.string().regex(/^[0-9a-fA-F]{24}$/),
@@ -48,12 +41,6 @@ interface AllocationInput { damaged: string; missing: string }
 export function AdminInventory({ events, initialEventId }: { events: EventSummary[]; initialEventId?: string }) {
   const { getToken } = useAuth();
   const queryClient = useQueryClient();
-  const [itemId, setItemId] = useState('');
-  const [locationId, setLocationId] = useState('');
-  const [quantityDelta, setQuantityDelta] = useState('');
-  const [reason, setReason] = useState('');
-  const [adjustmentKey, setAdjustmentKey] = useState(newKey);
-  const [adjustmentFeedback, setAdjustmentFeedback] = useState<{ error: boolean; text: string } | null>(null);
   const [eventId, setEventId] = useState(initialEventId ?? '');
   const [allocations, setAllocations] = useState<Record<string, AllocationInput>>({});
   const [reconciliationKey, setReconciliationKey] = useState(newKey);
@@ -82,14 +69,6 @@ export function AdminInventory({ events, initialEventId }: { events: EventSummar
       const params = new URLSearchParams({ limit: '100' });
       if (pageParam !== 'first') params.set('after', pageParam);
       return apiRequest(`/inventory/locations?${params}`, requireToken(await getToken()), locationPageSchema);
-    }, getNextPageParam: (page) => page.pagination.nextCursor ?? undefined
-  });
-  const balancesQuery = useInfiniteQuery({
-    queryKey: ['inventory', 'balances', locationId], enabled: Boolean(locationId), initialPageParam: 'first',
-    queryFn: async ({ pageParam }) => {
-      const params = new URLSearchParams({ locationId, limit: '100' });
-      if (pageParam !== 'first') params.set('after', pageParam);
-      return apiRequest(`/inventory/balances?${params}`, requireToken(await getToken()), z.object({ data: z.array(z.object({ itemId: z.string(), locationId: z.string(), available: z.number(), reserved: z.number(), outOnEvent: z.number(), damaged: z.number(), missing: z.number() })), pagination: z.object({ nextCursor: z.string().nullable() }) }));
     }, getNextPageParam: (page) => page.pagination.nextCursor ?? undefined
   });
   const stockBalancesQuery = useInfiniteQuery({
@@ -161,25 +140,6 @@ export function AdminInventory({ events, initialEventId }: { events: EventSummar
     }
   });
 
-  const adjustmentMutation = useMutation({
-    mutationFn: async (body: z.infer<typeof adjustmentSchema>) => apiRequest(
-      '/inventory/stock-adjustments', requireToken(await getToken()), z.object({ data: z.object({ id: z.string() }) }),
-      { method: 'POST', headers: { 'Idempotency-Key': adjustmentKey }, body: JSON.stringify(body) }
-    ),
-    onSuccess: async () => {
-      setAdjustmentFeedback({ error: false, text: 'Stock adjustment recorded.' });
-      setQuantityDelta('');
-      setReason('');
-      setAdjustmentKey(newKey());
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ['inventory', 'balances'] }),
-        queryClient.invalidateQueries({ queryKey: ['inventory', 'movements'] }),
-        queryClient.invalidateQueries({ queryKey: ['reports', 'overview'] })
-      ]);
-    }
-  });
-
-
   const reconciliationMutation = useMutation({
     mutationFn: async (body: z.infer<typeof reconciliationSchema>) => apiRequest(
       `/inventory/events/${eventId}/reconciliation`, requireToken(await getToken()), z.object({ data: z.object({ id: z.string() }) }),
@@ -199,7 +159,6 @@ export function AdminInventory({ events, initialEventId }: { events: EventSummar
 
   const items = itemsQuery.data?.pages.flatMap((page) => page.data) ?? [];
   const locations = locationsQuery.data?.pages.flatMap((page) => page.data) ?? [];
-  const balances = balancesQuery.data?.pages.flatMap((page) => page.data) ?? [];
   const itemNames = new Map(items.map((item) => [item.id, `${item.sku} · ${item.name}`]));
   const locationNames = new Map(locations.map((location) => [location.id, `${location.name} (${location.code})`]));
 
@@ -215,22 +174,6 @@ export function AdminInventory({ events, initialEventId }: { events: EventSummar
       const key = `${line.itemId}:${trip.locationId}`;
       driverReportedMissing.set(key, (driverReportedMissing.get(key) ?? 0) + line.missingQuantity);
     }
-  }
-
-  function updateAdjustment(action: () => void) {
-    action();
-    setAdjustmentKey(newKey());
-    setAdjustmentFeedback(null);
-  }
-
-  function submitAdjustment(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const parsed = adjustmentSchema.safeParse({ itemId, locationId, quantityDelta: Number(quantityDelta), reason });
-    if (!parsed.success) {
-      setAdjustmentFeedback({ error: true, text: parsed.error.issues[0]?.message ?? 'Check the adjustment details.' });
-      return;
-    }
-    adjustmentMutation.mutate(parsed.data);
   }
 
   function submitItem(event: FormEvent<HTMLFormElement>) {
@@ -287,24 +230,6 @@ export function AdminInventory({ events, initialEventId }: { events: EventSummar
         <div className="catalog-list"><h3>Items ({items.length}{itemsQuery.hasNextPage ? '+' : ''})</h3>{items.map((item) => <div className="catalog-row" key={item.id}><strong>{item.sku}</strong><span>{item.name}</span><small>{item.unit}</small></div>)}{itemsQuery.hasNextPage && <button className="text-button" type="button" disabled={itemsQuery.isFetchingNextPage} onClick={() => void itemsQuery.fetchNextPage()}>Load more items</button>}</div>
       </section>
     </div>
-    <section className="panel">
-      <div className="panel-heading"><div><p className="eyebrow">INVENTORY CONTROL</p><h2>Adjust available stock</h2><p className="muted">Record a signed whole-unit change with a reason. Existing movement history stays immutable.</p></div></div>
-      <form className="form-grid inventory-form" onSubmit={submitAdjustment}>
-        <label>Stock location<select value={locationId} onChange={(event) => updateAdjustment(() => setLocationId(event.target.value))} required><option value="">Choose a location</option>{locations.map((location) => <option key={location.id} value={location.id}>{location.name} ({location.code})</option>)}</select></label>
-        <label>Item<select value={itemId} onChange={(event) => updateAdjustment(() => setItemId(event.target.value))} required><option value="">Choose an item</option>{items.map((item) => <option key={item.id} value={item.id}>{item.sku} · {item.name}</option>)}</select></label>
-        <label>Quantity change<input type="number" step="1" value={quantityDelta} onChange={(event) => updateAdjustment(() => setQuantityDelta(event.target.value))} placeholder="e.g. 12 or -2" required /></label>
-        <label>Reason<input value={reason} maxLength={240} onChange={(event) => updateAdjustment(() => setReason(event.target.value))} placeholder="Purchase, count correction..." required /></label>
-        {itemId && locationId && <p className="inventory-balance">Current available: <strong>{balances.find((balance) => balance.itemId === itemId)?.available ?? (balancesQuery.isPending ? 'Loading...' : balancesQuery.hasNextPage ? 'Load more balances' : 0)}</strong> {items.find((item) => item.id === itemId)?.unit ?? 'units'}</p>}
-        <div className="inventory-actions"><button className="button" disabled={adjustmentMutation.isPending}>{adjustmentMutation.isPending ? 'Recording...' : 'Record adjustment'}</button>
-          {itemsQuery.hasNextPage && <button className="text-button" type="button" onClick={() => void itemsQuery.fetchNextPage()}>Load more items</button>}
-          {locationsQuery.hasNextPage && <button className="text-button" type="button" onClick={() => void locationsQuery.fetchNextPage()}>Load more locations</button>}
-          {balancesQuery.hasNextPage && <button className="text-button" type="button" onClick={() => void balancesQuery.fetchNextPage()}>Load more stock balances</button>}
-        </div>
-      </form>
-      {(adjustmentFeedback || adjustmentMutation.isError) && <p className={adjustmentFeedback?.error || adjustmentMutation.isError ? 'error-message' : 'success-message'} role="status">{adjustmentMutation.isError ? adjustmentMutation.error.message : adjustmentFeedback?.text}</p>}
-      {(itemsQuery.isError || locationsQuery.isError || balancesQuery.isError) && <p className="error-message">{itemsQuery.error?.message ?? locationsQuery.error?.message ?? balancesQuery.error?.message}</p>}
-    </section>
-
     <section className="panel">
       <div className="panel-heading"><div><p className="eyebrow">CURRENT STOCK</p><h2>Balances by location</h2><p className="muted">See available, reserved, dispatched, damaged, and missing quantities.</p></div></div>
       <div className="inventory-filters">

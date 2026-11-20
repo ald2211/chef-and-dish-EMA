@@ -236,6 +236,12 @@ Immediate next slice: continue Phase 20 with isolated API persistence and browse
 - [x] Add a searchable-ready location directory and inline edit flow for location code and name. Location identity stays stable so balances, reservations, and history retain their links.
 - [x] Verify API/web typecheck, lint, API tests (8 files, 14 tests), OpenAPI validation, web production build, and `git diff --check`. No database-backed location edit test was run.
 
+### Event inventory UI cleanup (complete)
+
+- [x] Removed the duplicate `INVENTORY CONTROL` stock-adjustment form from the event inventory and reconciliation page. Manual stock changes now have one entry point under Stock Management → Update stock.
+- [x] Kept event reservations, reconciliation, stock balance lookup, and immutable movement history available in event operations.
+- [x] Verify web typecheck, lint, and production build. Build succeeds with existing dependency annotation and large-bundle warnings.
+
 ### Deferred separately
 
 - Production hosting, production Clerk domain/settings, CSP finalization against production origins, backups/restore exercises, production alerts, and release/deploy procedures remain in `docs/DEPLOYMENT.md` and are intentionally deferred.
