@@ -212,6 +212,12 @@ Immediate next slice: continue Phase 20 with isolated API persistence and browse
 - [x] API contract updated. API/web typecheck and lint, API tests (8 files, 14 tests), OpenAPI validation, and `git diff --check` passed. No database-backed transaction test was run; Atlas E2E credentials are not configured.
 - Next: verify the complete driver/admin journey in the isolated Atlas/Clerk E2E setup once its local test credentials are configured.
 
+### Driver workspace UI refinement (complete)
+
+- [x] Reworked the driver trip form into a clear load/unload workspace with responsive item rows, event stock guidance, correction messaging, and visible query errors.
+- [x] Replaced the dense totals table and generic audit entries with responsive per-item total cards and readable trip history cards that show quantities, damage/missing tags, correction reasons, and timestamps.
+- [x] Verified web typecheck, lint, and production build. Build emits existing dependency annotation and large-bundle warnings; build succeeds. No authenticated browser session was available for a live visual walkthrough.
+
 ### Deferred separately
 
 - Production hosting, production Clerk domain/settings, CSP finalization against production origins, backups/restore exercises, production alerts, and release/deploy procedures remain in `docs/DEPLOYMENT.md` and are intentionally deferred.
