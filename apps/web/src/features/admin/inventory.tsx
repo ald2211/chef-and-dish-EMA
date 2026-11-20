@@ -23,11 +23,6 @@ const reconciliationSchema = z.object({
     missingQuantity: z.number().int().safe().nonnegative()
   }).strict()).max(100)
 }).strict();
-const itemSchema = z.object({
-  sku: z.string().trim().toUpperCase().regex(/^[A-Z0-9][A-Z0-9_-]{0,39}$/),
-  name: z.string().trim().min(1).max(160),
-  unit: z.string().trim().min(1).max(40)
-}).strict();
 const reservationChangeSchema = z.object({
   itemId: z.string().regex(/^[0-9a-fA-F]{24}$/),
   locationId: z.string().regex(/^[0-9a-fA-F]{24}$/),
@@ -45,8 +40,6 @@ export function AdminInventory({ events, initialEventId }: { events: EventSummar
   const [allocations, setAllocations] = useState<Record<string, AllocationInput>>({});
   const [reconciliationKey, setReconciliationKey] = useState(newKey);
   const [reconciliationFeedback, setReconciliationFeedback] = useState<{ error: boolean; text: string } | null>(null);
-  const [newItem, setNewItem] = useState({ sku: '', name: '', unit: '' });
-  const [itemFeedback, setItemFeedback] = useState<{ error: boolean; text: string } | null>(null);
   const [reservationInput, setReservationInput] = useState({ itemId: '', locationId: '', quantity: '', action: 'RESERVE' as 'RESERVE' | 'RELEASE', reason: '' });
   const [reservationKey, setReservationKey] = useState(newKey);
   const [reservationFeedback, setReservationFeedback] = useState<{ error: boolean; text: string } | null>(null);
@@ -111,17 +104,6 @@ export function AdminInventory({ events, initialEventId }: { events: EventSummar
     queryFn: async () => apiRequest(`/inventory/events/${eventId}/trips?limit=100`, requireToken(await getToken()), tripListSchema)
   });
 
-  const createItemMutation = useMutation({
-    mutationFn: async (body: z.infer<typeof itemSchema>) => apiRequest(
-      '/inventory/items', requireToken(await getToken()), z.object({ data: itemPageSchema.shape.data.element }),
-      { method: 'POST', body: JSON.stringify(body) }
-    ),
-    onSuccess: async () => {
-      setNewItem({ sku: '', name: '', unit: '' });
-      setItemFeedback({ error: false, text: 'Inventory item added.' });
-      await queryClient.invalidateQueries({ queryKey: ['inventory', 'items'] });
-    }
-  });
   const reservationMutation = useMutation({
     mutationFn: async (body: z.infer<typeof reservationChangeSchema>) => apiRequest(
       `/inventory/events/${eventId}/reservations`, requireToken(await getToken()), z.object({ data: z.object({ id: z.string() }) }),
@@ -176,17 +158,6 @@ export function AdminInventory({ events, initialEventId }: { events: EventSummar
     }
   }
 
-  function submitItem(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const parsed = itemSchema.safeParse(newItem);
-    if (!parsed.success) {
-      setItemFeedback({ error: true, text: parsed.error.issues[0]?.message ?? 'Check the item details.' });
-      return;
-    }
-    setItemFeedback(null);
-    createItemMutation.mutate(parsed.data);
-  }
-
   function submitReservation(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const parsed = reservationChangeSchema.safeParse({ ...reservationInput, quantity: Number(reservationInput.quantity) });
@@ -219,14 +190,7 @@ export function AdminInventory({ events, initialEventId }: { events: EventSummar
   return <>
     <div className="catalog-grid">
       <section className="panel">
-        <div className="panel-heading"><div><p className="eyebrow">ITEM CATALOG</p><h2>Add inventory item</h2><p className="muted">Use a unique SKU and the unit used when counting stock.</p></div></div>
-        <form className="catalog-form" onSubmit={submitItem}>
-          <label>SKU<input value={newItem.sku} maxLength={40} onChange={(event) => { setNewItem({ ...newItem, sku: event.target.value }); setItemFeedback(null); }} placeholder="e.g. PLATE-DINNER" required /></label>
-          <label>Item name<input value={newItem.name} maxLength={160} onChange={(event) => { setNewItem({ ...newItem, name: event.target.value }); setItemFeedback(null); }} placeholder="Dinner plate" required /></label>
-          <label>Stock unit<input value={newItem.unit} maxLength={40} onChange={(event) => { setNewItem({ ...newItem, unit: event.target.value }); setItemFeedback(null); }} placeholder="piece, set, box..." required /></label>
-          <button className="button" disabled={createItemMutation.isPending}>{createItemMutation.isPending ? 'Adding...' : 'Add item'}</button>
-        </form>
-        {(itemFeedback || createItemMutation.isError) && <p className={itemFeedback?.error || createItemMutation.isError ? 'error-message' : 'success-message'} role="status">{createItemMutation.isError ? createItemMutation.error.message : itemFeedback?.text}</p>}
+        <div className="panel-heading"><div><p className="eyebrow">TRACKED ITEMS</p><h2>Items available for event stock</h2><p className="muted">Add and manage items in Stock Management.</p></div></div>
         <div className="catalog-list"><h3>Items ({items.length}{itemsQuery.hasNextPage ? '+' : ''})</h3>{items.map((item) => <div className="catalog-row" key={item.id}><strong>{item.sku}</strong><span>{item.name}</span><small>{item.unit}</small></div>)}{itemsQuery.hasNextPage && <button className="text-button" type="button" disabled={itemsQuery.isFetchingNextPage} onClick={() => void itemsQuery.fetchNextPage()}>Load more items</button>}</div>
       </section>
     </div>

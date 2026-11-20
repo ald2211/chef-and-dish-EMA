@@ -239,6 +239,7 @@ Immediate next slice: continue Phase 20 with isolated API persistence and browse
 ### Event inventory UI cleanup (complete)
 
 - [x] Removed the duplicate `INVENTORY CONTROL` stock-adjustment form from the event inventory and reconciliation page. Manual stock changes now have one entry point under Stock Management → Update stock.
+- [x] Removed item creation from event operations; item creation and catalog management now live in Stock Management → Add item. Event operations retains a read-only item list for reservations and reconciliation.
 - [x] Kept event reservations, reconciliation, stock balance lookup, and immutable movement history available in event operations.
 - [x] Verify web typecheck, lint, and production build. Build succeeds with existing dependency annotation and large-bundle warnings.
 
