@@ -88,6 +88,11 @@ const balanceQuery = z
   })
   .strict()
   .refine((query) => Boolean(query.locationId || query.itemId), 'Choose a stock location or item.');
+const availableStockQuery = z.object({
+  locationId: z.string().regex(/^[0-9a-fA-F]{24}$/),
+  limit: z.coerce.number().int().min(1).max(100).default(100),
+  after: z.string().regex(/^[0-9a-fA-F]{24}$/).optional()
+}).strict();
 const movementQuery = balanceQuery;
 const idempotencyKeySchema = z
   .string()
@@ -306,6 +311,15 @@ inventoryRouter.get('/events/:eventId/outstanding', async (request, response) =>
   await getEvent(eventId, actor.role, actor.clerkUserId, events);
   const outstanding = await stockUnitOfWork.listOutstandingForEvent(eventId);
   response.status(200).json({ data: outstanding });
+});
+
+inventoryRouter.get('/events/:eventId/available-stock', async (request, response) => {
+  const actor = await authenticatedUser(request);
+  const eventId = eventIdSchema.parse(request.params.eventId);
+  await getEvent(eventId, actor.role, actor.clerkUserId, events);
+  const { locationId, limit, after } = availableStockQuery.parse(request.query);
+  const page = await stockUnitOfWork.listBalances(locationId, limit, after);
+  response.status(200).json({ data: page.balances, pagination: { nextCursor: page.nextCursor } });
 });
 
 inventoryRouter.get('/events/:eventId/trips', async (request, response) => {

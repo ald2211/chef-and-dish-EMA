@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { StockBalance, StockMovement, StockReconciliation, StockTrip } from '../domain/stock.js';
 import type { StockTransaction, StockUnitOfWork } from './stock-unit-of-work.js';
-import { changeEventReservation } from './change-event-reservation.js';
 import { recordLoadTrip } from './record-load-trip.js';
 import { recordUnloadTrip } from './record-unload-trip.js';
 import { correctStockTrip } from './correct-stock-trip.js';
@@ -33,11 +32,11 @@ function makeUnitOfWork() {
     },
     loadForEvent: async (_eventId, _itemId, _locationId, quantity) => {
       const outstandingBefore = outstanding;
-      reservation -= quantity;
-      balance.reserved -= quantity;
+      if (balance.available < quantity) throw new Error('insufficient available');
+      balance.available -= quantity;
       balance.outOnEvent += quantity;
       outstanding += quantity;
-      return { balance: { ...balance }, outstandingBefore, outstandingAfter: outstanding };
+      return { balance: { ...balance }, outstandingBefore, outstandingAfter: outstanding, availableUsed: quantity };
     },
     unloadFromEvent: async (_eventId, _itemId, _locationId, quantity, damagedQuantity, missingQuantity) => {
       const outstandingBefore = outstanding;
@@ -48,7 +47,7 @@ function makeUnitOfWork() {
       balance.damaged += damagedQuantity;
       return { balance: { ...balance }, outstandingBefore, outstandingAfter: outstanding };
     },
-    reverseLoadForEvent: async (_eventId, _itemId, _locationId, quantity) => { outstanding -= quantity; balance.outOnEvent -= quantity; balance.reserved += quantity; reservation += quantity; return { balance: { ...balance }, outstandingBefore: outstanding + quantity, outstandingAfter: outstanding }; },
+    reverseLoadForEvent: async (_eventId, _itemId, _locationId, quantity) => { outstanding -= quantity; balance.outOnEvent -= quantity; balance.available += quantity; return { balance: { ...balance }, outstandingBefore: outstanding + quantity, outstandingAfter: outstanding }; },
     reverseUnloadForEvent: async (_eventId, _itemId, _locationId, quantity, damagedQuantity) => { const count = quantity + damagedQuantity; balance.available -= quantity; balance.damaged -= damagedQuantity; balance.outOnEvent += count; outstanding += count; return { balance: { ...balance }, outstandingBefore: outstanding - count, outstandingAfter: outstanding }; },
     beginEventReconciliation: async () => true,
     listOutstanding: async () => outstanding > 0 ? [{ itemId, locationId, quantity: outstanding }] : [],
@@ -90,34 +89,25 @@ function makeUnitOfWork() {
 }
 
 describe('event stock workflow', () => {
-  it('reserves, loads, and returns stock while idempotent retries leave balances unchanged', async () => {
+  it('loads directly from available stock and returns it while idempotent retries leave balances unchanged', async () => {
     const { unitOfWork, balance } = makeUnitOfWork();
-    const reservation = { eventId, itemId, locationId, quantity: 6, action: 'RESERVE' as const, reason: 'Event setup', actorClerkUserId: 'user_admin', idempotencyKey: 'reserve-1' };
-
-    const reserved = await changeEventReservation(reservation, unitOfWork);
-    const reservationReplay = await changeEventReservation(reservation, unitOfWork);
-    expect(reserved.replayed).toBe(false);
-    expect(reservationReplay.replayed).toBe(true);
-    expect(balance).toMatchObject({ available: 4, reserved: 6, outOnEvent: 0 });
-
-    const load = { eventId, locationId, lines: [{ itemId, quantity: 4 }], actorClerkUserId: 'user_driver', idempotencyKey: 'load-1' };
+    const load = { eventId, locationId, lines: [{ itemId, quantity: 6 }], actorClerkUserId: 'user_driver', idempotencyKey: 'load-1' };
     const loaded = await recordLoadTrip(load, unitOfWork);
     const loadReplay = await recordLoadTrip(load, unitOfWork);
     expect(loaded.replayed).toBe(false);
     expect(loadReplay.replayed).toBe(true);
-    expect(balance).toMatchObject({ available: 4, reserved: 2, outOnEvent: 4 });
+    expect(balance).toMatchObject({ available: 4, reserved: 0, outOnEvent: 6 });
 
     const unload = { ...load, lines: [{ itemId, quantity: 2 }], idempotencyKey: 'unload-1' };
     const returned = await recordUnloadTrip(unload, unitOfWork);
     const unloadReplay = await recordUnloadTrip(unload, unitOfWork);
     expect(returned.replayed).toBe(false);
     expect(unloadReplay.replayed).toBe(true);
-    expect(balance).toMatchObject({ available: 6, reserved: 2, outOnEvent: 2 });
+    expect(balance).toMatchObject({ available: 6, reserved: 0, outOnEvent: 4 });
   });
 
   it('records damaged and reported-missing returns without treating missing as confirmed', async () => {
     const { unitOfWork, balance, getOutstanding } = makeUnitOfWork();
-    await changeEventReservation({ eventId, itemId, locationId, quantity: 5, action: 'RESERVE', reason: 'Event setup', actorClerkUserId: 'user_admin', idempotencyKey: 'reserve-damage' }, unitOfWork);
     await recordLoadTrip({ eventId, locationId, lines: [{ itemId, quantity: 5 }], actorClerkUserId: 'user_driver', idempotencyKey: 'load-damage' }, unitOfWork);
     await recordUnloadTrip({ eventId, locationId, lines: [{ itemId, quantity: 1, damagedQuantity: 1, missingQuantity: 1 }], actorClerkUserId: 'user_driver', idempotencyKey: 'unload-damage' }, unitOfWork);
     expect(balance).toMatchObject({ available: 6, outOnEvent: 3, damaged: 1 });
@@ -126,13 +116,12 @@ describe('event stock workflow', () => {
 
   it('appends a correction for the latest trip and preserves the original', async () => {
     const { unitOfWork, balance, trips, getReservation } = makeUnitOfWork();
-    await changeEventReservation({ eventId, itemId, locationId, quantity: 5, action: 'RESERVE', reason: 'Event setup', actorClerkUserId: 'user_admin', idempotencyKey: 'reserve-correction' }, unitOfWork);
     const original = await recordLoadTrip({ eventId, locationId, lines: [{ itemId, quantity: 4 }], actorClerkUserId: 'user_driver', idempotencyKey: 'load-correction' }, unitOfWork);
     const correction = await correctStockTrip({ tripId: original.trip.id, reason: 'Count corrected', lines: [{ itemId, quantity: 3 }], idempotencyKey: 'correct-load', actorClerkUserId: 'user_driver', actorRole: 'DRIVER' }, unitOfWork);
     expect(correction.trip.correctsTripId).toBe(original.trip.id);
     expect(trips).toHaveLength(2);
-    expect(balance).toMatchObject({ reserved: 2, outOnEvent: 3 });
-    expect(getReservation()).toBe(2);
+    expect(balance).toMatchObject({ available: 7, reserved: 0, outOnEvent: 3 });
+    expect(getReservation()).toBe(0);
     await expect(correctStockTrip({ tripId: original.trip.id, reason: 'Try correcting an old trip', lines: [{ itemId, quantity: 2 }], idempotencyKey: 'correct-old-load', actorClerkUserId: 'user_driver', actorRole: 'DRIVER' }, unitOfWork)).rejects.toMatchObject({ code: 'TRIP_NOT_LATEST' });
   });
 });

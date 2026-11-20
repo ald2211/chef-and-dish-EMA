@@ -243,6 +243,15 @@ Immediate next slice: continue Phase 20 with isolated API persistence and browse
 - [x] Kept event reservations, reconciliation, stock balance lookup, and immutable movement history available in event operations.
 - [x] Verify web typecheck, lint, and production build. Build succeeds with existing dependency annotation and large-bundle warnings.
 
+### Event stock workflow simplification (complete)
+
+- [x] Move event stock work into the selected event details page with separate Overview, Driver activity, and Reconciliation tabs. Remove the separate Event stock & reconciliation navigation entry and admin reservation/planning form.
+- [x] Add an event item summary for loaded, returned, damaged, driver-reported missing, admin-confirmed missing, and still-outstanding quantities.
+- [x] Change LOAD to atomically consume available stock directly. Drivers see available quantities; the server remains authoritative. Existing unused reservations release automatically during reconciliation.
+- [x] Verify API/web typecheck, API tests (8 files, 15 tests), API/web lint, OpenAPI validation, web production build, and `git diff --check`. Build has existing dependency annotation and large-bundle warnings.
+- E2E journey updated and its TypeScript check passed; it exercises direct LOAD from available stock, event detail tabs, reconciliation, and final stock totals. Browser journey/discovery was not run because `.env.e2e` is not configured with the dedicated Atlas and Clerk development credentials; no database writes were made.
+- Existing reservation API/data are retained for compatibility. Unused quantities are released and logged automatically when an event is reconciled; the earlier reservation-first decision is marked superseded in `docs/decisions/0003-event-stock-reservations.md`.
+
 ### Deferred separately
 
 - Production hosting, production Clerk domain/settings, CSP finalization against production origins, backups/restore exercises, production alerts, and release/deploy procedures remain in `docs/DEPLOYMENT.md` and are intentionally deferred.

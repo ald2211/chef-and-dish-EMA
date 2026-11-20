@@ -27,7 +27,7 @@ export interface StockTransaction {
     itemId: string,
     locationId: string,
     quantity: number
-  ): Promise<{ balance: StockBalance; outstandingBefore: number; outstandingAfter: number }>;
+  ): Promise<{ balance: StockBalance; outstandingBefore: number; outstandingAfter: number; availableUsed: number }>;
   unloadFromEvent(
     eventId: string,
     itemId: string,

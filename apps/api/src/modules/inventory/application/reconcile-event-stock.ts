@@ -100,8 +100,30 @@ export async function reconcileEventStock(
       if (!(await transaction.beginEventReconciliation(request.eventId))) {
         throw new AppError(409, 'EVENT_ALREADY_RECONCILED', 'This event stock has already been reconciled.');
       }
-      if ((await transaction.listEventReservations(request.eventId)).length > 0) {
-        throw new AppError(409, 'EVENT_HAS_RESERVED_STOCK', 'Release or load all reserved stock before finalizing event reconciliation.');
+      const unusedReservations = await transaction.listEventReservations(request.eventId);
+      for (const [index, reservation] of unusedReservations.entries()) {
+        const balance = await transaction.changeEventReservation(
+          request.eventId,
+          reservation.itemId,
+          reservation.locationId,
+          reservation.quantity,
+          'RELEASE'
+        );
+        await transaction.insertMovement({
+          operation: 'RELEASE',
+          idempotencyKey: `${request.idempotencyKey}:unused-reservation:${index}`,
+          itemId: reservation.itemId,
+          locationId: reservation.locationId,
+          quantityDelta: reservation.quantity,
+          reservedDelta: -reservation.quantity,
+          reason: 'Unused event stock returned to available during closeout',
+          actorClerkUserId: request.actorClerkUserId,
+          availableBefore: balance.available - reservation.quantity,
+          availableAfter: balance.available,
+          eventId: request.eventId,
+          outstandingBefore: 0,
+          outstandingAfter: 0
+        });
       }
 
       const outstanding = await transaction.listOutstanding(request.eventId);

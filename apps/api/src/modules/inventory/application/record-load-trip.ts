@@ -71,7 +71,7 @@ export async function recordLoadTrip(
 
       const trip = asLoadTrip(await transaction.insertTrip({ ...request, operation: 'LOAD' }));
       for (const [lineIndex, line] of request.lines.entries()) {
-        const { balance, outstandingBefore, outstandingAfter } = await transaction.loadForEvent(
+        const { balance, outstandingBefore, outstandingAfter, availableUsed } = await transaction.loadForEvent(
           request.eventId,
           line.itemId,
           request.locationId,
@@ -82,12 +82,11 @@ export async function recordLoadTrip(
           idempotencyKey: `${request.idempotencyKey}:line:${lineIndex}`,
           itemId: line.itemId,
           locationId: request.locationId,
-          quantityDelta: 0,
-          reservedDelta: -line.quantity,
+          quantityDelta: -availableUsed,
           outOnEventDelta: line.quantity,
           reason: 'Event load',
           actorClerkUserId: request.actorClerkUserId,
-          availableBefore: balance.available,
+          availableBefore: balance.available + availableUsed,
           availableAfter: balance.available,
           eventId: request.eventId,
           tripId: trip.id,

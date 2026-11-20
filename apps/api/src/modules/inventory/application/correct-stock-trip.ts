@@ -1,5 +1,5 @@
 import { AppError } from '../../../shared/errors/app-error.js';
-import type { StockMovement, StockTrip } from '../domain/stock.js';
+import type { StockBalance, StockMovement, StockTrip } from '../domain/stock.js';
 import { IdempotencyRaceError, type StockUnitOfWork } from './stock-unit-of-work.js';
 
 export interface CorrectStockTripRequest {
@@ -64,13 +64,12 @@ export async function correctStockTrip(request: CorrectStockTripRequest, unitOfW
           idempotencyKey: `${request.idempotencyKey}:reversal:${index}`,
           itemId: line.itemId,
           locationId: target.locationId,
-          quantityDelta: target.operation === 'LOAD' ? 0 : -line.quantity,
-          reservedDelta: target.operation === 'LOAD' ? line.quantity : 0,
+          quantityDelta: target.operation === 'LOAD' ? line.quantity : -line.quantity,
           outOnEventDelta: target.operation === 'LOAD' ? -line.quantity : stockOutQuantity,
           damagedDelta: target.operation === 'UNLOAD' ? -damagedQuantity : 0,
           reason: `Trip correction reversal: ${request.reason}`,
           actorClerkUserId: request.actorClerkUserId,
-          availableBefore: target.operation === 'LOAD' ? reversal.balance.available : reversal.balance.available + line.quantity,
+          availableBefore: target.operation === 'LOAD' ? reversal.balance.available - line.quantity : reversal.balance.available + line.quantity,
           availableAfter: reversal.balance.available,
           eventId: target.eventId,
           tripId: trip.id,
@@ -79,27 +78,39 @@ export async function correctStockTrip(request: CorrectStockTripRequest, unitOfW
         });
       }
       for (const [index, line] of request.lines.entries()) {
-        const result = target.operation === 'LOAD'
-          ? await transaction.loadForEvent(target.eventId, line.itemId, target.locationId, line.quantity)
-          : await transaction.unloadFromEvent(target.eventId, line.itemId, target.locationId, line.quantity, line.damagedQuantity ?? 0, line.missingQuantity ?? 0);
+        let availableUsed = 0;
+        let balance: StockBalance;
+        let outstandingBefore: number;
+        let outstandingAfter: number;
+        if (target.operation === 'LOAD') {
+          const result = await transaction.loadForEvent(target.eventId, line.itemId, target.locationId, line.quantity);
+          balance = result.balance;
+          outstandingBefore = result.outstandingBefore;
+          outstandingAfter = result.outstandingAfter;
+          availableUsed = result.availableUsed;
+        } else {
+          const result = await transaction.unloadFromEvent(target.eventId, line.itemId, target.locationId, line.quantity, line.damagedQuantity ?? 0, line.missingQuantity ?? 0);
+          balance = result.balance;
+          outstandingBefore = result.outstandingBefore;
+          outstandingAfter = result.outstandingAfter;
+        }
         const stockOutQuantity = target.operation === 'LOAD' ? line.quantity : line.quantity + (line.damagedQuantity ?? 0);
         const movement: Omit<StockMovement, 'id' | 'createdAt'> = {
           operation: target.operation,
           idempotencyKey: `${request.idempotencyKey}:replacement:${index}`,
           itemId: line.itemId,
           locationId: target.locationId,
-          quantityDelta: target.operation === 'LOAD' ? 0 : line.quantity,
-          reservedDelta: target.operation === 'LOAD' ? -line.quantity : 0,
+          quantityDelta: target.operation === 'LOAD' ? -availableUsed : line.quantity,
           outOnEventDelta: target.operation === 'LOAD' ? line.quantity : -stockOutQuantity,
           damagedDelta: target.operation === 'UNLOAD' ? (line.damagedQuantity ?? 0) : 0,
           reason: `Trip correction: ${request.reason}`,
           actorClerkUserId: request.actorClerkUserId,
-          availableBefore: target.operation === 'LOAD' ? result.balance.available : result.balance.available - line.quantity,
-          availableAfter: result.balance.available,
+          availableBefore: target.operation === 'LOAD' ? balance.available + availableUsed : balance.available - line.quantity,
+          availableAfter: balance.available,
           eventId: target.eventId,
           tripId: trip.id,
-          outstandingBefore: result.outstandingBefore,
-          outstandingAfter: result.outstandingAfter
+          outstandingBefore,
+          outstandingAfter
         };
         await transaction.insertMovement(movement);
       }

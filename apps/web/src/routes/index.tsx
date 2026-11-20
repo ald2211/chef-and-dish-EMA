@@ -38,7 +38,6 @@ function HomePage() {
     { id: 'stock-management', label: 'Stock management' },
     { id: 'drivers', label: 'Drivers' },
     { id: 'user-access', label: 'User management' },
-    { id: 'inventory', label: 'Event stock & reconciliation' },
     { id: 'billing', label: 'Customers & billing' },
     { id: 'workforce', label: 'Workforce ledger' }
   ];

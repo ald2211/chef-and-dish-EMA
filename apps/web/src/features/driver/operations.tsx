@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useAuth } from '@clerk/react';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
-import { apiRequest, eventStockLinesSchema, eventsResponseSchema, itemPageSchema, locationPageSchema, tripListSchema, tripResponseSchema } from '../../shared/api.js';
+import { apiRequest, eventStockLinesSchema, eventsResponseSchema, itemPageSchema, locationPageSchema, stockBalancePageSchema, tripListSchema, tripResponseSchema } from '../../shared/api.js';
 
 function requireToken(token: string | null): string {
   if (!token) throw new Error('Your session expired. Please sign in again.');
@@ -55,9 +55,13 @@ export function DriverOperations() {
     queryFn: async ({ pageParam }) => { const params = new URLSearchParams({ limit: '100' }); if (pageParam !== 'first') params.set('after', pageParam); return apiRequest(`/inventory/locations?${params}`, requireToken(await getToken()), locationPageSchema); },
     getNextPageParam: (lastPage) => lastPage.pagination.nextCursor ?? undefined
   });
-  const reservationsQuery = useQuery({
-    queryKey: ['inventory', 'reservations', eventId], enabled: Boolean(eventId),
-    queryFn: async () => apiRequest(`/inventory/events/${eventId}/reservations?limit=100`, requireToken(await getToken()), eventStockLinesSchema)
+  const loadBalancesQuery = useInfiniteQuery({
+    queryKey: ['inventory', 'balances', 'driver-load', eventId, locationId], enabled: Boolean(locationId) && operation === 'LOAD', initialPageParam: 'first',
+    queryFn: async ({ pageParam }) => {
+      const params = new URLSearchParams({ locationId, limit: '100' });
+      if (pageParam !== 'first') params.set('after', pageParam);
+      return apiRequest(`/inventory/events/${eventId}/available-stock?${params}`, requireToken(await getToken()), stockBalancePageSchema);
+    }, getNextPageParam: (page) => page.pagination.nextCursor ?? undefined
   });
   const outstandingQuery = useQuery({
     queryKey: ['inventory', 'outstanding', eventId], enabled: Boolean(eventId),
@@ -77,7 +81,9 @@ export function DriverOperations() {
   const items = itemsQuery.data?.pages.flatMap((page) => page.data) ?? [];
   const locations = locationsQuery.data?.pages.flatMap((page) => page.data) ?? [];
   const events = eventsQuery.data?.data ?? [];
-  const stockRows = operation === 'LOAD' ? reservationsQuery.data?.data ?? [] : outstandingQuery.data?.data ?? [];
+  const stockRows = operation === 'LOAD'
+    ? (loadBalancesQuery.data?.pages.flatMap((page) => page.data) ?? []).map((balance) => ({ itemId: balance.itemId, locationId: balance.locationId, quantity: balance.available }))
+    : outstandingQuery.data?.data ?? [];
   const tripPage = tripsQuery.data?.data ?? [];
   const itemById = new Map(items.map((item) => [item.id, item]));
   const itemCapacity = new Map(stockRows.filter((row) => row.locationId === locationId).map((row) => [row.itemId, row.quantity]));
@@ -97,7 +103,7 @@ export function DriverOperations() {
       const originalCorrectionLine = correctionTripId ? tripPage.find((trip) => trip.id === correctionTripId)?.lines.find((oldLine) => oldLine.itemId === line.itemId) : undefined;
       const restoredByCorrection = originalCorrectionLine ? originalCorrectionLine.quantity + (operation === 'UNLOAD' ? originalCorrectionLine.damagedQuantity : 0) : 0;
       if (needed > (itemCapacity.get(line.itemId) ?? 0) + restoredByCorrection) {
-        setFeedback({ kind: 'error', message: `${itemById.get(line.itemId)?.name ?? 'This item'} exceeds the ${operation === 'LOAD' ? 'reserved' : 'outstanding'} quantity for this event and location.` }); return;
+        setFeedback({ kind: 'error', message: `${itemById.get(line.itemId)?.name ?? 'This item'} exceeds the ${operation === 'LOAD' ? 'available' : 'outstanding'} quantity at this location.` }); return;
       }
     }
     tripMutation.mutate({ body: parsed.data, correctionTripId, reason: correctionReason.trim(), operation }, {
@@ -110,7 +116,6 @@ export function DriverOperations() {
         await Promise.all([
           queryClient.invalidateQueries({ queryKey: ['inventory', 'balances'] }),
           queryClient.invalidateQueries({ queryKey: ['inventory', 'movements'] }),
-          queryClient.invalidateQueries({ queryKey: ['inventory', 'reservations', eventId] }),
           queryClient.invalidateQueries({ queryKey: ['inventory', 'outstanding', eventId] }),
           queryClient.invalidateQueries({ queryKey: ['inventory', 'trips', eventId] }),
           queryClient.invalidateQueries({ queryKey: ['reports', 'event-audit', eventId] })
@@ -155,17 +160,19 @@ export function DriverOperations() {
           <label>Event<select value={eventId} disabled required><option value={eventId}>{selectedEvent?.name ?? 'Selected event'}</option></select></label>
           <label>{operation === 'LOAD' ? 'Load location' : 'Original load location'}<select value={locationId} disabled={Boolean(correctionTripId)} onChange={(event) => changeForm(() => setLocationId(event.target.value))} required><option value="">Choose a stock location</option>{locations.map((location) => <option key={location.id} value={location.id}>{location.name} ({location.code})</option>)}</select></label>
         </div>
-        {operation === 'LOAD' && <p className="muted reservation-guidance">Loads can use only quantities the admin reserved for this event. Available to load: {stockRows.filter((row) => row.locationId === locationId).reduce((sum, row) => sum + row.quantity, 0)} units.</p>}
+        {operation === 'LOAD' && <p className="muted reservation-guidance">Available stock is checked when you record the load. Available at this location: {stockRows.reduce((sum, row) => sum + row.quantity, 0)} units.</p>}
+        {operation === 'LOAD' && loadBalancesQuery.isPending && <p className="muted">Loading available stock at this location…</p>}
+        {operation === 'LOAD' && loadBalancesQuery.isError && <p className="error-message" role="alert">Could not load available stock: {loadBalancesQuery.error.message}</p>}
         {operation === 'UNLOAD' && <p className="muted reservation-guidance">Enter intact returns, damaged units, and any missing units. Missing is a report; an admin confirms it at reconciliation.</p>}
         {correctionTripId && <><label>Why are you correcting this trip?<input value={correctionReason} maxLength={240} onChange={(event) => changeForm(() => setCorrectionReason(event.target.value))} required /></label><button type="button" className="text-button" onClick={() => { setCorrectionTripId(null); setCorrectionReason(''); setLines([blankLine()]); setFeedback(null); setIdempotencyKey(newIdempotencyKey()); }}>Cancel correction</button></>}
         <div className="trip-lines-heading"><div><p className="eyebrow">ITEMS</p><h2>Items on this trip</h2><p className="muted">Choose each item once and enter a whole quantity.</p></div><button className="button button-secondary button-small" type="button" onClick={() => changeForm(() => setLines((current) => [...current, blankLine()]))} disabled={lines.length >= 100}>+ Add item</button></div>
         {lines.map((line, index) => <div className={`trip-line ${operation === 'LOAD' ? 'load-line' : 'unload-line'}`} key={line.rowId}>
-          <label>Item {index + 1}<select value={line.itemId} onChange={(event) => updateLine(line.rowId, 'itemId', event.target.value)} required><option value="">Choose an item</option>{items.filter((item) => !eventId || !locationId || (itemCapacity.get(item.id) ?? 0) > 0 || (correctionTripId !== null && tripPage.find((trip) => trip.id === correctionTripId)?.lines.some((oldLine) => oldLine.itemId === item.id))).map((item) => <option key={item.id} value={item.id}>{item.sku} · {item.name} ({item.unit})</option>)}</select>{line.itemId && <small className="muted">{itemCapacity.get(line.itemId) ?? 0} {operation === 'LOAD' ? 'reserved' : 'outstanding'} at this location</small>}</label>
+          <label>Item {index + 1}<select value={line.itemId} onChange={(event) => updateLine(line.rowId, 'itemId', event.target.value)} required><option value="">Choose an item</option>{items.filter((item) => !eventId || !locationId || (itemCapacity.get(item.id) ?? 0) > 0 || (correctionTripId !== null && tripPage.find((trip) => trip.id === correctionTripId)?.lines.some((oldLine) => oldLine.itemId === item.id))).map((item) => <option key={item.id} value={item.id}>{item.sku} · {item.name} ({item.unit})</option>)}</select>{line.itemId && <small className="muted">{itemCapacity.get(line.itemId) ?? 0} {operation === 'LOAD' ? 'available' : 'outstanding'} at this location</small>}</label>
           <label>{operation === 'LOAD' ? 'Loaded quantity' : 'Returned intact'}<input type="number" min={operation === 'LOAD' ? '1' : '0'} step="1" value={line.quantity} onChange={(event) => updateLine(line.rowId, 'quantity', event.target.value)} required /></label>
           {operation === 'UNLOAD' && <><label>Damaged<input type="number" min="0" step="1" value={line.damagedQuantity} onChange={(event) => updateLine(line.rowId, 'damagedQuantity', event.target.value)} /></label><label>Reported missing<input type="number" min="0" step="1" value={line.missingQuantity} onChange={(event) => updateLine(line.rowId, 'missingQuantity', event.target.value)} /></label></>}
           {lines.length > 1 && <button className="remove-line" type="button" aria-label={`Remove item line ${index + 1}`} onClick={() => changeForm(() => setLines((current) => current.filter((entry) => entry.rowId !== line.rowId)))}>Remove</button>}
         </div>)}
-        <div className="list-more-row">{itemsQuery.hasNextPage && <button className="text-button" type="button" disabled={itemsQuery.isFetchingNextPage} onClick={() => void itemsQuery.fetchNextPage()}>Load more items</button>}{locationsQuery.hasNextPage && <button className="text-button" type="button" disabled={locationsQuery.isFetchingNextPage} onClick={() => void locationsQuery.fetchNextPage()}>Load more locations</button>}</div>
+        <div className="list-more-row">{itemsQuery.hasNextPage && <button className="text-button" type="button" disabled={itemsQuery.isFetchingNextPage} onClick={() => void itemsQuery.fetchNextPage()}>Load more items</button>}{locationsQuery.hasNextPage && <button className="text-button" type="button" disabled={locationsQuery.isFetchingNextPage} onClick={() => void locationsQuery.fetchNextPage()}>Load more locations</button>}{operation === 'LOAD' && loadBalancesQuery.hasNextPage && <button className="text-button" type="button" disabled={loadBalancesQuery.isFetchingNextPage} onClick={() => void loadBalancesQuery.fetchNextPage()}>Load more available stock</button>}</div>
         {itemsQuery.isError && <p className="error-message">{itemsQuery.error.message}</p>}{feedback && <p className={feedback.kind === 'success' ? 'success-message' : 'error-message'} role="status">{feedback.message}</p>}
         <button className="button trip-submit" type="submit" disabled={tripMutation.isPending || events.length === 0 || locations.length === 0 || items.length === 0}>{tripMutation.isPending ? 'Saving trip…' : correctionTripId ? 'Save correction' : `Record ${operation === 'LOAD' ? 'load' : 'unload'} trip`}</button>
       </form>

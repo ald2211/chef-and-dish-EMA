@@ -19,7 +19,7 @@ function makeStockBalance(itemId: string, locationId: string): StockBalance {
   return { itemId, locationId, available: 0, reserved: 0, outOnEvent: 0, damaged: 0, missing: 0 };
 }
 
-function makeUnitOfWork(outstanding: OutstandingStock[]) {
+function makeUnitOfWork(outstanding: OutstandingStock[], reservations: OutstandingStock[] = []) {
   let reconciliation: StockReconciliation | null = null;
   const movements: StockMovement[] = [];
   let insertedReconciliations = 0;
@@ -33,9 +33,13 @@ function makeUnitOfWork(outstanding: OutstandingStock[]) {
     locationExists: async () => true,
     beginEventLoad: async () => true,
     adjustAvailable: async (itemId, locationId) => makeStockBalance(itemId, locationId),
-    changeEventReservation: async (_eventId, itemId, locationId) => makeStockBalance(itemId, locationId),
+    changeEventReservation: async (_eventId, itemId, locationId, quantity, action) => ({
+      ...makeStockBalance(itemId, locationId),
+      available: action === 'RELEASE' ? quantity : 0,
+      reserved: action === 'RELEASE' ? 0 : quantity
+    }),
     loadForEvent: async (requestedEventId, itemId, locationId, quantity) => ({
-      balance: makeStockBalance(itemId, locationId), outstandingBefore: 0, outstandingAfter: quantity
+      balance: makeStockBalance(itemId, locationId), outstandingBefore: 0, outstandingAfter: quantity, availableUsed: quantity
     }),
     unloadFromEvent: async (requestedEventId, itemId, locationId, quantity) => ({
       balance: makeStockBalance(itemId, locationId), outstandingBefore: quantity, outstandingAfter: 0
@@ -44,7 +48,7 @@ function makeUnitOfWork(outstanding: OutstandingStock[]) {
     reverseUnloadForEvent: async (_eventId, itemId, locationId, quantity) => ({ balance: makeStockBalance(itemId, locationId), outstandingBefore: 0, outstandingAfter: quantity }),
     beginEventReconciliation: async () => true,
     listOutstanding: async () => outstanding,
-    listEventReservations: async () => [],
+    listEventReservations: async () => reservations,
     finalizeOutstanding: async (_requestedEventId: string, line: ReconciliationLine) => makeStockBalance(line.itemId, line.locationId),
     findReconciliation: async (key) => reconciliation?.idempotencyKey === key ? reconciliation : null,
     findReconciliationByEvent: async (requestedEventId) => reconciliation?.eventId === requestedEventId ? reconciliation : null,
@@ -88,6 +92,17 @@ function makeUnitOfWork(outstanding: OutstandingStock[]) {
 }
 
 describe('reconcileEventStock', () => {
+  it('automatically releases legacy unused reservations during event closeout', async () => {
+    const stock = makeUnitOfWork([], [{ itemId: firstItemId, locationId: firstLocationId, quantity: 4 }]);
+
+    await reconcileEventStock({ eventId, idempotencyKey: 'reconcile-reservation-001', actorClerkUserId: 'user_admin', lines: [] }, stock.unitOfWork);
+
+    expect(stock.movements).toMatchObject([{
+      operation: 'RELEASE', itemId: firstItemId, locationId: firstLocationId,
+      quantityDelta: 4, reservedDelta: -4, availableBefore: 0, availableAfter: 4
+    }]);
+  });
+
   it('allocates each outstanding item/location exactly and records movement history', async () => {
     const stock = makeUnitOfWork([
       { itemId: firstItemId, locationId: firstLocationId, quantity: 5 },

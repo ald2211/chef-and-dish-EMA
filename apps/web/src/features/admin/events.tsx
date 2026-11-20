@@ -4,7 +4,7 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tansta
 import { z } from 'zod';
 import { apiRequest, apiRequestNoContent, eventAuditResponseSchema, itemPageSchema } from '../../shared/api.js';
 import { Modal } from '../../shared/components/modal.js';
-import { AdminInventory } from './inventory.js';
+import { AdminEventReconciliation } from './inventory.js';
 
 const statusSchema = z.enum(['UPCOMING', 'ACTIVE', 'CLOSED']);
 const formSchema = z.object({ name: z.string().trim().min(1).max(160), startsAt: z.string().min(1), location: z.string().trim().min(1).max(240), status: statusSchema }).strict();
@@ -63,25 +63,48 @@ export function AdminEvents() {
 
 function EventDetails({ event, driverNames, onBack, onEdit }: { event: z.infer<typeof pageSchema>['data'][number]; driverNames: Map<string, string>; onBack: () => void; onEdit: () => void }) {
   const { getToken } = useAuth();
-  const [tab, setTab] = useState<'activity' | 'stock'>('activity');
+  const [tab, setTab] = useState<'overview' | 'activity' | 'reconciliation'>('overview');
   const auditQuery = useQuery({
     queryKey: ['reports', 'event-audit', event.id, 'details'],
     queryFn: async () => apiRequest(`/reports/events/${event.id}/audit?limit=100`, tokenOrThrow(await getToken()), eventAuditResponseSchema)
   });
   const itemsQuery = useQuery({ queryKey: ['inventory', 'items', 'event-details'], queryFn: async () => apiRequest('/inventory/items?limit=100', tokenOrThrow(await getToken()), itemPageSchema) });
+  const outstandingQuery = useQuery({ queryKey: ['inventory', 'outstanding', event.id], queryFn: async () => apiRequest(`/inventory/events/${event.id}/outstanding`, tokenOrThrow(await getToken()), z.object({ data: z.array(z.object({ itemId: z.string(), locationId: z.string(), quantity: z.number().int() })) })) });
   const audit = auditQuery.data?.data;
   const names = new Map((itemsQuery.data?.data ?? []).map((item) => [item.id, item.name]));
+  const trips = audit?.stock.trips.data ?? [];
+  const correctedTrips = new Set(trips.flatMap((trip) => trip.correctsTripId ? [trip.correctsTripId] : []));
+  const itemTotals = new Map<string, { loaded: number; returned: number; damaged: number; reportedMissing: number; confirmedMissing: number; outstanding: number }>();
+  for (const trip of trips.filter((entry) => !correctedTrips.has(entry.id))) for (const line of trip.lines) {
+    const total = itemTotals.get(line.itemId) ?? { loaded: 0, returned: 0, damaged: 0, reportedMissing: 0, confirmedMissing: 0, outstanding: 0 };
+    if (trip.operation === 'LOAD') total.loaded += line.quantity;
+    else { total.returned += line.quantity; total.damaged += line.damagedQuantity; total.reportedMissing += line.missingQuantity; }
+    itemTotals.set(line.itemId, total);
+  }
+  for (const line of audit?.stock.reconciliation?.lines ?? []) {
+    const total = itemTotals.get(line.itemId) ?? { loaded: 0, returned: 0, damaged: 0, reportedMissing: 0, confirmedMissing: 0, outstanding: 0 };
+    total.damaged += line.damagedQuantity;
+    total.confirmedMissing += line.missingQuantity;
+    itemTotals.set(line.itemId, total);
+  }
+  for (const line of outstandingQuery.data?.data ?? []) {
+    const total = itemTotals.get(line.itemId) ?? { loaded: 0, returned: 0, damaged: 0, reportedMissing: 0, confirmedMissing: 0, outstanding: 0 };
+    total.outstanding += line.quantity;
+    itemTotals.set(line.itemId, total);
+  }
   return <div className="dashboard-grid event-detail-page">
     <section className="event-detail-hero"><button type="button" className="driver-back-link" onClick={onBack}>← All events</button><div className="event-detail-title"><div><span className={`status-badge ${event.status.toLowerCase()}`}>{labels[event.status]}</span><h1>{event.name}</h1><p className="muted">{dateTime(event.startsAt)} · {event.location}</p></div><button className="button button-secondary" type="button" onClick={onEdit}>Edit event</button></div><p className="event-detail-drivers">Assigned drivers: {event.assignedDriverClerkUserIds.length ? event.assignedDriverClerkUserIds.map((id) => driverNames.get(id) ?? id).join(', ') : 'None'}</p></section>
-    <nav className="event-detail-tabs" aria-label="Event details sections"><button type="button" className={tab === 'activity' ? 'selected' : ''} onClick={() => setTab('activity')}>Overview &amp; history</button><button type="button" className={tab === 'stock' ? 'selected' : ''} onClick={() => setTab('stock')}>Stock operations</button></nav>
-    {tab === 'activity' && <>
-      <section className="metric-grid event-detail-metrics"><Metric label="Stock trips" value={String(audit?.stock.trips.data.length ?? 0)} detail="Recent loads and returns" /><Metric label="Stock movements" value={String(audit?.stock.movements.data.length ?? 0)} detail="Recorded stock changes" /><Metric label="Reconciliation" value={audit?.stock.reconciliation ? 'Finalized' : 'Open'} detail={audit?.stock.reconciliation ? dateTime(audit.stock.reconciliation.createdAt) : 'Waiting for admin closeout'} /></section>
-      <section className="panel"><div className="panel-heading"><div><p className="eyebrow">EVENT ACTIVITY</p><h2>Stock trip history</h2><p className="muted">Loads, returns, damage, reported missing items, and corrections.</p></div></div>
-        {auditQuery.isPending ? <p className="muted">Loading event history…</p> : auditQuery.isError ? <p className="error-message" role="alert">{auditQuery.error.message}</p> : !audit?.stock.trips.data.length ? <p className="muted">No trips recorded for this event yet.</p> : <div className="driver-history-list">{[...audit.stock.trips.data].reverse().map((trip) => <article className="driver-history-card" key={trip.id}><span className={`driver-history-icon ${trip.operation.toLowerCase()}`}>{trip.operation === 'LOAD' ? '↑' : '↓'}</span><div className="driver-history-content"><div className="driver-history-heading"><div><strong>{trip.operation === 'LOAD' ? 'Loaded items' : 'Returned items'}</strong>{trip.correctsTripId && <span className="driver-correction-tag">Correction</span>}</div><time>{dateTime(trip.createdAt)}</time></div><ul>{trip.lines.map((line) => <li key={line.itemId}><span>{names.get(line.itemId) ?? line.itemId}</span><strong>{trip.operation === 'LOAD' ? `${line.quantity} loaded` : `${line.quantity} returned`}</strong>{line.damagedQuantity > 0 && <small>{line.damagedQuantity} damaged</small>}{line.missingQuantity > 0 && <small>{line.missingQuantity} reported missing</small>}</li>)}</ul>{trip.correctionReason && <p className="driver-history-reason">Correction reason: {trip.correctionReason}</p>}</div></article>)}</div>}
+    <nav className="event-detail-tabs" aria-label="Event details sections"><button type="button" className={tab === 'overview' ? 'selected' : ''} onClick={() => setTab('overview')}>Overview</button><button type="button" className={tab === 'activity' ? 'selected' : ''} onClick={() => setTab('activity')}>Driver activity</button><button type="button" className={tab === 'reconciliation' ? 'selected' : ''} onClick={() => setTab('reconciliation')}>Reconciliation</button></nav>
+    {tab === 'overview' && <>
+      <section className="metric-grid event-detail-metrics"><Metric label="Items loaded" value={String([...itemTotals.values()].reduce((sum, total) => sum + total.loaded, 0))} detail="Units sent out with drivers" /><Metric label="Items outstanding" value={outstandingQuery.isError ? '—' : String((outstandingQuery.data?.data ?? []).reduce((sum, line) => sum + line.quantity, 0))} detail="Still to be returned or reconciled" /><Metric label="Closeout" value={audit?.stock.reconciliation ? 'Finalized' : 'Open'} detail={audit?.stock.reconciliation ? dateTime(audit.stock.reconciliation.createdAt) : 'Review after driver returns'} /></section>
+      <section className="panel"><div className="panel-heading"><div><p className="eyebrow">EVENT STOCK SUMMARY</p><h2>Items used for this event</h2><p className="muted">Totals update as drivers record loads and returns.</p></div></div>
+        {auditQuery.isPending || outstandingQuery.isPending ? <p className="muted">Loading event stock…</p> : auditQuery.isError ? <p className="error-message" role="alert">{auditQuery.error.message}</p> : itemTotals.size === 0 ? <p className="muted">No items have been recorded for this event yet.</p> : <div className="inventory-table-wrap"><table className="inventory-table"><thead><tr><th>Item</th><th>Loaded</th><th>Returned</th><th>Damaged</th><th>Reported missing</th><th>Confirmed missing</th><th>Outstanding</th></tr></thead><tbody>{[...itemTotals].map(([itemId, total]) => <tr key={itemId}><th scope="row">{names.get(itemId) ?? itemId}</th><td>{total.loaded}</td><td>{total.returned}</td><td>{total.damaged}</td><td>{total.reportedMissing}</td><td>{total.confirmedMissing}</td><td>{total.outstanding}</td></tr>)}</tbody></table></div>}
       </section>
-      <section className="panel"><div className="panel-heading"><div><p className="eyebrow">CLOSEOUT</p><h2>Reconciliation</h2></div></div>{audit?.stock.reconciliation ? <p className="success-message">Finalized on {dateTime(audit.stock.reconciliation.createdAt)} · {audit.stock.reconciliation.lines.length} item/location allocations.</p> : <p className="muted">Not finalized. Open Stock operations when returns are complete.</p>}</section>
     </>}
-    {tab === 'stock' && <AdminInventory key={event.id} events={[event]} initialEventId={event.id} />}
+    {tab === 'activity' && <section className="panel"><div className="panel-heading"><div><p className="eyebrow">DRIVER ACTIVITY</p><h2>Loads and returns</h2><p className="muted">Driver updates and corrections recorded for this event.</p></div></div>
+      {auditQuery.isPending ? <p className="muted">Loading event history…</p> : auditQuery.isError ? <p className="error-message" role="alert">{auditQuery.error.message}</p> : !trips.length ? <p className="muted">No trips recorded for this event yet.</p> : <div className="driver-history-list">{[...trips].reverse().map((trip) => <article className="driver-history-card" key={trip.id}><span className={`driver-history-icon ${trip.operation.toLowerCase()}`}>{trip.operation === 'LOAD' ? '↑' : '↓'}</span><div className="driver-history-content"><div className="driver-history-heading"><div><strong>{trip.operation === 'LOAD' ? 'Loaded items' : 'Returned items'}</strong>{trip.correctsTripId && <span className="driver-correction-tag">Correction</span>}</div><time>{dateTime(trip.createdAt)}</time></div><ul>{trip.lines.map((line) => <li key={line.itemId}><span>{names.get(line.itemId) ?? line.itemId}</span><strong>{trip.operation === 'LOAD' ? `${line.quantity} loaded` : `${line.quantity} returned`}</strong>{line.damagedQuantity > 0 && <small>{line.damagedQuantity} damaged</small>}{line.missingQuantity > 0 && <small>{line.missingQuantity} reported missing</small>}</li>)}</ul>{trip.correctionReason && <p className="driver-history-reason">Correction reason: {trip.correctionReason}</p>}</div></article>)}</div>}
+    </section>}
+    {tab === 'reconciliation' && <AdminEventReconciliation key={event.id} eventId={event.id} finalized={Boolean(audit?.stock.reconciliation)} />}
   </div>;
 }
 

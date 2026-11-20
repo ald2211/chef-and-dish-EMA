@@ -322,19 +322,13 @@ export class MongooseStockUnitOfWork implements StockUnitOfWork {
               const eventObjectId = new Types.ObjectId(eventId);
               const itemObjectId = new Types.ObjectId(itemId);
               const locationObjectId = new Types.ObjectId(locationId);
-              const reservation = await EventReservationModel.findOneAndUpdate(
-                { eventId: eventObjectId, itemId: itemObjectId, locationId: locationObjectId, quantity: { $gte: quantity } },
-                { $inc: { quantity: -quantity } },
-                { new: true, runValidators: true, session }
-              ).lean<OutstandingRow>().exec();
-              if (!reservation) throw new AppError(422, 'INSUFFICIENT_EVENT_RESERVATION', 'The load exceeds this event’s reserved quantity.');
               const balanceRow = await StockBalanceModel.findOneAndUpdate(
                 {
                   itemId: itemObjectId,
                   locationId: locationObjectId,
-                  reserved: { $gte: quantity }
+                  available: { $gte: quantity }
                 },
-                { $inc: { reserved: -quantity, outOnEvent: quantity } },
+                { $inc: { available: -quantity, outOnEvent: quantity } },
                 { new: true, runValidators: true, session }
               )
                 .lean<BalanceRow>()
@@ -342,8 +336,8 @@ export class MongooseStockUnitOfWork implements StockUnitOfWork {
               if (!balanceRow) {
                 throw new AppError(
                   422,
-                  'INSUFFICIENT_EVENT_RESERVATION',
-                  'The load exceeds this event’s reserved quantity.'
+                  'INSUFFICIENT_AVAILABLE_STOCK',
+                  'The load exceeds available stock at this location.'
                 );
               }
               const outstandingRow = await EventOutstandingModel.findOneAndUpdate(
@@ -370,7 +364,8 @@ export class MongooseStockUnitOfWork implements StockUnitOfWork {
               return {
                 balance: toBalance(balanceRow),
                 outstandingBefore: outstandingRow.quantity - quantity,
-                outstandingAfter: outstandingRow.quantity
+                outstandingAfter: outstandingRow.quantity,
+                availableUsed: quantity
               };
             },
             unloadFromEvent: async (eventId, itemId, locationId, quantity, damagedQuantity, missingQuantity) => {
@@ -418,8 +413,8 @@ export class MongooseStockUnitOfWork implements StockUnitOfWork {
                 outstandingAfter: outstandingRow.quantity
               };
             },
-            reverseLoadForEvent: async (eventId, itemId, locationId, quantity) => {
-              const eventObjectId = new Types.ObjectId(eventId);
+            reverseLoadForEvent: async (_eventId, itemId, locationId, quantity) => {
+              const eventObjectId = new Types.ObjectId(_eventId);
               const itemObjectId = new Types.ObjectId(itemId);
               const locationObjectId = new Types.ObjectId(locationId);
               const outstandingRow = await EventOutstandingModel.findOneAndUpdate(
@@ -430,15 +425,10 @@ export class MongooseStockUnitOfWork implements StockUnitOfWork {
               if (!outstandingRow) throw new AppError(409, 'TRIP_STOCK_CHANGED', 'This trip can no longer be corrected because its outstanding quantity changed.');
               const balanceRow = await StockBalanceModel.findOneAndUpdate(
                 { itemId: itemObjectId, locationId: locationObjectId, outOnEvent: { $gte: quantity } },
-                { $inc: { reserved: quantity, outOnEvent: -quantity } },
+                { $inc: { available: quantity, outOnEvent: -quantity } },
                 { new: true, runValidators: true, session }
               ).lean<BalanceRow>().exec();
               if (!balanceRow) throw new AppError(409, 'TRIP_STOCK_CHANGED', 'This trip can no longer be corrected because its stock balance changed.');
-              await EventReservationModel.findOneAndUpdate(
-                { eventId: eventObjectId, itemId: itemObjectId, locationId: locationObjectId },
-                { $inc: { quantity }, $setOnInsert: { eventId: eventObjectId, itemId: itemObjectId, locationId: locationObjectId } },
-                { upsert: true, new: true, runValidators: true, session }
-              ).exec();
               return { balance: toBalance(balanceRow), outstandingBefore: outstandingRow.quantity + quantity, outstandingAfter: outstandingRow.quantity };
             },
             reverseUnloadForEvent: async (eventId, itemId, locationId, quantity, damagedQuantity) => {
