@@ -71,6 +71,16 @@ workforceRouter.post('/', async (request, response) => {
   response.status(201).json({ data: worker });
 });
 
+workforceRouter.get('/events/:eventId/ledger', async (request, response) => {
+  const actor = await authenticatedUser(request);
+  requireAdmin(actor);
+  const eventId = objectIdSchema.parse(request.params.eventId);
+  if (!(await events.findAccessibleById(eventId, 'ADMIN', actor.clerkUserId))) throw new AppError(404, 'EVENT_NOT_FOUND', 'Event not found.');
+  const query = paginationSchema.parse(request.query);
+  const page = await ledger.listForEvent(eventId, query.limit, query.after);
+  response.status(200).json({ data: page.entries, pagination: { nextCursor: page.nextCursor } });
+});
+
 workforceRouter.get('/:workerId/ledger', async (request, response) => {
   const actor = await authenticatedUser(request);
   requireAdmin(actor);

@@ -17,6 +17,12 @@ export interface NewInvoiceCreditNote {
   recordedByClerkUserId: string;
 }
 
+export interface InvoiceListFilter {
+  customerId?: string;
+  eventId?: string;
+  balance?: 'PENDING' | 'SETTLED' | 'DRAFT';
+}
+
 export interface InvoiceRepository {
   createDraft(invoice: NewInvoice): Promise<Invoice>;
   updateDraft(id: string, invoice: NewInvoice, actorClerkUserId: string, expectedUpdatedAt?: string): Promise<Invoice>;
@@ -29,7 +35,7 @@ export interface InvoiceRepository {
   recordCreditNote(creditNote: NewInvoiceCreditNote): Promise<{ creditNote: InvoiceCreditNote; invoice: Invoice }>;
   listCreditNotes(invoiceId: string, limit: number, after?: string): Promise<CreditNotePage>;
   listPayments(invoiceId: string, limit: number, after?: string): Promise<PaymentPage>;
-  listAll(limit: number, after?: string): Promise<InvoicePage>;
+  listAll(limit: number, after?: string, filter?: InvoiceListFilter): Promise<InvoicePage>;
   listPaymentsForEvent(eventId: string, limit: number, after?: string): Promise<PaymentPage>;
   listForEvent(eventId: string, limit: number, after?: string): Promise<InvoicePage>;
   getFinancialSummary(): Promise<InvoiceFinancialSummary>;

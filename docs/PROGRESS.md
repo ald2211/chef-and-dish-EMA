@@ -263,6 +263,36 @@ Immediate next slice: continue Phase 20 with isolated API persistence and browse
 
 - Production hosting, production Clerk domain/settings, CSP finalization against production origins, backups/restore exercises, production alerts, and release/deploy procedures remain in `docs/DEPLOYMENT.md` and are intentionally deferred.
 
+## Event closeout follow-up (2026-11-22)
+
+- Reconciliation surfaces driver-reported damaged units separately from admin-approved damage.
+- Outstanding allocation fields suggest driver-reported damaged and missing counts, show a live per-line remaining count, and block finalization until each line's damaged and missing quantities equal outstanding stock.
+- The Close event action is clearly gated on finalized reconciliation, with a message in the event header and an explanation when event closeout status cannot be verified.
+- Verification: web typecheck, web lint, web production build, `git diff --check`, and the full test suite passed (19 API tests; web has no test files). Build reports the existing large-bundle warning and a Zod comment annotation warning.
+
+## Admin approval for driver-reported damage (2026-11-22)
+
+- Driver UNLOAD damage is now a pending report: intact returns increase available stock, while reported-damaged units remain outstanding until admin reconciliation. Per-event pending damaged/missing counters prevent repeated reports from claiming the same outstanding units.
+- Reconciliation pre-fills driver damage/missing reports as review suggestions. Admin finalization moves approved damaged and missing quantities from out-on-event into their respective stock states; reports alone do not update those balances.
+- Corrections reverse/reapply pending reports without changing damaged stock. Legacy trips retain their prior approved-damage reversal behavior.
+- Existing trip and balance data is not rewritten. New unloads are marked pending; legacy unloads without that marker are treated as already approved to preserve their existing balance accounting and correction behavior.
+- Verification: API/web typecheck and lint, all 19 API tests, web production build, OpenAPI validation, and `git diff --check` passed. Build reports the existing large-bundle and dependency-comment warnings; web currently has no test files.
+
+## Event workforce and printable invoices (2026-11-23)
+
+- Event details can now record event-linked earnings, additions, advances, worker payments, and proposed deductions. Event history can be filtered by worker and transaction kind.
+- Workforce offers All, Pending payable, and Settled worker filters. Pending payable remains the ledger total of earnings and additions less advances, payments, and approved deductions.
+- Invoice register supports server-side customer, event, and balance filters (pending, settled, and drafts); the OpenAPI query contract is updated.
+- Added a print-ready A4 invoice sheet for issued invoices, including customer/event details, itemized totals, tax, recorded payments, credits, and balance due. The browser print dialog can save it as PDF.
+- Event-linked payments remain entries in the worker-wide ledger; recording them from an event page adds event attribution without splitting or recalculating the worker's payable balance.
+- Verification: API and web typecheck, API and web lint, OpenAPI validation, and `git diff --check` passed. No tests run.
+
+## Event detail driver and invoice access (2026-11-23)
+
+- Added a Drivers tab in event details to search available driver accounts, assign one, and review current assignments. Closed events remain read-only; successful assignments update the open event immediately.
+- Added an Invoices tab listing invoices linked to that event, with print/save-PDF for issued invoices and a clear status for drafts.
+- Reuses existing assignment API and invoice print layout. Verification: web typecheck, lint, and `git diff --check` passed. No tests run.
+
 ## Warehouse selection for unload trips (2026-11-26)
 
 - Drivers select a return warehouse for each unload trip. The selector defaults to the original load warehouse, and trip history shows both warehouses.

@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { useAuth } from '@clerk/react';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
@@ -91,6 +91,9 @@ export function AdminBilling({ events }: { events: EventSummary[] }) {
   const [draftFeedback, setDraftFeedback] = useState<string | null>(null);
   const [draftError, setDraftError] = useState<string | null>(null);
   const [editingInvoiceId, setEditingInvoiceId] = useState<string | null>(null);
+  const [invoiceCustomerFilter, setInvoiceCustomerFilter] = useState('');
+  const [invoiceEventFilter, setInvoiceEventFilter] = useState('');
+  const [invoiceBalanceFilter, setInvoiceBalanceFilter] = useState('');
 
   const customersQuery = useInfiniteQuery({
     queryKey: ['customers'], initialPageParam: 'first',
@@ -101,10 +104,13 @@ export function AdminBilling({ events }: { events: EventSummary[] }) {
     }, getNextPageParam: (page) => page.pagination.nextCursor ?? undefined
   });
   const invoicesQuery = useInfiniteQuery({
-    queryKey: ['invoices'], initialPageParam: 'first',
+    queryKey: ['invoices', invoiceCustomerFilter, invoiceEventFilter, invoiceBalanceFilter], initialPageParam: 'first',
     queryFn: async ({ pageParam }) => {
       const params = new URLSearchParams({ limit: '50' });
       if (pageParam !== 'first') params.set('after', pageParam);
+      if (invoiceCustomerFilter) params.set('customerId', invoiceCustomerFilter);
+      if (invoiceEventFilter) params.set('eventId', invoiceEventFilter);
+      if (invoiceBalanceFilter) params.set('balance', invoiceBalanceFilter);
       return apiRequest(`/invoices?${params}`, requireToken(await getToken()), invoicePageSchema);
     }, getNextPageParam: (page) => page.pagination.nextCursor ?? undefined
   });
@@ -115,7 +121,8 @@ export function AdminBilling({ events }: { events: EventSummary[] }) {
 
   const customers = customersQuery.data?.pages.flatMap((page) => page.data) ?? [];
   const invoices = invoicesQuery.data?.pages.flatMap((page) => page.data) ?? [];
-  const customerNames = new Map(customers.map((customer) => [customer.id, customer.name]));
+  const customersById = new Map(customers.map((customer) => [customer.id, customer]));
+  const eventNames = new Map(events.map((event) => [event.id, event.name]));
   const previouslyBilledSources = new Set(invoices.flatMap((invoice) => invoice.lines.flatMap((line) => line.shortageSource ? [`${invoice.eventId}:${line.shortageSource.itemId}:${line.shortageSource.locationId}`] : [])));
   const missingLines = eventAuditQuery.data?.data.stock.reconciliation?.lines.filter((line) => line.missingQuantity > 0) ?? [];
 
@@ -257,18 +264,46 @@ export function AdminBilling({ events }: { events: EventSummary[] }) {
     </section>
 
     <section className="panel">
-      <div className="panel-heading"><div><p className="eyebrow">INVOICE REGISTER</p><h2>Invoices and payments</h2></div><button className="button button-secondary button-small" type="button" onClick={() => void queryClient.invalidateQueries({ queryKey: ['invoices'] })}>Refresh</button></div>
-      {invoicesQuery.isPending ? <p className="muted">Loading invoices...</p> : invoicesQuery.isError ? <p className="error-message">{invoicesQuery.error.message}</p> : invoices.length === 0 ? <p className="muted">No invoices yet. Create a draft above.</p> : <div className="invoice-list">{invoices.map((invoice) => { const name = customerNames.get(invoice.customerId) ?? (recentCustomer?.id === invoice.customerId ? recentCustomer.name : invoice.customerId); return <InvoiceCard key={invoice.id} invoice={invoice} customerName={name} onEdit={() => startEditing(invoice, name)} />; })}</div>}
+      <div className="panel-heading"><div><p className="eyebrow">INVOICE REGISTER</p><h2>Invoices and payments</h2><p className="muted">Filter customer invoices, events, and unpaid balances.</p></div><button className="button button-secondary button-small" type="button" onClick={() => void queryClient.invalidateQueries({ queryKey: ['invoices'] })}>Refresh</button></div>
+      <div className="billing-filter-row"><label>Customer<select value={invoiceCustomerFilter} onChange={(event) => setInvoiceCustomerFilter(event.target.value)}><option value="">All customers</option>{customers.map((customer) => <option key={customer.id} value={customer.id}>{customer.name}</option>)}</select></label><label>Event<select value={invoiceEventFilter} onChange={(event) => setInvoiceEventFilter(event.target.value)}><option value="">All events</option>{events.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}</select></label><label>Balance<select value={invoiceBalanceFilter} onChange={(event) => setInvoiceBalanceFilter(event.target.value)}><option value="">All invoices</option><option value="PENDING">Pending payment</option><option value="SETTLED">Settled</option><option value="DRAFT">Draft</option></select></label></div>
+      {invoicesQuery.isPending ? <p className="muted">Loading invoices...</p> : invoicesQuery.isError ? <p className="error-message">{invoicesQuery.error.message}</p> : invoices.length === 0 ? <p className="muted">No invoices yet. Create a draft above.</p> : <div className="invoice-list">{invoices.map((invoice) => { const customer = customersById.get(invoice.customerId); const name = customer?.name ?? (recentCustomer?.id === invoice.customerId ? recentCustomer.name : invoice.customerId); const eventName = invoice.eventId ? eventNames.get(invoice.eventId) : undefined; return <InvoiceCard key={invoice.id} invoice={invoice} customerName={name} {...(customer ? { customerDetails: customer } : {})} {...(eventName ? { eventName } : {})} onEdit={() => startEditing(invoice, name)} />; })}</div>}
       {invoicesQuery.hasNextPage && <button className="text-button" type="button" disabled={invoicesQuery.isFetchingNextPage} onClick={() => void invoicesQuery.fetchNextPage()}>{invoicesQuery.isFetchingNextPage ? 'Loading...' : 'Load more invoices'}</button>}
     </section>
   </>;
+}
+
+export function AdminEventInvoices({ eventId, eventName }: { eventId: string; eventName: string }) {
+  const { getToken } = useAuth();
+  const invoicesQuery = useInfiniteQuery({
+    queryKey: ['invoices', 'event', eventId], initialPageParam: 'first',
+    queryFn: async ({ pageParam }) => {
+      const params = new URLSearchParams({ limit: '50', eventId });
+      if (pageParam !== 'first') params.set('after', pageParam);
+      return apiRequest(`/invoices?${params}`, requireToken(await getToken()), invoicePageSchema);
+    }, getNextPageParam: (page) => page.pagination.nextCursor ?? undefined
+  });
+  const customersQuery = useInfiniteQuery({
+    queryKey: ['customers'], initialPageParam: 'first',
+    queryFn: async ({ pageParam }) => {
+      const params = new URLSearchParams({ limit: '100' });
+      if (pageParam !== 'first') params.set('after', pageParam);
+      return apiRequest(`/customers?${params}`, requireToken(await getToken()), customerResponseSchema);
+    }, getNextPageParam: (page) => page.pagination.nextCursor ?? undefined
+  });
+  const invoices = invoicesQuery.data?.pages.flatMap((page) => page.data) ?? [];
+  const customers = new Map((customersQuery.data?.pages.flatMap((page) => page.data) ?? []).map((customer) => [customer.id, customer]));
+  return <section className="panel"><div className="panel-heading"><div><p className="eyebrow">EVENT BILLING</p><h2>Invoices for {eventName}</h2><p className="muted">Print an issued invoice or save it as a PDF.</p></div></div>
+    {invoicesQuery.isPending ? <p className="muted">Loading event invoices...</p> : invoicesQuery.isError ? <p className="error-message">{invoicesQuery.error.message}</p> : invoices.length === 0 ? <p className="muted">No invoices are linked to this event yet. Create an invoice in Billing and select this event.</p> : <div className="invoice-list">{invoices.map((invoice) => { const customer = customers.get(invoice.customerId); return <InvoiceCard key={invoice.id} invoice={invoice} customerName={customer?.name ?? 'Customer'} {...(customer ? { customerDetails: customer } : {})} eventName={eventName} eventOnly />; })}</div>}
+    {invoicesQuery.hasNextPage && <button className="text-button" type="button" disabled={invoicesQuery.isFetchingNextPage} onClick={() => void invoicesQuery.fetchNextPage()}>Load more event invoices</button>}
+    {customersQuery.isError && <p className="muted">Customer contact details could not be loaded for invoice previews.</p>}
+  </section>;
 }
 
 function itemsAndLocationsMore(hasMoreCustomers: boolean, loadMoreCustomers: () => void) {
   return hasMoreCustomers ? <button className="text-button" type="button" onClick={loadMoreCustomers}>Load more customers</button> : null;
 }
 
-function InvoiceCard({ invoice, customerName, onEdit }: { invoice: z.infer<typeof invoiceSchema>; customerName: string; onEdit: () => void }) {
+function InvoiceCard({ invoice, customerName, customerDetails, eventName, onEdit, eventOnly = false }: { invoice: z.infer<typeof invoiceSchema>; customerName: string; customerDetails?: z.infer<typeof customerResponseSchema>['data'][number]; eventName?: string; onEdit?: () => void; eventOnly?: boolean }) {
   const { getToken } = useAuth();
   const queryClient = useQueryClient();
   const [issueKey] = useState(newKey);
@@ -282,9 +317,16 @@ function InvoiceCard({ invoice, customerName, onEdit }: { invoice: z.infer<typeo
   const [reference, setReference] = useState('');
   const [feedback, setFeedback] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [printRequested, setPrintRequested] = useState(false);
+
+  useEffect(() => {
+    if (!printRequested) return;
+    const timer = window.setTimeout(() => { window.print(); setPrintRequested(false); }, 0);
+    return () => window.clearTimeout(timer);
+  }, [printRequested]);
 
   const paymentsQuery = useInfiniteQuery({
-    queryKey: ['invoices', invoice.id, 'payments'], enabled: invoice.status === 'ISSUED', initialPageParam: 'first',
+    queryKey: ['invoices', invoice.id, 'payments'], enabled: invoice.status === 'ISSUED' && !eventOnly, initialPageParam: 'first',
     queryFn: async ({ pageParam }) => {
       const params = new URLSearchParams({ limit: '50' });
       if (pageParam !== 'first') params.set('after', pageParam);
@@ -292,7 +334,7 @@ function InvoiceCard({ invoice, customerName, onEdit }: { invoice: z.infer<typeo
     }, getNextPageParam: (page) => page.pagination.nextCursor ?? undefined
   });
   const creditNotesQuery = useInfiniteQuery({
-    queryKey: ['invoices', invoice.id, 'credit-notes'], enabled: invoice.status === 'ISSUED', initialPageParam: 'first',
+    queryKey: ['invoices', invoice.id, 'credit-notes'], enabled: invoice.status === 'ISSUED' && !eventOnly, initialPageParam: 'first',
     queryFn: async ({ pageParam }) => {
       const params = new URLSearchParams({ limit: '50' });
       if (pageParam !== 'first') params.set('after', pageParam);
@@ -332,12 +374,18 @@ function InvoiceCard({ invoice, customerName, onEdit }: { invoice: z.infer<typeo
   });
 
   const payments = paymentsQuery.data?.pages.flatMap((page) => page.data) ?? [];
+  if (eventOnly) return <article className="invoice-card event-invoice-card">
+    <div className="invoice-card-header"><div><p className="eyebrow">{invoice.status === 'ISSUED' ? invoice.invoiceNumber ?? 'ISSUED' : 'DRAFT'}</p><h3>{customerName}</h3><p className="muted">{invoice.lines.length} line{invoice.lines.length === 1 ? '' : 's'} · {eventName}</p></div><div className="invoice-total"><strong>{money(invoice.totalMinor)}</strong><span>{invoice.status === 'DRAFT' ? 'Not issued' : `${invoice.paymentStatus.replace('_', ' ').toLowerCase()} · due ${money(invoice.dueMinor)}`}</span></div></div>
+    {invoice.status === 'ISSUED' ? <div className="invoice-card-tools"><button className="button button-secondary button-small" type="button" onClick={() => setPrintRequested(true)}>Print / save PDF</button></div> : <p className="muted">Issue this draft from Billing before downloading the invoice.</p>}
+    {invoice.status === 'ISSUED' && <InvoicePrintSheet invoice={invoice} customerName={customerName} {...(customerDetails ? { customerDetails } : {})} {...(eventName ? { eventName } : {})} />}
+  </article>;
   return <article className="invoice-card">
+    {invoice.status === 'ISSUED' && <div className="invoice-card-tools"><button className="button button-secondary button-small" type="button" onClick={() => setPrintRequested(true)}>Print / save PDF</button></div>}
     <div className="invoice-card-header"><div><p className="eyebrow">{invoice.status === 'DRAFT' ? 'DRAFT' : invoice.invoiceNumber ?? 'ISSUED'}</p><h3>{customerName}</h3><p className="muted">{invoice.lines.length} line{invoice.lines.length === 1 ? '' : 's'} · {invoice.eventId ? `Event ${invoice.eventId.slice(-6)}` : 'No linked event'}</p></div>
       <div className="invoice-total"><strong>{money(invoice.totalMinor)}</strong><span>{invoice.status === 'DRAFT' ? 'Not payable' : `${invoice.paymentStatus.replace('_', ' ').toLowerCase()} · due ${money(invoice.dueMinor)}`}</span>{invoice.creditedMinor > 0 && <small>Credits: {money(invoice.creditedMinor)}</small>}</div>
     </div>
     <div className="invoice-lines-summary">{invoice.lines.map((line, index) => <p key={`${invoice.id}-${index}`}>{line.description} <span>{line.quantity} × {money(line.unitRateMinor)}</span></p>)}</div>
-    {invoice.status === 'DRAFT' ? <div className="invoice-action-row"><button className="button button-secondary button-small" type="button" onClick={onEdit}>Edit draft</button><button className="button button-small" type="button" disabled={issueMutation.isPending} onClick={() => { setErrorMessage(null); issueMutation.mutate(); }}>{issueMutation.isPending ? 'Issuing...' : 'Issue invoice'}</button></div> : invoice.dueMinor > 0 && <form className="payment-form" onSubmit={(event) => { event.preventDefault(); setFeedback(null); setErrorMessage(null); paymentMutation.mutate(); }}>
+    {invoice.status === 'DRAFT' ? <div className="invoice-action-row"><button className="button button-secondary button-small" type="button" onClick={() => onEdit?.()}>Edit draft</button><button className="button button-small" type="button" disabled={issueMutation.isPending} onClick={() => { setErrorMessage(null); issueMutation.mutate(); }}>{issueMutation.isPending ? 'Issuing...' : 'Issue invoice'}</button></div> : invoice.dueMinor > 0 && <form className="payment-form" onSubmit={(event) => { event.preventDefault(); setFeedback(null); setErrorMessage(null); paymentMutation.mutate(); }}>
       <label>Payment (INR)<input type="number" min="0.01" step="0.01" value={paymentAmount} onChange={(event) => { setPaymentAmount(event.target.value); setPaymentKey(newKey()); }} required /></label>
       <label>Method<select value={paymentMethod} onChange={(event) => { setPaymentMethod(event.target.value); setPaymentKey(newKey()); }}><option value="UPI">UPI</option><option value="CASH">Cash</option><option value="BANK_TRANSFER">Bank transfer</option><option value="CARD">Card</option><option value="CHEQUE">Cheque</option></select></label>
       <label>Reference<input value={reference} maxLength={120} onChange={(event) => { setReference(event.target.value); setPaymentKey(newKey()); }} /></label>
@@ -357,5 +405,16 @@ function InvoiceCard({ invoice, customerName, onEdit }: { invoice: z.infer<typeo
     {creditNotesQuery.isError && <p className="error-message" role="status">{creditNotesQuery.error.message}</p>}
     {creditNoteMutation.isError && <p className="error-message" role="status">{creditNoteMutation.error.message}</p>}
     {creditNoteFeedback && <p className="success-message" role="status">{creditNoteFeedback}</p>}
+    {invoice.status === 'ISSUED' && <InvoicePrintSheet invoice={invoice} customerName={customerName} {...(customerDetails ? { customerDetails } : {})} {...(eventName ? { eventName } : {})} />}
   </article>;
+}
+
+function InvoicePrintSheet({ invoice, customerName, customerDetails, eventName }: { invoice: z.infer<typeof invoiceSchema>; customerName: string; customerDetails?: z.infer<typeof customerResponseSchema>['data'][number]; eventName?: string }) {
+  return <div className="invoice-print-sheet">
+    <header className="print-invoice-header"><div><p className="print-brand">CHEF &amp; DISH</p></div><div><h1>INVOICE</h1><strong>{invoice.invoiceNumber ?? 'Issued invoice'}</strong><p>Issued {new Date(invoice.issuedAt ?? invoice.createdAt).toLocaleDateString('en-IN')}</p></div></header>
+    <section className="print-invoice-parties"><div><h2>Bill to</h2><strong>{customerName}</strong>{customerDetails?.billingAddress && <p>{customerDetails.billingAddress}</p>}{customerDetails?.billingEmail && <p>{customerDetails.billingEmail}</p>}{customerDetails?.phone && <p>{customerDetails.phone}</p>}</div><div><h2>Event</h2><strong>{eventName ?? (invoice.eventId ? `Event ${invoice.eventId.slice(-6)}` : 'General invoice')}</strong></div></section>
+    <table className="print-invoice-lines"><thead><tr><th>Description</th><th>Qty</th><th>Rate</th><th>Discount</th><th>Amount</th></tr></thead><tbody>{invoice.lines.map((line, index) => <tr key={`${invoice.id}-print-${index}`}><td>{line.description}</td><td>{line.quantity}</td><td>{money(line.unitRateMinor)}</td><td>{money(line.discountMinor)}</td><td>{money(line.lineSubtotalMinor - line.discountMinor)}</td></tr>)}</tbody></table>
+    <section className="print-invoice-totals"><p><span>Subtotal</span><strong>{money(invoice.subtotalMinor)}</strong></p>{invoice.discountMinor > 0 && <p><span>Discount</span><strong>−{money(invoice.discountMinor)}</strong></p>}<p><span>Tax ({(invoice.taxRateBps / 100).toFixed(2)}%)</span><strong>{money(invoice.taxMinor)}</strong></p><p className="print-grand-total"><span>Total</span><strong>{money(invoice.totalMinor)}</strong></p><p><span>Paid</span><strong>{money(invoice.paidMinor)}</strong></p>{invoice.creditedMinor > 0 && <p><span>Credits</span><strong>{money(invoice.creditedMinor)}</strong></p>}<p className="print-due"><span>Balance due</span><strong>{money(invoice.dueMinor)}</strong></p></section>
+    <footer className="print-invoice-footer">Thank you for your business. Amounts are shown in INR.</footer>
+  </div>;
 }

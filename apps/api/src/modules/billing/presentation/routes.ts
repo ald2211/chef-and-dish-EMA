@@ -64,7 +64,10 @@ const creditNoteSchema = z.object({
 }).strict();
 const paymentListQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(50),
-  after: objectIdSchema.optional()
+  after: objectIdSchema.optional(),
+  customerId: objectIdSchema.optional(),
+  eventId: objectIdSchema.optional(),
+  balance: z.enum(['PENDING', 'SETTLED', 'DRAFT']).optional()
 }).strict();
 
 async function authenticatedUser(request: Request): Promise<IdentityUser> {
@@ -82,7 +85,11 @@ billingRouter.get('/', async (request, response) => {
   const actor = await authenticatedUser(request);
   requireAdmin(actor);
   const query = paymentListQuerySchema.parse(request.query);
-  const page = await invoices.listAll(query.limit, query.after);
+  const page = await invoices.listAll(query.limit, query.after, {
+    ...(query.customerId ? { customerId: query.customerId } : {}),
+    ...(query.eventId ? { eventId: query.eventId } : {}),
+    ...(query.balance ? { balance: query.balance } : {})
+  });
   response.status(200).json({ data: page.invoices, pagination: { nextCursor: page.nextCursor } });
 });
 

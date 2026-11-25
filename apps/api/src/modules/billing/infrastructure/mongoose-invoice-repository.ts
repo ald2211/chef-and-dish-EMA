@@ -3,7 +3,7 @@ import { AppError } from '../../../shared/errors/app-error.js';
 import { decimalToSafeInteger } from '../../../shared/numbers/decimal-to-safe-integer.js';
 import type { Invoice, InvoiceCreditNote, InvoiceFinancialSummary, InvoicePage, NewInvoice } from '../domain/invoice.js';
 import type { CreditNotePage, InvoicePayment, PaymentPage } from '../domain/invoice.js';
-import type { InvoiceRepository, NewInvoiceCreditNote, NewInvoicePayment } from '../application/invoice-repository.js';
+import type { InvoiceListFilter, InvoiceRepository, NewInvoiceCreditNote, NewInvoicePayment } from '../application/invoice-repository.js';
 import { CreditNoteSequenceModel, InvoiceCreditNoteModel, InvoiceModel, InvoicePaymentModel, InvoiceSequenceModel } from './invoice-model.js';
 
 interface InvoiceRow {
@@ -361,8 +361,15 @@ export class MongooseInvoiceRepository implements InvoiceRepository {
     return { payments, nextCursor: hasMore ? payments.at(-1)?.id ?? null : null };
   }
 
-  async listAll(limit: number, after?: string): Promise<InvoicePage> {
-    const filter = after ? { _id: { $gt: new Types.ObjectId(after) } } : {};
+  async listAll(limit: number, after?: string, options: InvoiceListFilter = {}): Promise<InvoicePage> {
+    const conditions: Record<string, unknown>[] = [];
+    if (after) conditions.push({ _id: { $gt: new Types.ObjectId(after) } });
+    if (options.customerId) conditions.push({ customerId: new Types.ObjectId(options.customerId) });
+    if (options.eventId) conditions.push({ eventId: new Types.ObjectId(options.eventId) });
+    if (options.balance === 'DRAFT') conditions.push({ status: 'DRAFT' });
+    if (options.balance === 'PENDING') conditions.push({ status: 'ISSUED', $expr: { $gt: [{ $subtract: ['$totalMinor', { $add: [{ $ifNull: ['$paidMinor', 0] }, { $ifNull: ['$creditedMinor', 0] }] }] }, 0] } });
+    if (options.balance === 'SETTLED') conditions.push({ status: 'ISSUED', $expr: { $eq: [{ $subtract: ['$totalMinor', { $add: [{ $ifNull: ['$paidMinor', 0] }, { $ifNull: ['$creditedMinor', 0] }] }] }, 0] } });
+    const filter = conditions.length ? { $and: conditions } : {};
     const rows = await InvoiceModel.find(filter).sort({ _id: 1 }).limit(limit + 1).lean<InvoiceRow[]>().exec();
     const hasMore = rows.length > limit;
     const invoices = rows.slice(0, limit).map(toInvoice);

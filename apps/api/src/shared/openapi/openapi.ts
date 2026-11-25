@@ -108,7 +108,10 @@ export const openApiDocument = {
     '/customers': {
       get: { summary: 'List customer records (admin only)', security: [{ bearerAuth: [] }], parameters: [
         { name: 'limit', in: 'query', required: false, schema: { type: 'integer', minimum: 1, maximum: 100, default: 50 } },
-        { name: 'after', in: 'query', required: false, schema: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' } }
+        { name: 'after', in: 'query', required: false, schema: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' } },
+        { name: 'customerId', in: 'query', required: false, schema: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' } },
+        { name: 'eventId', in: 'query', required: false, schema: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' } },
+        { name: 'balance', in: 'query', required: false, schema: { type: 'string', enum: ['PENDING', 'SETTLED', 'DRAFT'] } }
       ], responses: {
         '200': { description: 'Customer page', content: { 'application/json': { schema: { $ref: '#/components/schemas/CustomerPage' } } } },
         '400': { description: 'Invalid pagination query', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
@@ -246,6 +249,18 @@ export const openApiDocument = {
         '503': { description: 'Authentication is not configured', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
       } }
     },
+    '/workers/events/{eventId}/ledger': { get: { summary: 'List worker ledger entries for an event (admin only)', security: [{ bearerAuth: [] }], parameters: [
+      { name: 'eventId', in: 'path', required: true, schema: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' } },
+      { name: 'limit', in: 'query', required: false, schema: { type: 'integer', minimum: 1, maximum: 100, default: 50 } },
+      { name: 'after', in: 'query', required: false, schema: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' } }
+    ], responses: {
+      '200': { description: 'Event workforce ledger page', content: { 'application/json': { schema: { $ref: '#/components/schemas/WorkerLedgerPage' } } } },
+      '400': { description: 'Invalid event ID or pagination query', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+      '401': { description: 'Authentication is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+      '403': { description: 'Administrator access is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+      '404': { description: 'Event not found', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+      '503': { description: 'Authentication is not configured', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
+    } } },
     '/workers/{workerId}/ledger': {
       get: { summary: 'List a worker ledger (admin only)', security: [{ bearerAuth: [] }], parameters: [
         { name: 'workerId', in: 'path', required: true, schema: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' } },
