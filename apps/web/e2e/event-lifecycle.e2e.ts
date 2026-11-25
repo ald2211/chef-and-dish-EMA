@@ -9,6 +9,8 @@ const sku = `E2E-${runId}`;
 const itemName = `E2E Dinner Plate ${runId}`;
 const locationCode = `E2E-${runId}`;
 const locationName = `E2E Warehouse ${runId}`;
+const returnLocationCode = `E2E-RETURN-${runId}`;
+const returnLocationName = `E2E Return Warehouse ${runId}`;
 const eventName = `E2E Catering ${runId}`;
 
 test('admin and assigned driver complete an event stock lifecycle', async ({ page, browser }) => {
@@ -23,6 +25,10 @@ test('admin and assigned driver complete an event stock lifecycle', async ({ pag
   await page.getByLabel('Location code').fill(locationCode);
   await page.getByRole('button', { name: 'Add location' }).click();
   await expect(page.getByRole('status').filter({ hasText: 'Stock location added.' })).toBeVisible();
+  await page.getByLabel('Location name').fill(returnLocationName);
+  await page.getByLabel('Location code').fill(returnLocationCode);
+  await page.getByRole('button', { name: 'Add location' }).click();
+  await expect(page.getByText(returnLocationName, { exact: true })).toBeVisible();
   await page.getByRole('tab', { name: 'Stock management' }).click();
   await page.getByRole('tab', { name: 'Add item' }).click();
   await page.getByLabel('Item name').fill(itemName);
@@ -82,11 +88,23 @@ test('admin and assigned driver complete an event stock lifecycle', async ({ pag
 
     await driverPage.getByRole('button', { name: 'Unload return' }).click();
     await driverPage.getByLabel('Original load location').selectOption({ label: `${locationName} (${locationCode})` });
+    const returnWarehouse = driverPage.getByLabel('Return warehouse');
+    await expect(returnWarehouse).toHaveValue(await driverPage.getByLabel('Original load location').inputValue());
+    await returnWarehouse.selectOption({ label: `${returnLocationName} (${returnLocationCode})` });
     await driverPage.getByLabel('Item 1').selectOption({ label: `${sku} · ${itemName} (piece)` });
     await driverPage.getByLabel('Returned intact').fill('3');
     await driverPage.getByLabel('Reported missing').fill('1');
+    const unloadStatuses: number[] = [];
+    await driverPage.route('**/inventory/unload-trips', async (route) => {
+      if (route.request().method() !== 'POST') return route.continue();
+      const [first, second] = await Promise.all([route.fetch(), route.fetch()]);
+      unloadStatuses.push(first.status(), second.status());
+      await route.fulfill({ response: first.status() === 201 ? first : second });
+    });
     await driverPage.getByRole('button', { name: 'Record unload trip' }).click();
     await expect(driverPage.getByRole('status').filter({ hasText: 'UNLOAD trip recorded' })).toBeVisible();
+    expect(unloadStatuses.sort()).toEqual([200, 201]);
+    await expect(driverPage.getByText(`Loaded from ${locationName} · Returned to ${returnLocationName}`)).toBeVisible();
   } finally {
     await driverContext.close();
   }
@@ -129,4 +147,10 @@ test('admin and assigned driver complete an event stock lifecycle', async ({ pag
   await expect(stockRow.locator('td').nth(2)).toHaveText('4');
   await expect(stockRow.locator('td').nth(3)).toHaveText('4');
   await expect(stockRow.locator('td').nth(4)).toHaveText('0');
+  await stockRow.getByRole('button', { name: itemName }).click();
+  const originalBalance = page.getByRole('row').filter({ hasText: locationName });
+  const returnBalance = page.getByRole('row').filter({ hasText: returnLocationName });
+  await expect(originalBalance.locator('td').nth(1)).toHaveText('1');
+  await expect(originalBalance.locator('td').nth(3)).toHaveText('0');
+  await expect(returnBalance.locator('td').nth(1)).toHaveText('3');
 });

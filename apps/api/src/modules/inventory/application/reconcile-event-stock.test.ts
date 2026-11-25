@@ -126,6 +126,7 @@ describe('reconcileEventStock', () => {
     ]);
     expect(stock.movements).toHaveLength(2);
     expect(stock.movements.map((movement) => movement.outstandingAfter)).toEqual([0, 0]);
+    expect(stock.movements.map((movement) => movement.damagedDelta)).toEqual([2, 0]);
     expect(stock.movements.map((movement) => movement.missingDelta)).toEqual([3, 3]);
   });
 

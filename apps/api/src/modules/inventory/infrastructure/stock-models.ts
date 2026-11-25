@@ -44,8 +44,10 @@ interface StockTripDocument {
   idempotencyKey: string;
   eventId: Types.ObjectId;
   locationId: Types.ObjectId;
+  returnLocationId?: Types.ObjectId;
   actorClerkUserId: string;
   lines: StockTripLineDocument[];
+  damageApprovalStatus?: 'PENDING' | 'APPROVED';
   correctsTripId?: Types.ObjectId;
   correctionReason?: string;
   createdAt: Date;
@@ -56,6 +58,8 @@ interface EventOutstandingDocument {
   itemId: Types.ObjectId;
   locationId: Types.ObjectId;
   quantity: number;
+  reportedDamagedQuantity?: number;
+  reportedMissingQuantity?: number;
 }
 
 interface EventStockStateDocument {
@@ -147,6 +151,7 @@ const stockTripSchema = new Schema<StockTripDocument>(
     idempotencyKey: { type: String, required: true, immutable: true },
     eventId: { type: Schema.Types.ObjectId, required: true, immutable: true },
     locationId: { type: Schema.Types.ObjectId, required: true, immutable: true },
+    returnLocationId: { type: Schema.Types.ObjectId, immutable: true },
     actorClerkUserId: { type: String, required: true, immutable: true },
     lines: {
       type: [
@@ -160,6 +165,7 @@ const stockTripSchema = new Schema<StockTripDocument>(
       required: true,
       immutable: true
     },
+    damageApprovalStatus: { type: String, enum: ['PENDING', 'APPROVED'], immutable: true },
     correctsTripId: { type: Schema.Types.ObjectId, immutable: true },
     correctionReason: { type: String, immutable: true, maxlength: 240 },
     createdAt: { type: Date, required: true, immutable: true }
@@ -175,7 +181,9 @@ const eventOutstandingSchema = new Schema<EventOutstandingDocument>(
     eventId: { type: Schema.Types.ObjectId, required: true, immutable: true },
     itemId: { type: Schema.Types.ObjectId, required: true, immutable: true },
     locationId: { type: Schema.Types.ObjectId, required: true, immutable: true },
-    quantity: { type: Number, required: true, min: 0, default: 0, validate: Number.isSafeInteger }
+    quantity: { type: Number, required: true, min: 0, default: 0, validate: Number.isSafeInteger },
+    reportedDamagedQuantity: { type: Number, required: true, min: 0, default: 0, validate: Number.isSafeInteger },
+    reportedMissingQuantity: { type: Number, required: true, min: 0, default: 0, validate: Number.isSafeInteger }
   },
   { timestamps: true, versionKey: false }
 );

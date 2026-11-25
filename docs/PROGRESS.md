@@ -262,3 +262,11 @@ Immediate next slice: continue Phase 20 with isolated API persistence and browse
 ### Deferred separately
 
 - Production hosting, production Clerk domain/settings, CSP finalization against production origins, backups/restore exercises, production alerts, and release/deploy procedures remain in `docs/DEPLOYMENT.md` and are intentionally deferred.
+
+## Warehouse selection for unload trips (2026-11-26)
+
+- Drivers select a return warehouse for each unload trip. The selector defaults to the original load warehouse, and trip history shows both warehouses.
+- Intact returns reduce outstanding stock at the original warehouse and add available stock at the selected warehouse in the same transaction. Corrections reverse and reapply both balances. Damage and missing reports remain subject to admin reconciliation.
+- OpenAPI documents the optional return warehouse field. Older requests and trips use the original warehouse by default, so no data migration is required.
+- Added application tests for cross-warehouse returns, corrections, idempotency, and invalid destinations. Extended the Playwright journey to verify concurrent submission and both warehouse balances. Browser execution requires the isolated Atlas and Clerk settings in `.env.e2e`, which is absent in this workspace.
+- Verification passed for workspace typecheck, lint, and build, 20 API source tests, OpenAPI validation, and Playwright TypeScript and lint checks. The build reports the existing dependency annotation and bundle size warnings.

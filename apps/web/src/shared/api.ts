@@ -102,12 +102,24 @@ export const stockMovementPageSchema = z.object({
   pagination: paginationSchema
 });
 
-export const tripResponseSchema = z.object({
-  data: z.object({ id: z.string(), eventId: z.string(), locationId: z.string(), actorClerkUserId: z.string(), operation: z.enum(['LOAD', 'UNLOAD']), createdAt: z.string(), correctsTripId: z.string().optional(), correctionReason: z.string().optional(), lines: z.array(z.object({ itemId: z.string(), quantity: z.number(), damagedQuantity: z.number().default(0), missingQuantity: z.number().default(0) })) })
+const tripSchema = z.object({
+  id: z.string(),
+  eventId: z.string(),
+  locationId: z.string(),
+  returnLocationId: z.string().optional(),
+  actorClerkUserId: z.string(),
+  operation: z.enum(['LOAD', 'UNLOAD']),
+  damageApprovalStatus: z.enum(['PENDING', 'APPROVED']).optional(),
+  createdAt: z.string(),
+  correctsTripId: z.string().optional(),
+  correctionReason: z.string().optional(),
+  lines: z.array(z.object({ itemId: z.string(), quantity: z.number(), damagedQuantity: z.number().default(0), missingQuantity: z.number().default(0) }))
 });
 
+export const tripResponseSchema = z.object({ data: tripSchema });
+
 export const tripPageSchema = z.object({
-  data: z.array(z.object({ id: z.string(), eventId: z.string(), locationId: z.string(), actorClerkUserId: z.string(), operation: z.enum(['LOAD', 'UNLOAD']), createdAt: z.string(), correctsTripId: z.string().optional(), correctionReason: z.string().optional(), lines: z.array(z.object({ itemId: z.string(), quantity: z.number(), damagedQuantity: z.number().default(0), missingQuantity: z.number().default(0) })) })),
+  data: z.array(tripSchema),
   pagination: paginationSchema
 });
 
@@ -119,10 +131,7 @@ export const eventAuditResponseSchema = z.object({
   data: z.object({
     event: eventSchema,
     stock: z.object({
-      trips: z.object({
-        data: z.array(z.object({ id: z.string(), operation: z.enum(['LOAD', 'UNLOAD']), eventId: z.string(), locationId: z.string(), actorClerkUserId: z.string(), createdAt: z.string(), correctsTripId: z.string().optional(), correctionReason: z.string().optional(), lines: z.array(z.object({ itemId: z.string(), quantity: z.number(), damagedQuantity: z.number().default(0), missingQuantity: z.number().default(0) })) })),
-        pagination: paginationSchema
-      }),
+      trips: tripPageSchema,
       movements: z.object({
         data: z.array(z.object({ id: z.string(), operation: z.string(), itemId: z.string(), locationId: z.string(), quantityDelta: z.number(), reservedDelta: z.number().optional(), outOnEventDelta: z.number().optional(), reason: z.string(), damagedDelta: z.number().optional(), missingDelta: z.number().optional(), createdAt: z.string() })),
         pagination: paginationSchema

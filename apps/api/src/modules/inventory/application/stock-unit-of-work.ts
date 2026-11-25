@@ -34,10 +34,11 @@ export interface StockTransaction {
     locationId: string,
     quantity: number,
     damagedQuantity: number,
-    missingQuantity: number
+    missingQuantity: number,
+    returnLocationId?: string
   ): Promise<{ balance: StockBalance; outstandingBefore: number; outstandingAfter: number }>;
   reverseLoadForEvent(eventId: string, itemId: string, locationId: string, quantity: number): Promise<{ balance: StockBalance; outstandingBefore: number; outstandingAfter: number }>;
-  reverseUnloadForEvent(eventId: string, itemId: string, locationId: string, quantity: number, damagedQuantity: number): Promise<{ balance: StockBalance; outstandingBefore: number; outstandingAfter: number }>;
+  reverseUnloadForEvent(eventId: string, itemId: string, locationId: string, quantity: number, damagedQuantity: number, missingQuantity: number, damagePending: boolean, returnLocationId?: string): Promise<{ balance: StockBalance; outstandingBefore: number; outstandingAfter: number }>;
   findLatestTripForEvent(eventId: string): Promise<StockTrip | null>;
   beginEventReconciliation(eventId: string): Promise<boolean>;
   listOutstanding(eventId: string): Promise<OutstandingStock[]>;

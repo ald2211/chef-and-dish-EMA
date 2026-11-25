@@ -5,7 +5,7 @@ import type {
   StockUnloadRequest,
   StockUnloadTrip
 } from '../domain/stock.js';
-import { IdempotencyRaceError, type StockUnitOfWork } from './stock-unit-of-work.js';
+import { IdempotencyRaceError, type StockTransaction, type StockUnitOfWork } from './stock-unit-of-work.js';
 
 export interface UnloadTripResult {
   trip: StockUnloadTrip;
@@ -16,6 +16,7 @@ function sameRequest(trip: StockUnloadTrip, request: StockUnloadRequest): boolea
   return (
     trip.eventId === request.eventId &&
     trip.locationId === request.locationId &&
+    (trip.returnLocationId ?? trip.locationId) === (request.returnLocationId ?? request.locationId) &&
     trip.actorClerkUserId === request.actorClerkUserId &&
     trip.lines.length === request.lines.length &&
     trip.lines.every((line, index) => {
@@ -50,6 +51,31 @@ function returnExisting(tripRecord: StockTrip, request: StockUnloadRequest): Sto
   return trip;
 }
 
+export async function recordUnloadMovement(
+  transaction: StockTransaction,
+  movement: Omit<StockMovement, 'id' | 'createdAt'>,
+  returnLocationId: string | undefined,
+  returnedDelta: number
+): Promise<void> {
+  if (returnLocationId && returnLocationId !== movement.locationId && returnedDelta !== 0) {
+    const destination = await transaction.adjustAvailable(movement.itemId, returnLocationId, returnedDelta);
+    await transaction.insertMovement({
+      operation: movement.operation,
+      idempotencyKey: `${movement.idempotencyKey}:return`,
+      itemId: movement.itemId,
+      locationId: returnLocationId,
+      quantityDelta: returnedDelta,
+      reason: movement.reason,
+      actorClerkUserId: movement.actorClerkUserId,
+      ...(movement.eventId ? { eventId: movement.eventId } : {}),
+      ...(movement.tripId ? { tripId: movement.tripId } : {}),
+      availableBefore: destination.available - returnedDelta,
+      availableAfter: destination.available
+    });
+  }
+  await transaction.insertMovement(movement);
+}
+
 export async function recordUnloadTrip(
   request: StockUnloadRequest,
   unitOfWork: StockUnitOfWork
@@ -69,13 +95,17 @@ export async function recordUnloadTrip(
       if (!(await transaction.locationExists(request.locationId))) {
         throw new AppError(404, 'LOCATION_NOT_FOUND', 'Stock location not found.');
       }
+      const returnLocationId = request.returnLocationId ?? request.locationId;
+      if (returnLocationId !== request.locationId && !(await transaction.locationExists(returnLocationId))) {
+        throw new AppError(404, 'LOCATION_NOT_FOUND', 'Return warehouse not found.');
+      }
       for (const line of request.lines) {
         if (!(await transaction.itemExists(line.itemId))) {
           throw new AppError(404, 'ITEM_NOT_FOUND', 'Inventory item not found.');
         }
       }
 
-      const trip = asUnloadTrip(await transaction.insertTrip({ ...request, operation: 'UNLOAD' }));
+      const trip = asUnloadTrip(await transaction.insertTrip({ ...request, operation: 'UNLOAD', damageApprovalStatus: 'PENDING' }));
       for (const [lineIndex, line] of request.lines.entries()) {
         const { balance, outstandingBefore, outstandingAfter } = await transaction.unloadFromEvent(
           request.eventId,
@@ -83,27 +113,28 @@ export async function recordUnloadTrip(
           request.locationId,
           line.quantity,
           line.damagedQuantity ?? 0,
-          line.missingQuantity ?? 0
+          line.missingQuantity ?? 0,
+          returnLocationId
         );
-        const stockOutQuantity = line.quantity + (line.damagedQuantity ?? 0);
+        const sourceAvailableDelta = returnLocationId === request.locationId ? line.quantity : 0;
         const movement: Omit<StockMovement, 'id' | 'createdAt'> = {
           operation: 'UNLOAD',
           idempotencyKey: `${request.idempotencyKey}:line:${lineIndex}`,
           itemId: line.itemId,
           locationId: request.locationId,
-          quantityDelta: line.quantity,
-          outOnEventDelta: -stockOutQuantity,
-          damagedDelta: line.damagedQuantity ?? 0,
+          quantityDelta: sourceAvailableDelta,
+          outOnEventDelta: -line.quantity,
+          damagedDelta: 0,
           reason: 'Driver event return',
           actorClerkUserId: request.actorClerkUserId,
-          availableBefore: balance.available - line.quantity,
+          availableBefore: balance.available - sourceAvailableDelta,
           availableAfter: balance.available,
           eventId: request.eventId,
           tripId: trip.id,
           outstandingBefore,
           outstandingAfter
         };
-        await transaction.insertMovement(movement);
+        await recordUnloadMovement(transaction, movement, returnLocationId, line.quantity);
       }
       return { trip, replayed: false };
     });

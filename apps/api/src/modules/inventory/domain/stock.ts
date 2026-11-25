@@ -48,8 +48,10 @@ export interface StockTrip {
   idempotencyKey: string;
   eventId: string;
   locationId: string;
+  returnLocationId?: string;
   actorClerkUserId: string;
   lines: StockTripLine[];
+  damageApprovalStatus?: 'PENDING' | 'APPROVED';
   correctsTripId?: string;
   correctionReason?: string;
   createdAt: string;
@@ -68,7 +70,7 @@ export interface StockTripRequest {
 }
 
 export type StockLoadRequest = Omit<StockTripRequest, 'operation'>;
-export type StockUnloadRequest = Omit<StockTripRequest, 'operation'>;
+export type StockUnloadRequest = StockLoadRequest & { returnLocationId?: string };
 
 export interface OutstandingStock {
   itemId: string;

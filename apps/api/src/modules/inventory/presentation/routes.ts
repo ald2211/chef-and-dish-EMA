@@ -131,7 +131,8 @@ const eventTripSchema = z
   .strict();
 const unloadTripSchema = z.object({
   eventId: z.string().regex(/^[0-9a-fA-F]{24}$/),
-  locationId: z.string().regex(/^[0-9a-fA-F]{24}$/),
+  locationId: z.string().regex(/^[0-9a-fA-F]{24}$/).transform((id) => id.toLowerCase()),
+  returnLocationId: z.string().regex(/^[0-9a-fA-F]{24}$/).transform((id) => id.toLowerCase()).optional(),
   lines: z.array(z.object({
     itemId: z.string().regex(/^[0-9a-fA-F]{24}$/),
     quantity: z.number().int().safe().nonnegative(),
@@ -271,7 +272,7 @@ inventoryRouter.post('/unload-trips', async (request, response) => {
   if (event.status !== 'ACTIVE') throw new AppError(409, 'EVENT_NOT_ACTIVE', 'Drivers can only record stock trips while the event is active.');
   const idempotencyKey = idempotencyKeySchema.parse(request.get('Idempotency-Key'));
   const result = await recordUnloadTrip(
-    { ...input, idempotencyKey, actorClerkUserId: actor.clerkUserId },
+    { ...input, returnLocationId: input.returnLocationId ?? input.locationId, idempotencyKey, actorClerkUserId: actor.clerkUserId },
     stockUnitOfWork
   );
   response.status(result.replayed ? 200 : 201).json({ data: result.trip });
