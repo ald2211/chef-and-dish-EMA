@@ -85,7 +85,7 @@ export function AdminDashboard({ section }: { section: AdminSection }) {
           const lines = trip.lines.map((line) => trip.operation === 'LOAD'
             ? `${itemNames.get(line.itemId) ?? line.itemId}: ${line.quantity} loaded`
             : `${itemNames.get(line.itemId) ?? line.itemId}: ${line.quantity} returned${line.damagedQuantity ? `, ${line.damagedQuantity} damaged` : ''}${line.missingQuantity ? `, ${line.missingQuantity} reported missing` : ''}`);
-          return `${trip.operation}${trip.correctsTripId ? ' correction' : ''} · ${lines.join('; ')} · by ${trip.actorClerkUserId}${trip.correctionReason ? ` · Reason: ${trip.correctionReason}` : ''} · ${dateTime(trip.createdAt)}`;
+          return `${trip.operation}${trip.correctsTripId ? ' correction' : ''} · ${lines.join('; ')} · by ${trip.actorDisplayName ?? 'Name unavailable'}${trip.correctionReason ? ` · Reason: ${trip.correctionReason}` : ''} · ${dateTime(trip.createdAt)}`;
         })} cursor={audit.stock.trips.pagination.nextCursor} onNext={(cursor) => setCursors((value) => ({ ...value, tripAfter: cursor }))} />
         <AuditSection title="Stock movements" entries={audit.stock.movements.data.map((movement) => `${movement.operation} · ${movement.quantityDelta} · ${movement.reason} · ${dateTime(movement.createdAt)}`)} cursor={audit.stock.movements.pagination.nextCursor} onNext={(cursor) => setCursors((value) => ({ ...value, movementAfter: cursor }))} />
         <AuditSection title="Invoices" entries={audit.invoices.data.map((invoice) => `${invoice.invoiceNumber ?? 'Draft'} · ${invoice.paymentStatus} · due ${money(invoice.dueMinor)}`)} cursor={audit.invoices.pagination.nextCursor} onNext={(cursor) => setCursors((value) => ({ ...value, invoiceAfter: cursor }))} />

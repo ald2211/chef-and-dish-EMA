@@ -18,6 +18,7 @@ import { recordUnloadTrip } from '../application/record-unload-trip.js';
 import { correctStockTrip } from '../application/correct-stock-trip.js';
 import { reconcileEventStock } from '../application/reconcile-event-stock.js';
 import { changeEventReservation } from '../application/change-event-reservation.js';
+import { nameStockTripActors } from '../application/name-stock-trip-actors.js';
 import type { StockUnitOfWork } from '../application/stock-unit-of-work.js';
 import { MongooseLocationRepository } from '../infrastructure/mongoose-location-repository.js';
 import { MongooseItemRepository } from '../infrastructure/mongoose-item-repository.js';
@@ -330,7 +331,7 @@ inventoryRouter.get('/events/:eventId/trips', async (request, response) => {
   await getEvent(eventId, actor.role, actor.clerkUserId, events);
   const query = z.object({ limit: z.coerce.number().int().min(1).max(100).default(50) }).strict().parse(request.query);
   const trips = await stockUnitOfWork.listLatestTripsForEvent(eventId, query.limit);
-  response.status(200).json({ data: trips });
+  response.status(200).json({ data: await nameStockTripActors(trips, users) });
 });
 
 inventoryRouter.post('/trips/:tripId/corrections', async (request, response) => {

@@ -8,6 +8,7 @@ describe('changeUserAccess', () => {
     const users: UserRepository = {
       findByClerkUserId: async () => null,
       findExistingClerkUserIds: async () => [],
+      findDisplayNames: async () => [],
       createInitialAdmin: async () => { throw new Error('Unexpected call'); },
       createDriverIfMissing: async () => { throw new Error('Unexpected call'); },
       listDrivers: async () => [],

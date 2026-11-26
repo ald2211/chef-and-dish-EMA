@@ -16,6 +16,17 @@ export class MongooseUserRepository implements UserRepository {
     return users.map((user) => user.clerkUserId);
   }
 
+  async findDisplayNames(clerkUserIds: string[]): Promise<Array<Pick<IdentityUser, 'clerkUserId' | 'displayName'>>> {
+    return UserModel.find({
+      clerkUserId: { $in: clerkUserIds },
+      displayName: { $type: 'string' },
+      $expr: { $ne: ['$displayName', { $ifNull: ['$emailAddress', ''] }] }
+    })
+      .select({ clerkUserId: 1, displayName: 1, _id: 0 })
+      .lean<Array<Pick<IdentityUser, 'clerkUserId' | 'displayName'>>>()
+      .exec();
+  }
+
   async createInitialAdmin(clerkUserId: string): Promise<IdentityUser> {
     const user = await UserModel.findOneAndUpdate(
       { clerkUserId },

@@ -1,9 +1,10 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { clerk } from '@clerk/testing/playwright';
 
-declare const process: { env: { CLERK_TEST_ADMIN_EMAIL?: string; CLERK_TEST_DRIVER_EMAIL?: string } };
+declare const process: { env: { CLERK_TEST_ADMIN_EMAIL?: string; CLERK_TEST_DRIVER_EMAIL?: string; CLERK_TEST_SECOND_DRIVER_EMAIL?: string } };
 const adminEmail = process.env.CLERK_TEST_ADMIN_EMAIL ?? '';
 const driverEmail = process.env.CLERK_TEST_DRIVER_EMAIL ?? '';
+const secondDriverEmail = process.env.CLERK_TEST_SECOND_DRIVER_EMAIL;
 const runId = `${Date.now()}`;
 const sku = `E2E-${runId}`;
 const itemName = `E2E Dinner Plate ${runId}`;
@@ -12,6 +13,17 @@ const locationName = `E2E Warehouse ${runId}`;
 const returnLocationCode = `E2E-RETURN-${runId}`;
 const returnLocationName = `E2E Return Warehouse ${runId}`;
 const eventName = `E2E Catering ${runId}`;
+
+async function addDriverToRoster(page: Page, email: string) {
+  const driverRoster = page.locator('section.panel').filter({ has: page.getByRole('heading', { name: 'Drivers', exact: true }) });
+  await expect(driverRoster).toBeVisible();
+  if (await driverRoster.getByText(email, { exact: true }).count() > 0) return;
+  await page.getByLabel('Search Clerk users').fill(email);
+  const driverCandidate = page.locator('.driver-search-results li').filter({ hasText: email });
+  await expect(driverCandidate).toBeVisible();
+  await driverCandidate.getByRole('button', { name: 'Add to roster' }).click();
+  await expect(driverRoster.getByText(email, { exact: true })).toBeVisible();
+}
 
 test('admin and assigned driver complete an event stock lifecycle', async ({ page, browser }) => {
   test.setTimeout(180_000);
@@ -48,33 +60,40 @@ test('admin and assigned driver complete an event stock lifecycle', async ({ pag
   await expect(page.getByRole('status').filter({ hasText: 'Event created.' })).toBeVisible();
 
   await page.getByRole('button', { name: 'Drivers', exact: true }).click();
-  const driverRoster = page.locator('section.panel').filter({ has: page.getByRole('heading', { name: 'Drivers', exact: true }) });
-  if (await driverRoster.getByText(driverEmail, { exact: true }).count() === 0) {
-    await page.getByLabel('Search Clerk users').fill(driverEmail);
-    const driverCandidate = page.locator('.driver-search-results li').filter({ hasText: driverEmail });
-    await expect(driverCandidate).toBeVisible();
-    await driverCandidate.getByRole('button', { name: 'Add to roster' }).click();
-    await expect(page.getByRole('status').filter({ hasText: 'added to the driver roster.' })).toBeVisible();
-  }
+  const driverEmails = secondDriverEmail ? [driverEmail, secondDriverEmail] : [driverEmail];
+  for (const email of driverEmails) await addDriverToRoster(page, email);
 
   await page.getByRole('button', { name: 'Events', exact: true }).click();
   const eventCard = page.locator('.managed-event-card').filter({ hasText: eventName });
   await expect(eventCard).toBeVisible();
-  await eventCard.getByLabel('Search drivers').fill(driverEmail);
-  const driverOption = eventCard.getByLabel('Driver').locator('option').filter({ hasText: driverEmail });
-  await expect(driverOption).toHaveCount(1);
-  const driverId = await driverOption.getAttribute('value');
-  if (!driverId) throw new Error('Driver option did not contain an application account ID.');
-  await eventCard.getByLabel('Driver').selectOption(driverId);
-  await eventCard.getByRole('button', { name: 'Assign' }).click();
-  await expect(page.getByRole('status').filter({ hasText: 'Driver assigned.' })).toBeVisible();
+  let firstDriverName = '';
+  for (const email of driverEmails) {
+    await eventCard.getByLabel('Search drivers').fill(email);
+    const driverOption = eventCard.getByLabel('Driver').locator('option').filter({ hasText: email });
+    await expect(driverOption).toHaveCount(1);
+    const driverId = await driverOption.getAttribute('value');
+    if (!driverId) throw new Error('Driver option did not contain an application account ID.');
+    const label = await driverOption.textContent() ?? '';
+    if (email === driverEmail) firstDriverName = label.replace(` · ${email}`, '').trim();
+    await eventCard.getByLabel('Driver').selectOption(driverId);
+    await eventCard.getByRole('button', { name: 'Assign' }).click();
+    await expect(driverOption).toHaveCount(0);
+  }
   await eventCard.getByRole('button', { name: 'Open event' }).click();
   await page.getByRole('button', { name: 'Make active' }).click();
   await expect(page.locator('.status-badge.active')).toBeVisible();
   await page.getByRole('button', { name: '← All events' }).click();
 
   const driverContext = await browser.newContext();
+  const observerContext = secondDriverEmail ? await browser.newContext() : undefined;
   try {
+    const observer = await observerContext?.newPage();
+    if (observer && secondDriverEmail) {
+      await observer.goto('/');
+      await clerk.signIn({ page: observer, emailAddress: secondDriverEmail });
+      await observer.locator('.driver-event-card').filter({ hasText: eventName }).click();
+      await expect(observer.getByText('No stock trips yet')).toBeVisible();
+    }
     const driverPage = await driverContext.newPage();
     await driverPage.goto('/');
     await clerk.signIn({ page: driverPage, emailAddress: driverEmail });
@@ -85,6 +104,14 @@ test('admin and assigned driver complete an event stock lifecycle', async ({ pag
     await driverPage.getByLabel('Loaded quantity').fill('4');
     await driverPage.getByRole('button', { name: 'Record load trip' }).click();
     await expect(driverPage.getByRole('status').filter({ hasText: 'LOAD trip recorded' })).toBeVisible();
+    const expectedAuthor = firstDriverName && firstDriverName !== driverEmail ? firstDriverName : 'Name unavailable';
+    await expect(driverPage.getByText(`Recorded by ${expectedAuthor}`, { exact: true })).toBeVisible();
+    if (observer) {
+      await observer.bringToFront();
+      await expect(observer.getByText(`Recorded by ${expectedAuthor}`, { exact: true })).toBeVisible({ timeout: 25_000 });
+      await expect(observer.getByRole('button', { name: 'Correct this trip' })).toHaveCount(0);
+      await driverPage.bringToFront();
+    }
 
     await driverPage.getByRole('button', { name: 'Unload return' }).click();
     await driverPage.getByLabel('Original load location').selectOption({ label: `${locationName} (${locationCode})` });
@@ -106,6 +133,7 @@ test('admin and assigned driver complete an event stock lifecycle', async ({ pag
     expect(unloadStatuses.sort()).toEqual([200, 201]);
     await expect(driverPage.getByText(`Loaded from ${locationName} · Returned to ${returnLocationName}`)).toBeVisible();
   } finally {
+    await observerContext?.close();
     await driverContext.close();
   }
 

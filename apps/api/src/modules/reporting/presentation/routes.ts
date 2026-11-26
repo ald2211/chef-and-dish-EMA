@@ -60,6 +60,6 @@ reportingRouter.get('/events/:eventId/audit', async (request, response) => {
     ...(query.invoiceAfter ? { invoiceAfter: query.invoiceAfter } : {}),
     ...(query.paymentAfter ? { paymentAfter: query.paymentAfter } : {}),
     ...(query.ledgerAfter ? { ledgerAfter: query.ledgerAfter } : {})
-  }, events, stock, invoices, workerLedger);
+  }, events, stock, invoices, workerLedger, users);
   response.status(200).json({ data: audit });
 });

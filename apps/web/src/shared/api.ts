@@ -108,6 +108,7 @@ const tripSchema = z.object({
   locationId: z.string(),
   returnLocationId: z.string().optional(),
   actorClerkUserId: z.string(),
+  actorDisplayName: z.string().nullable().optional(),
   operation: z.enum(['LOAD', 'UNLOAD']),
   damageApprovalStatus: z.enum(['PENDING', 'APPROVED']).optional(),
   createdAt: z.string(),

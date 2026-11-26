@@ -3,6 +3,7 @@ import type { DriverProfile, IdentityUser, UserAccessAudit, UserAccessChange } f
 export interface UserRepository {
   findByClerkUserId(clerkUserId: string): Promise<IdentityUser | null>;
   findExistingClerkUserIds(clerkUserIds: string[]): Promise<string[]>;
+  findDisplayNames(clerkUserIds: string[]): Promise<Array<Pick<IdentityUser, 'clerkUserId' | 'displayName'>>>;
   createInitialAdmin(clerkUserId: string): Promise<IdentityUser>;
   createDriverIfMissing(clerkUserId: string, profile: DriverProfile): Promise<IdentityUser>;
   listDrivers(query?: string): Promise<IdentityUser[]>;

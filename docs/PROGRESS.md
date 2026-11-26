@@ -300,3 +300,9 @@ Immediate next slice: continue Phase 20 with isolated API persistence and browse
 - OpenAPI documents the optional return warehouse field. Older requests and trips use the original warehouse by default, so no data migration is required.
 - Added application tests for cross-warehouse returns, corrections, idempotency, and invalid destinations. Extended the Playwright journey to verify concurrent submission and both warehouse balances. Browser execution requires the isolated Atlas and Clerk settings in `.env.e2e`, which is absent in this workspace.
 - Verification passed for workspace typecheck, lint, and build, 20 API source tests, OpenAPI validation, and Playwright TypeScript and lint checks. The build reports the existing dependency annotation and bundle size warnings.
+
+## Shared driver trip activity (2026-11-26)
+
+- Assigned drivers share the event's trip history and stock totals. Open active event screens refresh trips, outstanding quantities, and the selected load warehouse's availability every 15 seconds.
+- Driver history and admin activity show the recorded actor's display name. The API resolves names in one lookup per activity page and retains older trips when a name is unavailable. Existing event access and correction permissions still apply. No data migration is required.
+- Workspace typecheck, lint, 22 API source tests, and OpenAPI validation passed. The Playwright journey supports an optional second Clerk driver in `CLERK_TEST_SECOND_DRIVER_EMAIL` to verify automatic updates across accounts. Browser execution requires the isolated Atlas and Clerk configuration in `.env.e2e`.
