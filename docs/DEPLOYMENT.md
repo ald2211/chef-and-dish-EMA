@@ -2,6 +2,20 @@
 
 This repository has no production deployment configured. Do not deploy until the API host, production Clerk instance/domain, and production API URL are selected and the checks below are completed.
 
+## Temporary frontend preview on Cloudflare Pages
+
+For a GitHub-connected Pages project, keep the repository root and the build settings below. Set `NODE_VERSION=24`, `PNPM_VERSION=10.27.0`, `VITE_FRONTEND_PREVIEW=true`, `VITE_API_BASE_URL=/api/v1`, and `VITE_CLERK_PUBLISHABLE_KEY` to a Clerk development publishable key in the Pages build environment.
+
+Use a Clerk development publishable key in the root `.env`. From the repository root in PowerShell, build the preview with:
+
+```powershell
+$env:VITE_FRONTEND_PREVIEW = 'true'
+$env:VITE_API_BASE_URL = '/api/v1'
+pnpm --filter @chef-and-dish/web build
+```
+
+Upload `apps/web/dist` to a Cloudflare Pages Direct Upload project. The preview displays the sign-in screen and explains that workspace features are pending while the API is disconnected. For a connected preview, remove `VITE_FRONTEND_PREVIEW`, set `VITE_API_BASE_URL` to the hosted API URL, and rebuild. Allow the exact Pages origin in the API before testing sign-in and workspace access.
+
 ## Web on Cloudflare Pages
 
 Configure the Pages project with the repository root as its root directory so the workspace manifest and lockfile are available.

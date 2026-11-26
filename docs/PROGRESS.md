@@ -325,3 +325,8 @@ Immediate next slice: continue Phase 20 with isolated API persistence and browse
 - Issued invoices have separate Print and Save to PDF actions in Billing and Event Details. Both use the same invoice details and amounts. The selected invoice is the only sheet sent to the browser print dialog.
 - The browser generates an A4 PDF locally using canvas-rendered pages and downloads it under the invoice number. PDFs contain images of the pages so names and currency symbols use the browser’s font rendering. No API or migration is required.
 - The PDF test checks invoice lines, totals, pagination, and PDF offsets. Chromium downloaded a one-page invoice in desktop mode and a seven-page invoice with mobile emulation. Physical-phone verification remains pending.
+
+## Temporary Cloudflare Pages frontend preview (2026-11-26)
+
+- The preview build uses the existing Clerk development configuration and skips API calls until the API is connected. Removed an unsupported modal prop and declared the existing Lucide import in the web manifest and lockfile so Pages can build from GitHub. No API contract or data migration is required.
+- A fresh frozen-lockfile install and web build passed, including typecheck. Web lint, three unit tests, and a Chromium smoke check with the Clerk fixture passed. The last full layout suite run failed before this slice. Next, publish the build on Cloudflare Pages and verify the hosted page.

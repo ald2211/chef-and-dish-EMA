@@ -11,6 +11,8 @@ import { Route as rootRoute } from './__root';
 
 export const Route = createRoute({ getParentRoute: () => rootRoute, path: '/', component: HomePage });
 
+const frontendPreview = import.meta.env.VITE_FRONTEND_PREVIEW === 'true';
+
 const accessNoticeCopy = {
   checking: {
     title: 'Checking workspace access',
@@ -23,6 +25,10 @@ const accessNoticeCopy = {
   unavailable: {
     title: 'Couldn’t check workspace access',
     message: 'Please try again in a moment.'
+  },
+  preview: {
+    title: 'Frontend preview',
+    message: 'Workspace features will be available once the API is connected.'
   }
 };
 
@@ -50,7 +56,7 @@ function HomePage() {
   const [adminSection, setAdminSection] = useState<AdminSection>('overview');
   const identityQuery = useQuery({
     queryKey: ['identity', sessionId],
-    enabled: isLoaded && Boolean(isSignedIn),
+    enabled: !frontendPreview && isLoaded && Boolean(isSignedIn),
     retry: (failureCount, error) => !(error instanceof ApiError && (error.status === 401 || error.status === 403)) && failureCount < 2,
     queryFn: async () => {
       const token = await getToken();
@@ -62,9 +68,11 @@ function HomePage() {
   if (!isLoaded) return <main className="auth-screen"><p>Loading account...</p></main>;
   if (!isSignedIn) return <main className="auth-screen"><section className="login-card">
     <span className="brand-mark" aria-hidden="true">C&amp;D</span><p className="eyebrow">EVENT OPERATIONS</p>
-    <h1>Chef &amp; Dish</h1><p className="muted">Sign in to manage event stock and operations.</p>
+    <h1>Chef &amp; Dish</h1><p className="muted">{frontendPreview ? `Frontend preview. ${accessNoticeCopy.preview.message}` : 'Sign in to manage event stock and operations.'}</p>
     <SignInButton mode="modal"><button className="button" type="button">Sign in</button></SignInButton>
   </section></main>;
+
+  if (frontendPreview) return <AccessNotice state="preview" />;
 
   const role = identityQuery.data?.data.role;
   if (identityQuery.isFetching && (!role || identityQuery.isError)) return <AccessNotice state="checking" />;

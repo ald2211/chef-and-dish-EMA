@@ -76,7 +76,7 @@ export function AdminLayout({ active, onSelect, account, children }: { active: A
       </header>
       <main id="workspace-main" tabIndex={-1} className="workspace-content">{children}</main>
     </div>
-    {drawerOpen && <Modal title="Chef & Dish navigation" drawer onClose={() => setDrawerOpen(false)}>
+    {drawerOpen && <Modal title="Chef & Dish navigation" onClose={() => setDrawerOpen(false)}>
       <AdminNavigation active={active} onSelect={(section) => { onSelect(section); setDrawerOpen(false); }} />
     </Modal>}
   </div>;
