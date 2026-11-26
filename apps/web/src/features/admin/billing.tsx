@@ -1,8 +1,10 @@
 import { useEffect, useState, type FormEvent } from 'react';
+import { createPortal } from 'react-dom';
 import { useAuth } from '@clerk/react';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
 import { apiRequest, eventAuditResponseSchema, type EventSummary } from '../../shared/api.js';
+import { saveInvoicePdf, type InvoiceDocument } from './invoice-pdf.js';
 
 function requireToken(token: string | null): string {
   if (!token) throw new Error('Your session expired. Please sign in again.');
@@ -295,6 +297,7 @@ export function AdminEventInvoices({ eventId, eventName }: { eventId: string; ev
   return <section className="panel"><div className="panel-heading"><div><p className="eyebrow">EVENT BILLING</p><h2>Invoices for {eventName}</h2><p className="muted">Print an issued invoice or save it as a PDF.</p></div></div>
     {invoicesQuery.isPending ? <p className="muted">Loading event invoices...</p> : invoicesQuery.isError ? <p className="error-message">{invoicesQuery.error.message}</p> : invoices.length === 0 ? <p className="muted">No invoices are linked to this event yet. Create an invoice in Billing and select this event.</p> : <div className="invoice-list">{invoices.map((invoice) => { const customer = customers.get(invoice.customerId); return <InvoiceCard key={invoice.id} invoice={invoice} customerName={customer?.name ?? 'Customer'} {...(customer ? { customerDetails: customer } : {})} eventName={eventName} eventOnly />; })}</div>}
     {invoicesQuery.hasNextPage && <button className="text-button" type="button" disabled={invoicesQuery.isFetchingNextPage} onClick={() => void invoicesQuery.fetchNextPage()}>Load more event invoices</button>}
+    {invoices.some((invoice) => !customers.has(invoice.customerId)) && itemsAndLocationsMore(customersQuery.hasNextPage, () => void customersQuery.fetchNextPage())}
     {customersQuery.isError && <p className="muted">Customer contact details could not be loaded for invoice previews.</p>}
   </section>;
 }
@@ -317,13 +320,19 @@ function InvoiceCard({ invoice, customerName, customerDetails, eventName, onEdit
   const [reference, setReference] = useState('');
   const [feedback, setFeedback] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [printRequested, setPrintRequested] = useState(false);
+  const [printDocument, setPrintDocument] = useState<InvoiceDocument | null>(null);
+  const [pdfError, setPdfError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!printRequested) return;
-    const timer = window.setTimeout(() => { window.print(); setPrintRequested(false); }, 0);
-    return () => window.clearTimeout(timer);
-  }, [printRequested]);
+    if (!printDocument) return;
+    const finish = () => setPrintDocument(null);
+    window.addEventListener('afterprint', finish);
+    const timer = window.setTimeout(() => window.print(), 0);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('afterprint', finish);
+    };
+  }, [printDocument]);
 
   const paymentsQuery = useInfiniteQuery({
     queryKey: ['invoices', invoice.id, 'payments'], enabled: invoice.status === 'ISSUED' && !eventOnly, initialPageParam: 'first',
@@ -373,14 +382,37 @@ function InvoiceCard({ invoice, customerName, customerDetails, eventName, onEdit
     }
   });
 
+  function prepareDocument() {
+    return toInvoiceDocument(invoice, customerName, customerDetails, eventName);
+  }
+
+  function savePdf() {
+    setPdfError(null);
+    if (!customerDetails) {
+      setPdfError('Load the customer’s billing details before saving this invoice.');
+      return;
+    }
+    try {
+      saveInvoicePdf(prepareDocument(), invoice.invoiceNumber ?? `invoice-${invoice.id}`);
+    } catch {
+      setPdfError('Could not save this invoice as a PDF. Try again or use Print.');
+    }
+  }
+
+  const documentActions = <div className="invoice-card-tools">
+    <button className="button button-secondary button-small" type="button" onClick={() => setPrintDocument(prepareDocument())}>Print</button>
+    <button className="button button-secondary button-small" type="button" onClick={savePdf}>Save to PDF</button>
+    {pdfError && <p className="error-message" role="alert">{pdfError}</p>}
+  </div>;
+  const printSheet = printDocument && createPortal(<InvoicePrintSheet document={printDocument} />, document.body);
   const payments = paymentsQuery.data?.pages.flatMap((page) => page.data) ?? [];
   if (eventOnly) return <article className="invoice-card event-invoice-card">
     <div className="invoice-card-header"><div><p className="eyebrow">{invoice.status === 'ISSUED' ? invoice.invoiceNumber ?? 'ISSUED' : 'DRAFT'}</p><h3>{customerName}</h3><p className="muted">{invoice.lines.length} line{invoice.lines.length === 1 ? '' : 's'} · {eventName}</p></div><div className="invoice-total"><strong>{money(invoice.totalMinor)}</strong><span>{invoice.status === 'DRAFT' ? 'Not issued' : `${invoice.paymentStatus.replace('_', ' ').toLowerCase()} · due ${money(invoice.dueMinor)}`}</span></div></div>
-    {invoice.status === 'ISSUED' ? <div className="invoice-card-tools"><button className="button button-secondary button-small" type="button" onClick={() => setPrintRequested(true)}>Print / save PDF</button></div> : <p className="muted">Issue this draft from Billing before downloading the invoice.</p>}
-    {invoice.status === 'ISSUED' && <InvoicePrintSheet invoice={invoice} customerName={customerName} {...(customerDetails ? { customerDetails } : {})} {...(eventName ? { eventName } : {})} />}
+    {invoice.status === 'ISSUED' ? documentActions : <p className="muted">Issue this draft from Billing before downloading the invoice.</p>}
+    {printSheet}
   </article>;
   return <article className="invoice-card">
-    {invoice.status === 'ISSUED' && <div className="invoice-card-tools"><button className="button button-secondary button-small" type="button" onClick={() => setPrintRequested(true)}>Print / save PDF</button></div>}
+    {invoice.status === 'ISSUED' && documentActions}
     <div className="invoice-card-header"><div><p className="eyebrow">{invoice.status === 'DRAFT' ? 'DRAFT' : invoice.invoiceNumber ?? 'ISSUED'}</p><h3>{customerName}</h3><p className="muted">{invoice.lines.length} line{invoice.lines.length === 1 ? '' : 's'} · {invoice.eventId ? `Event ${invoice.eventId.slice(-6)}` : 'No linked event'}</p></div>
       <div className="invoice-total"><strong>{money(invoice.totalMinor)}</strong><span>{invoice.status === 'DRAFT' ? 'Not payable' : `${invoice.paymentStatus.replace('_', ' ').toLowerCase()} · due ${money(invoice.dueMinor)}`}</span>{invoice.creditedMinor > 0 && <small>Credits: {money(invoice.creditedMinor)}</small>}</div>
     </div>
@@ -405,16 +437,59 @@ function InvoiceCard({ invoice, customerName, customerDetails, eventName, onEdit
     {creditNotesQuery.isError && <p className="error-message" role="status">{creditNotesQuery.error.message}</p>}
     {creditNoteMutation.isError && <p className="error-message" role="status">{creditNoteMutation.error.message}</p>}
     {creditNoteFeedback && <p className="success-message" role="status">{creditNoteFeedback}</p>}
-    {invoice.status === 'ISSUED' && <InvoicePrintSheet invoice={invoice} customerName={customerName} {...(customerDetails ? { customerDetails } : {})} {...(eventName ? { eventName } : {})} />}
+    {printSheet}
   </article>;
 }
 
-function InvoicePrintSheet({ invoice, customerName, customerDetails, eventName }: { invoice: z.infer<typeof invoiceSchema>; customerName: string; customerDetails?: z.infer<typeof customerResponseSchema>['data'][number]; eventName?: string }) {
+const documentMoney = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' });
+
+function invoiceAmount(minor: number): string {
+  const units = BigInt(minor);
+  const fraction = String(units % 100n).padStart(2, '0');
+  return documentMoney.formatToParts(units / 100n)
+    .map((part) => part.type === 'fraction' ? fraction : part.value)
+    .join('');
+}
+
+function toInvoiceDocument(
+  invoice: z.infer<typeof invoiceSchema>,
+  customerName: string,
+  customerDetails: z.infer<typeof customerResponseSchema>['data'][number] | undefined,
+  eventName: string | undefined
+): InvoiceDocument {
+  const totals: InvoiceDocument['totals'] = [{ label: 'Subtotal', amount: invoiceAmount(invoice.subtotalMinor) }];
+  if (invoice.discountMinor > 0) totals.push({ label: 'Discount', amount: `−${invoiceAmount(invoice.discountMinor)}` });
+  totals.push(
+    { label: `Tax (${(invoice.taxRateBps / 100).toFixed(2)}%)`, amount: invoiceAmount(invoice.taxMinor) },
+    { label: 'Total', amount: invoiceAmount(invoice.totalMinor), kind: 'total' },
+    { label: 'Paid', amount: invoiceAmount(invoice.paidMinor) }
+  );
+  if (invoice.creditedMinor > 0) totals.push({ label: 'Credits', amount: invoiceAmount(invoice.creditedMinor) });
+  totals.push({ label: 'Balance due', amount: invoiceAmount(invoice.dueMinor), kind: 'due' });
+
+  return {
+    number: invoice.invoiceNumber ?? 'Issued invoice',
+    issuedDate: new Date(invoice.issuedAt ?? invoice.createdAt).toLocaleDateString('en-IN'),
+    customerName,
+    customerDetails: [customerDetails?.billingAddress, customerDetails?.billingEmail, customerDetails?.phone].filter((detail): detail is string => Boolean(detail)),
+    eventName: eventName ?? (invoice.eventId ? `Event ${invoice.eventId.slice(-6)}` : 'General invoice'),
+    lines: invoice.lines.map((line) => ({
+      description: line.description,
+      quantity: String(line.quantity),
+      rate: invoiceAmount(line.unitRateMinor),
+      discount: invoiceAmount(line.discountMinor),
+      amount: invoiceAmount(line.lineSubtotalMinor - line.discountMinor)
+    })),
+    totals
+  };
+}
+
+function InvoicePrintSheet({ document: invoice }: { document: InvoiceDocument }) {
   return <div className="invoice-print-sheet">
-    <header className="print-invoice-header"><div><p className="print-brand">CHEF &amp; DISH</p></div><div><h1>INVOICE</h1><strong>{invoice.invoiceNumber ?? 'Issued invoice'}</strong><p>Issued {new Date(invoice.issuedAt ?? invoice.createdAt).toLocaleDateString('en-IN')}</p></div></header>
-    <section className="print-invoice-parties"><div><h2>Bill to</h2><strong>{customerName}</strong>{customerDetails?.billingAddress && <p>{customerDetails.billingAddress}</p>}{customerDetails?.billingEmail && <p>{customerDetails.billingEmail}</p>}{customerDetails?.phone && <p>{customerDetails.phone}</p>}</div><div><h2>Event</h2><strong>{eventName ?? (invoice.eventId ? `Event ${invoice.eventId.slice(-6)}` : 'General invoice')}</strong></div></section>
-    <table className="print-invoice-lines"><thead><tr><th>Description</th><th>Qty</th><th>Rate</th><th>Discount</th><th>Amount</th></tr></thead><tbody>{invoice.lines.map((line, index) => <tr key={`${invoice.id}-print-${index}`}><td>{line.description}</td><td>{line.quantity}</td><td>{money(line.unitRateMinor)}</td><td>{money(line.discountMinor)}</td><td>{money(line.lineSubtotalMinor - line.discountMinor)}</td></tr>)}</tbody></table>
-    <section className="print-invoice-totals"><p><span>Subtotal</span><strong>{money(invoice.subtotalMinor)}</strong></p>{invoice.discountMinor > 0 && <p><span>Discount</span><strong>−{money(invoice.discountMinor)}</strong></p>}<p><span>Tax ({(invoice.taxRateBps / 100).toFixed(2)}%)</span><strong>{money(invoice.taxMinor)}</strong></p><p className="print-grand-total"><span>Total</span><strong>{money(invoice.totalMinor)}</strong></p><p><span>Paid</span><strong>{money(invoice.paidMinor)}</strong></p>{invoice.creditedMinor > 0 && <p><span>Credits</span><strong>{money(invoice.creditedMinor)}</strong></p>}<p className="print-due"><span>Balance due</span><strong>{money(invoice.dueMinor)}</strong></p></section>
+    <header className="print-invoice-header"><div><p className="print-brand">CHEF &amp; DISH</p></div><div><h1>INVOICE</h1><strong>{invoice.number}</strong><p>Issued {invoice.issuedDate}</p></div></header>
+    <section className="print-invoice-parties"><div><h2>Bill to</h2><strong>{invoice.customerName}</strong>{invoice.customerDetails.map((detail, index) => <p key={index}>{detail}</p>)}</div><div><h2>Event</h2><strong>{invoice.eventName}</strong></div></section>
+    <table className="print-invoice-lines"><thead><tr><th>Description</th><th>Qty</th><th>Rate</th><th>Discount</th><th>Amount</th></tr></thead><tbody>{invoice.lines.map((line, index) => <tr key={index}><td>{line.description}</td><td>{line.quantity}</td><td>{line.rate}</td><td>{line.discount}</td><td>{line.amount}</td></tr>)}</tbody></table>
+    <section className="print-invoice-totals">{invoice.totals.map((total) => <p key={total.label} className={total.kind === 'total' ? 'print-grand-total' : total.kind === 'due' ? 'print-due' : undefined}><span>{total.label}</span><strong>{total.amount}</strong></p>)}</section>
     <footer className="print-invoice-footer">Thank you for your business. Amounts are shown in INR.</footer>
   </div>;
 }
