@@ -41,7 +41,11 @@ const createWorkerSchema = z.object({ name: z.string().trim().min(1).max(160), r
 
 type LedgerKind = 'EARNING' | 'ADDITION' | 'ADVANCE' | 'PAYMENT' | 'DEDUCTION';
 
-export function AdminWorkforce({ events }: { events: EventSummary[] }) {
+type WorkforceProps =
+  | { events: EventSummary[]; fixedEvent?: never }
+  | { fixedEvent: Pick<EventSummary, 'id' | 'name'>; events?: never };
+
+export function AdminWorkforce({ events, fixedEvent }: WorkforceProps) {
   const { getToken } = useAuth();
   const queryClient = useQueryClient();
   const [name, setName] = useState('');
@@ -54,7 +58,8 @@ export function AdminWorkforce({ events }: { events: EventSummary[] }) {
   const [kind, setKind] = useState<LedgerKind>('EARNING');
   const [amount, setAmount] = useState('');
   const [reason, setReason] = useState('');
-  const [eventId, setEventId] = useState('');
+  const [selectedEventId, setSelectedEventId] = useState('');
+  const eventId = fixedEvent?.id ?? selectedEventId;
   const [entryKey, setEntryKey] = useState(newKey);
   const [entryFeedback, setEntryFeedback] = useState<{ error: boolean; text: string } | null>(null);
 
@@ -81,16 +86,27 @@ export function AdminWorkforce({ events }: { events: EventSummary[] }) {
   const ledgerEntries = ledgerQuery.data?.pages.flatMap((page) => page.data) ?? [];
   const ledgerComplete = Boolean(ledgerQuery.data) && !ledgerQuery.hasNextPage;
   const decidedDeductions = new Set(ledgerEntries.filter((entry) => entry.kind === 'DEDUCTION_APPROVAL' || entry.kind === 'DEDUCTION_REJECTION').map((entry) => entry.relatedEntryId));
+  const eventEntryIds = new Set(fixedEvent ? ledgerEntries.filter((entry) => entry.eventId === fixedEvent.id).map((entry) => entry.id) : []);
+  const visibleLedgerEntries = fixedEvent
+    ? ledgerEntries.filter((entry) => eventEntryIds.has(entry.id) || (entry.relatedEntryId && eventEntryIds.has(entry.relatedEntryId)))
+    : ledgerEntries;
+  async function refreshLedger(changedEventId?: string) {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['workers'] }),
+      queryClient.invalidateQueries({ queryKey: ['reports', 'overview'] }),
+      ...(changedEventId ? [queryClient.invalidateQueries({ queryKey: ['reports', 'event-audit', changedEventId] })] : [])
+    ]);
+  }
   const createWorker = useMutation({
     mutationFn: async (body: z.infer<typeof createWorkerSchema>) => apiRequest('/workers', requireToken(await getToken()), workerResponseSchema, { method: 'POST', body: JSON.stringify(body) }),
-    onSuccess: async (result) => { setName(''); setRoleLabel(''); setPhone(''); setWorkerError(null); setRecentWorker(result.data); setSelectedWorkerId(result.data.id); await queryClient.invalidateQueries({ queryKey: ['workers'] }); }
+    onSuccess: async (result) => { setName(''); setRoleLabel(''); setPhone(''); setWorkerError(null); setRecentWorker(result.data); changeEntry(() => setSelectedWorkerId(result.data.id)); await queryClient.invalidateQueries({ queryKey: ['workers'] }); }
   });
   const createEntry = useMutation({
     mutationFn: async (body: { kind: LedgerKind; amountMinor: number; reason: string; eventId?: string }) => apiRequest(
       `/workers/${selectedWorkerId}/ledger`, requireToken(await getToken()), ledgerResponseSchema,
       { method: 'POST', headers: { 'Idempotency-Key': entryKey }, body: JSON.stringify(body) }
     ),
-    onSuccess: async () => { setEntryFeedback({ error: false, text: 'Ledger entry recorded.' }); setAmount(''); setReason(''); setEntryKey(newKey()); await queryClient.invalidateQueries({ queryKey: ['workers'] }); await queryClient.invalidateQueries({ queryKey: ['reports', 'overview'] }); }
+    onSuccess: async (result) => { setEntryFeedback({ error: false, text: 'Ledger entry recorded.' }); setAmount(''); setReason(''); setEntryKey(newKey()); await refreshLedger(result.data.eventId); }
   });
 
   function submitWorker(event: FormEvent<HTMLFormElement>) {
@@ -124,16 +140,24 @@ export function AdminWorkforce({ events }: { events: EventSummary[] }) {
     </section>
 
     <section className="panel">
-      <div className="panel-heading"><div><p className="eyebrow">PAYROLL LEDGER</p><h2>Record worker transaction</h2><p className="muted">Amounts are in INR; pending payable is calculated from the immutable ledger.</p></div>
-        <div className="workforce-picker-filters"><label>Balance<select value={workerBalanceFilter} onChange={(event) => { const parsed = z.enum(['ALL', 'PENDING', 'SETTLED']).safeParse(event.target.value); if (parsed.success) setWorkerBalanceFilter(parsed.data); }}><option value="ALL">All workers</option><option value="PENDING">Pending payable</option><option value="SETTLED">Settled</option></select></label><label>Worker<select value={selectedWorkerId} onChange={(event) => { setSelectedWorkerId(event.target.value); setEntryFeedback(null); }}><option value="">Choose a worker</option>{selectedWorker && !filteredWorkers.some((worker) => worker.id === selectedWorker.id) && <option value={selectedWorker.id}>{selectedWorker.name} · due {money(selectedWorker.pendingMinor)}</option>}{recentWorker && !workers.some((worker) => worker.id === recentWorker.id) && <option value={recentWorker.id}>{recentWorker.name} · due {money(recentWorker.pendingMinor)}</option>}{filteredWorkers.map((worker) => <option key={worker.id} value={worker.id}>{worker.name} · due {money(worker.pendingMinor)}</option>)}</select></label></div>
+      <div className="panel-heading"><div><p className="eyebrow">PAYROLL LEDGER</p><h2>Record worker transaction</h2><p className="muted">{fixedEvent ? `Entries are linked to ${fixedEvent.name}. Worker balances are in INR and include all events.` : 'Amounts are in INR. Pending payable is calculated from the ledger.'}</p></div>
+        <div className="workforce-picker-filters"><label>Balance<select value={workerBalanceFilter} onChange={(event) => { const parsed = z.enum(['ALL', 'PENDING', 'SETTLED']).safeParse(event.target.value); if (parsed.success) setWorkerBalanceFilter(parsed.data); }}><option value="ALL">All workers</option><option value="PENDING">Pending payable</option><option value="SETTLED">Settled</option></select></label><label>Worker<select value={selectedWorkerId} onChange={(event) => changeEntry(() => setSelectedWorkerId(event.target.value))}><option value="">Choose a worker</option>{selectedWorker && workers.some((worker) => worker.id === selectedWorker.id) && !filteredWorkers.some((worker) => worker.id === selectedWorker.id) && <option value={selectedWorker.id}>{selectedWorker.name} · due {money(selectedWorker.pendingMinor)}</option>}{recentWorker && !workers.some((worker) => worker.id === recentWorker.id) && <option value={recentWorker.id}>{recentWorker.name} · due {money(recentWorker.pendingMinor)}</option>}{filteredWorkers.map((worker) => <option key={worker.id} value={worker.id}>{worker.name} · due {money(worker.pendingMinor)}</option>)}</select></label></div>
       </div>
       {!selectedWorker && workers.length === 0 && <p className="muted">Add a worker before recording ledger entries.</p>}
+      {fixedEvent && !selectedWorker && workers.length > 0 && <p className="muted">Choose a worker to see their balances.</p>}
+      {(fixedEvent || selectedWorker) && <div className="worker-balance-grid" role="group" aria-label="Worker balances">
+        <Balance label="Earned" amount={selectedWorker?.earnedMinor} />
+        <Balance label="Additions" amount={selectedWorker?.additionsMinor} />
+        <Balance label="Advances" amount={selectedWorker?.advancesMinor} />
+        <Balance label="Payments" amount={selectedWorker?.paymentsMinor} />
+        <Balance label="Approved deductions" amount={selectedWorker?.deductionsMinor} />
+        <Balance label="Pending payable" amount={selectedWorker?.pendingMinor} emphasis />
+      </div>}
       {selectedWorker && <>
-        <div className="worker-balance-grid"><Balance label="Earned" amount={selectedWorker.earnedMinor} /><Balance label="Additions" amount={selectedWorker.additionsMinor} /><Balance label="Advances" amount={selectedWorker.advancesMinor} /><Balance label="Payments" amount={selectedWorker.paymentsMinor} /><Balance label="Approved deductions" amount={selectedWorker.deductionsMinor} /><Balance label="Pending payable" amount={selectedWorker.pendingMinor} emphasis /></div>
         <form className="ledger-entry-form" onSubmit={submitEntry}>
           <label>Transaction<select value={kind} onChange={(event) => { const parsed = z.enum(['EARNING', 'ADDITION', 'ADVANCE', 'PAYMENT', 'DEDUCTION']).safeParse(event.target.value); if (parsed.success) changeEntry(() => setKind(parsed.data)); }}><option value="EARNING">Earned amount</option><option value="ADDITION">Additional amount</option><option value="ADVANCE">Advance</option><option value="PAYMENT">Payment to worker</option><option value="DEDUCTION">Proposed deduction</option></select></label>
           <label>Amount (INR)<input type="number" min="0.01" step="0.01" value={amount} onChange={(event) => changeEntry(() => setAmount(event.target.value))} required /></label>
-          <label>Event (required for earnings)<select value={eventId} onChange={(event) => changeEntry(() => setEventId(event.target.value))} required={kind === 'EARNING'}><option value="">No event linked</option>{events.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}</select></label>
+          {events && <label>Event (required for earnings)<select value={selectedEventId} onChange={(event) => changeEntry(() => setSelectedEventId(event.target.value))} required={kind === 'EARNING'}><option value="">No event linked</option>{events.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}</select></label>}
           <label>Reason<input value={reason} onChange={(event) => changeEntry(() => setReason(event.target.value))} maxLength={240} required placeholder="Work performed, advance date..." /></label>
           <button className="button" type="submit" disabled={createEntry.isPending}>{createEntry.isPending ? 'Recording...' : 'Record entry'}</button>
         </form>
@@ -143,36 +167,20 @@ export function AdminWorkforce({ events }: { events: EventSummary[] }) {
     </section>
 
     {selectedWorker && <section className="panel">
-      <div className="panel-heading"><div><p className="eyebrow">IMMUTABLE HISTORY</p><h2>{selectedWorker.name} ledger</h2></div></div>
-      {ledgerQuery.isPending ? <p className="muted">Loading ledger...</p> : ledgerQuery.isError ? <p className="error-message">{ledgerQuery.error.message}</p> : ledgerEntries.length === 0 ? <p className="muted">No ledger entries yet.</p> : <div className="worker-ledger-list">{ledgerEntries.map((entry) => <LedgerRow key={entry.id} entry={entry} canReview={ledgerComplete && entry.kind === 'DEDUCTION' && !decidedDeductions.has(entry.id)} onDecision={async () => { await queryClient.invalidateQueries({ queryKey: ['workers', selectedWorker.id, 'ledger'] }); await queryClient.invalidateQueries({ queryKey: ['workers'] }); await queryClient.invalidateQueries({ queryKey: ['reports', 'overview'] }); }} />)}</div>}
+      <div className="panel-heading"><div><p className="eyebrow">IMMUTABLE HISTORY</p><h2>{selectedWorker.name} ledger{fixedEvent ? ' for this event' : ''}</h2></div></div>
+      {ledgerQuery.isPending ? <p className="muted">Loading ledger...</p> : ledgerQuery.isError ? <p className="error-message">{ledgerQuery.error.message}</p> : visibleLedgerEntries.length === 0 ? <p className="muted">{ledgerComplete ? 'No ledger entries yet.' : 'Load more ledger entries to continue.'}</p> : <div className="worker-ledger-list">{visibleLedgerEntries.map((entry) => <LedgerRow key={entry.id} entry={entry} canReview={ledgerComplete && entry.kind === 'DEDUCTION' && !decidedDeductions.has(entry.id)} onDecision={() => refreshLedger(entry.eventId)} />)}</div>}
       {ledgerQuery.hasNextPage && <button className="text-button" type="button" disabled={ledgerQuery.isFetchingNextPage} onClick={() => void ledgerQuery.fetchNextPage()}>{ledgerQuery.isFetchingNextPage ? 'Loading...' : 'Load more ledger entries'}</button>}
     </section>}
     {workersQuery.isError && <p className="error-message">{workersQuery.error.message}</p>}
     {workersQuery.hasNextPage && <button className="text-button" type="button" onClick={() => void workersQuery.fetchNextPage()}>Load more workers</button>}
+    {fixedEvent && <EventWorkforceHistory eventId={fixedEvent.id} eventName={fixedEvent.name} workers={workers} />}
   </>;
 }
 
-export function AdminEventWorkforce({ eventId, eventName }: { eventId: string; eventName: string }) {
+function EventWorkforceHistory({ eventId, eventName, workers }: { eventId: string; eventName: string; workers: z.infer<typeof workerSchema>[] }) {
   const { getToken } = useAuth();
-  const queryClient = useQueryClient();
-  const [workerId, setWorkerId] = useState('');
-  const [kind, setKind] = useState<LedgerKind>('EARNING');
   const [workerFilter, setWorkerFilter] = useState('ALL');
   const [kindFilter, setKindFilter] = useState('ALL');
-  const [amount, setAmount] = useState('');
-  const [reason, setReason] = useState('');
-  const [key, setKey] = useState(newKey);
-  const [feedback, setFeedback] = useState<{ error: boolean; text: string } | null>(null);
-  const workersQuery = useInfiniteQuery({
-    queryKey: ['workers'], initialPageParam: 'first',
-    queryFn: async ({ pageParam }) => {
-      const params = new URLSearchParams({ limit: '100' });
-      if (pageParam !== 'first') params.set('after', pageParam);
-      return apiRequest(`/workers?${params}`, requireToken(await getToken()), workerPageSchema);
-    }, getNextPageParam: (page) => page.pagination.nextCursor ?? undefined
-  });
-  const workers = workersQuery.data?.pages.flatMap((page) => page.data) ?? [];
-  const activeWorkers = workers.filter((worker) => worker.status === 'ACTIVE');
   const names = new Map(workers.map((worker) => [worker.id, worker.name]));
   const ledgerQuery = useInfiniteQuery({
     queryKey: ['workers', 'event', eventId, 'ledger'], initialPageParam: 'first',
@@ -185,53 +193,18 @@ export function AdminEventWorkforce({ eventId, eventName }: { eventId: string; e
   const entries = ledgerQuery.data?.pages.flatMap((page) => page.data) ?? [];
   const visibleEntries = entries.filter((entry) => (workerFilter === 'ALL' || entry.workerId === workerFilter) && (kindFilter === 'ALL' || entry.kind === kindFilter));
   const earningsMinor = entries.filter((entry) => entry.kind === 'EARNING').reduce((sum, entry) => sum + entry.amountMinor, 0);
-  const recordEntry = useMutation({
-    mutationFn: async (body: { kind: LedgerKind; amountMinor: number; reason: string }) => apiRequest(
-      `/workers/${workerId}/ledger`, requireToken(await getToken()), ledgerResponseSchema,
-      { method: 'POST', headers: { 'Idempotency-Key': key }, body: JSON.stringify({ ...body, eventId }) }
-    ),
-    onSuccess: async () => {
-      setFeedback({ error: false, text: 'Event worker transaction recorded.' }); setAmount(''); setReason(''); setKey(newKey());
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ['workers', 'event', eventId, 'ledger'] }),
-        queryClient.invalidateQueries({ queryKey: ['workers'] }),
-        queryClient.invalidateQueries({ queryKey: ['reports', 'event-audit', eventId] }),
-        queryClient.invalidateQueries({ queryKey: ['reports', 'overview'] })
-      ]);
-    }
-  });
 
-  function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault(); setFeedback(null);
-    const amountMinor = parseMinorUnits(amount);
-    if (!workerId || amountMinor === null || amountMinor < 1 || !reason.trim()) {
-      setFeedback({ error: true, text: 'Choose a worker and enter a positive amount and reason.' }); return;
-    }
-    recordEntry.mutate({ kind, amountMinor, reason: reason.trim() });
-  }
-
-  return <div className="event-workforce-content">
+  return <>
     <section className="metric-grid event-detail-metrics"><Balance label="Event earnings recorded" amount={earningsMinor} /><article className="metric-card"><p className="metric-label">Ledger entries</p><p className="metric-value">{entries.length}</p><p className="metric-detail">Recorded for this event</p></article></section>
-    <section className="panel"><div className="panel-heading"><div><p className="eyebrow">EVENT WORKFORCE</p><h2>Record a worker transaction</h2><p className="muted">Choose any ledger action and link it to {eventName}. The worker’s pending payable remains calculated across all events.</p></div></div>
-      {workersQuery.isPending ? <p className="muted">Loading workers…</p> : workersQuery.isError ? <p className="error-message">{workersQuery.error.message}</p> : activeWorkers.length === 0 ? <p className="muted">Add or activate a worker in Workforce before recording an earning.</p> : <form className="ledger-entry-form" onSubmit={submit}>
-        <label>Worker<select value={workerId} onChange={(event) => { setWorkerId(event.target.value); setKey(newKey()); }} required><option value="">Choose a worker</option>{activeWorkers.map((worker) => <option key={worker.id} value={worker.id}>{worker.name}{worker.roleLabel ? ` · ${worker.roleLabel}` : ''}</option>)}</select></label>
-        <label>Transaction<select value={kind} onChange={(event) => { const parsed = z.enum(['EARNING', 'ADDITION', 'ADVANCE', 'PAYMENT', 'DEDUCTION']).safeParse(event.target.value); if (parsed.success) { setKind(parsed.data); setKey(newKey()); } }}><option value="EARNING">Earned amount</option><option value="ADDITION">Additional amount</option><option value="ADVANCE">Advance</option><option value="PAYMENT">Payment to worker</option><option value="DEDUCTION">Proposed deduction</option></select></label>
-        <label>Amount (INR)<input type="number" min="0.01" step="0.01" value={amount} onChange={(event) => { setAmount(event.target.value); setKey(newKey()); }} required /></label>
-        <label>Reason<input value={reason} onChange={(event) => { setReason(event.target.value); setKey(newKey()); }} maxLength={240} required placeholder="Work performed at this event" /></label>
-        <button className="button" type="submit" disabled={recordEntry.isPending}>{recordEntry.isPending ? 'Recording…' : 'Record transaction'}</button>
-      </form>}
-      {feedback && <p className={feedback.error ? 'error-message' : 'success-message'} role="status">{feedback.text}</p>}
-      {recordEntry.isError && <p className="error-message" role="alert">{recordEntry.error.message}</p>}
-    </section>
-    <section className="panel"><div className="panel-heading"><div><p className="eyebrow">EVENT HISTORY</p><h2>Worker ledger entries for {eventName}</h2></div><div className="workforce-picker-filters"><label>Worker<select value={workerFilter} onChange={(event) => setWorkerFilter(event.target.value)}><option value="ALL">All workers</option>{activeWorkers.map((worker) => <option key={worker.id} value={worker.id}>{worker.name}</option>)}</select></label><label>Transaction<select value={kindFilter} onChange={(event) => setKindFilter(event.target.value)}><option value="ALL">All transactions</option><option value="EARNING">Earnings</option><option value="ADDITION">Additions</option><option value="ADVANCE">Advances</option><option value="PAYMENT">Payments</option><option value="DEDUCTION">Deductions</option></select></label></div></div>
+    <section className="panel"><div className="panel-heading"><div><p className="eyebrow">EVENT HISTORY</p><h2>Worker ledger entries for {eventName}</h2></div><div className="workforce-picker-filters"><label>Worker<select value={workerFilter} onChange={(event) => setWorkerFilter(event.target.value)}><option value="ALL">All workers</option>{workers.map((worker) => <option key={worker.id} value={worker.id}>{worker.name}</option>)}</select></label><label>Transaction<select value={kindFilter} onChange={(event) => setKindFilter(event.target.value)}><option value="ALL">All transactions</option><option value="EARNING">Earnings</option><option value="ADDITION">Additions</option><option value="ADVANCE">Advances</option><option value="PAYMENT">Payments</option><option value="DEDUCTION">Deductions</option></select></label></div></div>
       {ledgerQuery.isPending ? <p className="muted">Loading event workforce history…</p> : ledgerQuery.isError ? <p className="error-message">{ledgerQuery.error.message}</p> : visibleEntries.length === 0 ? <p className="muted">No transactions match these filters.</p> : <div className="inventory-table-wrap"><table className="inventory-table"><thead><tr><th>Worker</th><th>Transaction</th><th>Amount</th><th>Reason</th><th>Date</th></tr></thead><tbody>{visibleEntries.map((entry) => <tr key={entry.id}><td>{names.get(entry.workerId) ?? 'Worker record unavailable'}</td><td>{entry.kind.replaceAll('_', ' ')}</td><td>{money(entry.amountMinor)}</td><td>{entry.reason}</td><td>{new Date(entry.createdAt).toLocaleString()}</td></tr>)}</tbody></table></div>}
       {ledgerQuery.hasNextPage && <button className="text-button" type="button" disabled={ledgerQuery.isFetchingNextPage} onClick={() => void ledgerQuery.fetchNextPage()}>{ledgerQuery.isFetchingNextPage ? 'Loading…' : 'Load more event entries'}</button>}
     </section>
-  </div>;
+  </>;
 }
 
-function Balance({ label, amount, emphasis = false }: { label: string; amount: number; emphasis?: boolean }) {
-  return <div className={emphasis ? 'worker-balance emphasis' : 'worker-balance'}><span>{label}</span><strong>{money(amount)}</strong></div>;
+function Balance({ label, amount, emphasis = false }: { label: string; amount: number | undefined; emphasis?: boolean }) {
+  return <div className={emphasis ? 'worker-balance emphasis' : 'worker-balance'}><span>{label}</span><strong>{amount === undefined ? '—' : money(amount)}</strong></div>;
 }
 
 function LedgerRow({ entry, canReview, onDecision }: { entry: z.infer<typeof ledgerEntrySchema>; canReview: boolean; onDecision: () => Promise<void> }) {

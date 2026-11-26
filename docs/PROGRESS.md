@@ -312,3 +312,10 @@ Immediate next slice: continue Phase 20 with isolated API persistence and browse
 - Signed-in users see a branded notice while their access is checked. Users who need access see “Your account is under verification” with administrator guidance, a retry action, and a sign-out action.
 - The web client uses the existing API error code to distinguish denied access from a failed check. Identity cache entries are scoped to the sign-in session. No API contract or data migration is needed.
 - Web typecheck, lint, two API client tests, workspace build, and Playwright TypeScript and lint checks passed. The browser retry scenario requires the isolated Atlas and Clerk configuration in `.env.e2e`.
+
+## Event payroll ledger parity (2026-11-26)
+
+- Workers & earnings reuses the main Payroll Ledger for worker creation, balance filters, transactions, and deduction decisions. The open event is applied automatically to new transactions.
+- The selected worker’s ledger in event details shows entries for that event, including decisions linked to its deductions. Worker balances still span all events, and the event-wide history keeps its worker and transaction filters.
+- All six worker balance cards are visible when the tab opens and show amounts after a worker is selected.
+- No API or data migration is required. Web typecheck, lint, two web tests, the workforce API test, and Playwright TypeScript and lint checks passed. The event payroll browser journey requires the isolated Atlas and Clerk settings in `.env.e2e`.

@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { apiRequest, apiRequestNoContent, eventAuditResponseSchema, itemPageSchema } from '../../shared/api.js';
 import { Modal } from '../../shared/components/modal.js';
 import { AdminEventReconciliation } from './inventory.js';
-import { AdminEventWorkforce } from './workforce.js';
+import { AdminWorkforce } from './workforce.js';
 import { AdminEventInvoices } from './billing.js';
 
 const statusSchema = z.enum(['UPCOMING', 'ACTIVE', 'CLOSED']);
@@ -120,7 +120,7 @@ function EventDetails({ event, driverNames, drivers, assigning, assignmentError,
       {auditQuery.isPending ? <p className="muted">Loading event history…</p> : auditQuery.isError ? <p className="error-message" role="alert">{auditQuery.error.message}</p> : !trips.length ? <p className="muted">No trips recorded for this event yet.</p> : <div className="driver-history-list">{[...trips].reverse().map((trip) => <article className="driver-history-card" key={trip.id}><span className={`driver-history-icon ${trip.operation.toLowerCase()}`}>{trip.operation === 'LOAD' ? '↑' : '↓'}</span><div className="driver-history-content"><div className="driver-history-heading"><div><strong>{trip.operation === 'LOAD' ? 'Loaded items' : 'Returned items'}</strong>{trip.correctsTripId && <span className="driver-correction-tag">Correction</span>}</div><time>{dateTime(trip.createdAt)}</time></div><p className="muted">Recorded by {trip.actorDisplayName ?? 'Name unavailable'}</p><ul>{trip.lines.map((line) => <li key={line.itemId}><span>{names.get(line.itemId) ?? line.itemId}</span><strong>{trip.operation === 'LOAD' ? `${line.quantity} loaded` : `${line.quantity} returned`}</strong>{line.damagedQuantity > 0 && <small>{line.damagedQuantity} damaged {trip.damageApprovalStatus === 'PENDING' ? 'reported - awaiting admin review' : 'approved'}</small>}{line.missingQuantity > 0 && <small>{line.missingQuantity} reported missing</small>}</li>)}</ul>{trip.correctionReason && <p className="driver-history-reason">Correction reason: {trip.correctionReason}</p>}</div></article>)}</div>}
     </section>}
     {tab === 'drivers' && <EventDriverAssignments event={event} driverNames={driverNames} drivers={drivers} assigning={assigning} error={assignmentError} onAssign={onAssign} />}
-    {tab === 'workforce' && <AdminEventWorkforce eventId={event.id} eventName={event.name} />}
+    {tab === 'workforce' && <AdminWorkforce key={event.id} fixedEvent={event} />}
     {tab === 'invoices' && <AdminEventInvoices eventId={event.id} eventName={event.name} />}
     {tab === 'reconciliation' && <AdminEventReconciliation key={event.id} eventId={event.id} finalized={Boolean(audit?.stock.reconciliation)} />}
     {confirmClose && <Modal title="Close this event?" onClose={() => setConfirmClose(false)}><p>Drivers will no longer be able to record loads, returns, or corrections after this event is closed.</p><div className="modal-actions"><button className="button button-secondary" type="button" onClick={() => setConfirmClose(false)}>Keep active</button><button className="button button-danger" type="button" disabled={statusChanging} onClick={() => { setConfirmClose(false); onChangeStatus('CLOSED'); }}>Close event</button></div></Modal>}
