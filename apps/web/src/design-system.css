@@ -1,0 +1,58 @@
+@layer theme, base, components, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities);
+
+:root {
+  --background: #f5f5ef;
+  --foreground: #202c24;
+  --card: #fffefa;
+  --card-foreground: var(--foreground);
+  --primary: #234b36;
+  --primary-hover: #1b3c2b;
+  --primary-foreground: #fff;
+  --secondary: #eaf0e7;
+  --secondary-foreground: #294b35;
+  --muted: #eeefe8;
+  --muted-foreground: #536259;
+  --accent: #eaf0e7;
+  --accent-foreground: #294b35;
+  --border: #dce2d8;
+  --input: #a8b5aa;
+  --ring: #477653;
+  --destructive: #9e3b32;
+  --destructive-surface: #fcf1ee;
+  --sidebar: #1b2e24;
+  --sidebar-foreground: #edf3ea;
+  --sidebar-muted: #b7c6b8;
+  --sidebar-accent: #304a3a;
+  --radius: 0.625rem;
+  --gutter: clamp(1rem, 3vw, 2.5rem);
+  --font-body: "DM Sans", "Segoe UI", sans-serif;
+  --font-heading: "Manrope", "Segoe UI", sans-serif;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-destructive: var(--destructive);
+  --color-destructive-surface: var(--destructive-surface);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-muted: var(--sidebar-muted);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --radius-md: var(--radius);
+}
