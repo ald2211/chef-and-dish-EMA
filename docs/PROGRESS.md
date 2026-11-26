@@ -306,3 +306,9 @@ Immediate next slice: continue Phase 20 with isolated API persistence and browse
 - Assigned drivers share the event's trip history and stock totals. Open active event screens refresh trips, outstanding quantities, and the selected load warehouse's availability every 15 seconds.
 - Driver history and admin activity show the recorded actor's display name. The API resolves names in one lookup per activity page and retains older trips when a name is unavailable. Existing event access and correction permissions still apply. No data migration is required.
 - Workspace typecheck, lint, 22 API source tests, and OpenAPI validation passed. The Playwright journey supports an optional second Clerk driver in `CLERK_TEST_SECOND_DRIVER_EMAIL` to verify automatic updates across accounts. Browser execution requires the isolated Atlas and Clerk configuration in `.env.e2e`.
+
+## Workspace access notice (2026-11-26)
+
+- Signed-in users see a branded notice while their access is checked. Users who need access see “Your account is under verification” with administrator guidance, a retry action, and a sign-out action.
+- The web client uses the existing API error code to distinguish denied access from a failed check. Identity cache entries are scoped to the sign-in session. No API contract or data migration is needed.
+- Web typecheck, lint, two API client tests, workspace build, and Playwright TypeScript and lint checks passed. The browser retry scenario requires the isolated Atlas and Clerk configuration in `.env.e2e`.

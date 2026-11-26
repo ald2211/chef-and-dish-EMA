@@ -353,7 +353,44 @@ input::placeholder { color: #abb4ac; }
 .login-card .brand-mark { margin-bottom: 26px; }
 .login-card h1 { margin-bottom: 9px; }
 .login-card .button { margin-top: 13px; min-width: 110px; }
-.access-error { max-width: 600px; }
+.access-card {
+  width: min(500px, 100%);
+  padding: clamp(20px, 5vw, 34px);
+  border: 1px solid #e3e9e1;
+  border-radius: 16px;
+  background: #fff;
+  box-shadow: 0 18px 60px rgba(33, 55, 38, .08);
+}
+.access-brand {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  margin-bottom: 24px;
+  color: #263f30;
+  font: 800 16px Manrope, sans-serif;
+}
+.access-notice {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid #dce8d6;
+  border-radius: 10px;
+  background: #f2f7ef;
+  color: #3b5544;
+}
+.access-notice-attention { border-color: #eadabc; background: #fcf6e9; color: #624722; }
+.access-notice h1 { margin: 0 0 6px; font-size: clamp(16px, 3vw, 20px); }
+.access-notice p { margin: 0; font-size: 13px; line-height: 1.55; }
+.access-spinner, .access-notice-icon { width: 24px; height: 24px; border-radius: 50%; }
+.access-spinner { border: 2px solid #ccdcca; border-top-color: #3b5544; animation: access-spin .9s linear infinite; }
+.access-notice-icon { display: grid; place-items: center; background: #f2e4c9; font-weight: 800; }
+.access-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; }
+.access-actions .button { min-height: 44px; }
+.access-actions .button:focus-visible { outline: 2px solid #45634b; outline-offset: 2px; }
+@keyframes access-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .access-spinner, .access-actions .button { animation: none; transition: none; } }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; }
 
 @media (max-width: 1120px) { .metric-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } .form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .form-grid > button { justify-self: start; } }

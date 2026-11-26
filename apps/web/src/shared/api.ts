@@ -6,6 +6,18 @@ const errorEnvelope = z.object({
   error: z.object({ code: z.string(), message: z.string(), requestId: z.string() })
 });
 
+export class ApiError extends Error {
+  constructor(readonly status: number, readonly code: string | undefined, message: string) {
+    super(message);
+    this.name = 'ApiError';
+  }
+}
+
+function apiError(status: number, payload: unknown): ApiError {
+  const parsed = errorEnvelope.safeParse(payload);
+  return new ApiError(status, parsed.data?.error.code, parsed.data?.error.message ?? 'The request could not be completed.');
+}
+
 export async function apiRequest<T>(
   path: string,
   token: string,
@@ -17,10 +29,7 @@ export async function apiRequest<T>(
   if (init.body !== undefined) headers.set('Content-Type', 'application/json');
   const response = await fetch(`${apiBaseUrl}${path}`, { ...init, headers });
   const payload: unknown = await response.json().catch(() => undefined);
-  if (!response.ok) {
-    const parsed = errorEnvelope.safeParse(payload);
-    throw new Error(parsed.success ? parsed.data.error.message : 'The request could not be completed.');
-  }
+  if (!response.ok) throw apiError(response.status, payload);
   return schema.parse(payload);
 }
 
@@ -31,8 +40,7 @@ export async function apiRequestNoContent(path: string, token: string, init: Req
   const response = await fetch(`${apiBaseUrl}${path}`, { ...init, headers });
   if (response.ok) return;
   const payload: unknown = await response.json().catch(() => undefined);
-  const parsed = errorEnvelope.safeParse(payload);
-  throw new Error(parsed.success ? parsed.data.error.message : 'The request could not be completed.');
+  throw apiError(response.status, payload);
 }
 
 export const identityResponseSchema = z.object({
