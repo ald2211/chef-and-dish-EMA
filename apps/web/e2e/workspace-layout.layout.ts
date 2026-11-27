@@ -84,6 +84,119 @@ async function assertNoPageOverflow(page: Page) {
   await expect.poll(() => page.locator('html').evaluate((root) => root.scrollWidth - root.clientWidth)).toBe(0);
 }
 
+test('admin navigation animates in both directions when motion is enabled', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.setViewportSize({ width: 1440, height: 880 });
+  await mockWorkspace(page, 'ADMIN');
+  await page.goto('/');
+  const shell = page.locator('.admin-shell');
+  const panel = page.locator('.workspace-drawer-panel');
+  for (const [target, property] of [[shell, 'grid-template-columns'], [panel, 'transform']] as const) {
+    await target.evaluate((element, propertyName) => {
+      let transitions = 0;
+      element.addEventListener('transitionstart', (event) => {
+        if (event.target === element && event instanceof TransitionEvent && event.propertyName === propertyName) {
+          element.setAttribute('data-test-transitions', String(++transitions));
+        }
+      });
+    }, property);
+  }
+
+  await page.getByRole('button', { name: 'Collapse sidebar' }).click();
+  await expect(shell).toHaveAttribute('data-test-transitions', '1');
+  const sidebar = page.getByRole('complementary', { name: 'Admin sidebar' });
+  await expect(sidebar).toHaveCSS('width', '76px');
+  await page.getByRole('button', { name: 'Expand sidebar' }).click();
+  await expect(shell).toHaveAttribute('data-test-transitions', '2');
+  await expect(sidebar).toHaveCSS('width', '248px');
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  const menu = page.getByRole('button', { name: 'Open navigation' });
+  await menu.click();
+  await expect(panel).toHaveAttribute('data-test-transitions', '1');
+  await expect(panel).toHaveCSS('transform', 'matrix(1, 0, 0, 1, 0, 0)');
+  await page.keyboard.press('Escape');
+  await expect(panel).toHaveAttribute('data-test-transitions', '2');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(menu).toBeFocused();
+});
+
+for (const width of [1024, 1440]) {
+  test(`desktop sidebar stays in view and scrolls independently at ${width}px`, async ({ page }, testInfo) => {
+    const height = 360;
+    await page.setViewportSize({ width, height });
+    await mockWorkspace(page, 'ADMIN');
+    await page.goto('/');
+    const sidebar = page.getByRole('complementary', { name: 'Admin sidebar' });
+    const nav = sidebar.getByRole('navigation');
+    const collapse = sidebar.getByRole('button', { name: 'Collapse sidebar' });
+    await expect(collapse).toBeVisible();
+    await page.evaluate(() => window.scrollTo(0, 150));
+    const pageScroll = await page.evaluate(() => window.scrollY);
+    expect(pageScroll).toBeGreaterThan(0);
+    expect(await sidebar.boundingBox()).toMatchObject({ y: 0, height });
+
+    await nav.hover();
+    await page.mouse.wheel(0, 500);
+    await expect.poll(() => nav.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+    expect(await page.evaluate(() => window.scrollY)).toBe(pageScroll);
+    await expect(collapse).toBeInViewport();
+    await expect(nav.getByRole('button', { name: 'User management' })).toBeInViewport();
+
+    const sidebarWidth = (await sidebar.boundingBox())?.width ?? 0;
+    await collapse.click();
+    expect((await sidebar.boundingBox())?.width).toBeLessThan(sidebarWidth);
+    await expect(nav.getByRole('button', { name: 'Operations overview' })).toHaveAttribute('aria-current', 'page');
+    await nav.getByRole('button', { name: 'Events', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Events', exact: true })).toBeVisible();
+    await sidebar.getByRole('button', { name: 'Expand sidebar' }).click();
+    expect((await sidebar.boundingBox())?.width).toBe(sidebarWidth);
+    await assertNoPageOverflow(page);
+    if (width === 1440) await page.screenshot({ path: testInfo.outputPath('desktop-sidebar.png') });
+  });
+}
+
+for (const width of [360, 390, 768]) {
+  test.describe(`${width}px touch viewport`, () => {
+    test.use({ viewport: { width, height: 360 }, isMobile: true, hasTouch: true });
+
+    test('mobile navigation drawer opens and scrolls', async ({ page }, testInfo) => {
+      await mockWorkspace(page, 'ADMIN');
+      await page.goto('/');
+      await expect(page.getByRole('complementary', { name: 'Admin sidebar' })).toHaveCount(0);
+      const menu = page.getByRole('button', { name: 'Open navigation' });
+      await menu.press('Enter');
+      const drawer = page.getByRole('dialog', { name: 'Chef & Dish navigation' });
+      await expect(drawer.getByRole('button', { name: 'Close' })).toBeFocused();
+      await expect(drawer.getByRole('button', { name: 'Events', exact: true })).toHaveCSS('min-height', '44px');
+      const nav = drawer.getByRole('navigation');
+      await nav.hover();
+      await page.mouse.wheel(0, 500);
+      await expect.poll(() => nav.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+      await expect(nav.getByRole('button', { name: 'User management' })).toBeInViewport();
+      await assertNoPageOverflow(page);
+      if (width === 390) await page.screenshot({ path: testInfo.outputPath('mobile-drawer.png') });
+
+      await page.keyboard.press('Escape');
+      await expect(drawer).toHaveCount(0);
+      await expect(menu).toBeFocused();
+      await page.evaluate(() => window.scrollTo(0, 150));
+      await expect(menu).toBeInViewport();
+      await menu.tap();
+      await page.touchscreen.tap(width - 10, 100);
+      await expect(drawer).toHaveCount(0);
+      await menu.tap();
+      await drawer.getByRole('button', { name: 'Events', exact: true }).tap();
+      await expect(drawer).toHaveCount(0);
+      await expect(page.getByRole('heading', { name: 'Events', exact: true })).toBeVisible();
+      await menu.tap();
+      await page.setViewportSize({ width: 1024, height: 360 });
+      await expect(drawer).toHaveCount(0);
+      await expect(page.getByRole('complementary', { name: 'Admin sidebar' })).toBeVisible();
+    });
+  });
+}
+
 for (const width of widths) {
   test.describe(`${width}px viewport`, () => {
     test.use({ viewport: { width, height: 880 }, isMobile: width <= 768, hasTouch: width <= 768 });

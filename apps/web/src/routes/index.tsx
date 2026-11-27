@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { SignInButton, SignOutButton, UserButton, useAuth } from '@clerk/react';
 import { useQuery } from '@tanstack/react-query';
 import { createRoute } from '@tanstack/react-router';
+import { AdminLayout } from '../app/workspace-layout.js';
 import { ApiError, apiRequest, identityResponseSchema } from '../shared/api.js';
 import { AdminDashboard, type AdminSection } from '../features/admin/dashboard.js';
 import { AdminEvents } from '../features/admin/events.js';
@@ -82,26 +83,20 @@ function HomePage() {
   }
   if (!role) return <AccessNotice state="checking" />;
 
-  const adminNavigation: Array<{ id: AdminSection; label: string }> = [
-    { id: 'overview', label: 'Operations overview' },
-    { id: 'events', label: 'Events' },
-    { id: 'stock-management', label: 'Stock management' },
-    { id: 'drivers', label: 'Drivers' },
-    { id: 'user-access', label: 'User management' },
-    { id: 'billing', label: 'Customers & billing' },
-    { id: 'workforce', label: 'Workforce ledger' }
-  ];
+  if (role === 'ADMIN') return <AdminLayout active={adminSection} onSelect={setAdminSection} account={<UserButton />}>
+    {adminSection === 'events' ? <AdminEvents /> : adminSection === 'stock-management' ? <AdminStockManagement /> : <AdminDashboard section={adminSection} />}
+  </AdminLayout>;
+
   return <div className="app-shell">
     <aside className="sidebar"><a className="brand" href="/" aria-label="Chef and Dish home"><span className="brand-mark">C&amp;D</span><span>Chef <i>&amp;</i> Dish</span></a>
       <p className="nav-caption">WORKSPACE</p><nav className="sidebar-nav" aria-label="Workspace navigation">
-        {role === 'ADMIN' && adminNavigation.map((item) => <button key={item.id} className={adminSection === item.id ? 'nav-item active' : 'nav-item'} type="button" aria-current={adminSection === item.id ? 'page' : undefined} onClick={() => setAdminSection(item.id)}><span className="nav-dot" />{item.label}</button>)}
-        {role === 'DRIVER' && <div className="nav-item active"><span className="nav-dot" />Stock trips</div>}
+        <div className="nav-item active"><span className="nav-dot" />Stock trips</div>
       </nav>
       <div className="sidebar-foot"><span className="status-dot" />Connected workspace</div>
     </aside>
-    <div className="main-column"><header className="topbar"><div><span className="topbar-label">CHEF &amp; DISH</span><span className="topbar-separator">/</span><span>{role === 'DRIVER' ? 'Driver' : role === 'ADMIN' ? 'Admin' : 'Workspace'}</span></div><UserButton /></header>
+    <div className="main-column"><header className="topbar"><div><span className="topbar-label">CHEF &amp; DISH</span><span className="topbar-separator">/</span><span>Driver</span></div><UserButton /></header>
       <main className="workspace-content">
-        {role === 'ADMIN' ? adminSection === 'events' ? <AdminEvents /> : adminSection === 'stock-management' ? <AdminStockManagement /> : <AdminDashboard section={adminSection} /> : <DriverOperations />}
+        <DriverOperations />
       </main>
     </div>
   </div>;

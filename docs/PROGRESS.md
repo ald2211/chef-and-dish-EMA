@@ -330,3 +330,9 @@ Immediate next slice: continue Phase 20 with isolated API persistence and browse
 
 - The preview build uses the existing Clerk development configuration and skips API calls until the API is connected. Removed an unsupported modal prop and declared the existing Lucide import in the web manifest and lockfile so Pages can build from GitHub. No API contract or data migration is required.
 - A fresh frozen-lockfile install and web build passed, including typecheck. Web lint, three unit tests, and a Chromium smoke check with the Clerk fixture passed. The last full layout suite run failed before this slice. Next, publish the build on Cloudflare Pages and verify the hosted page.
+
+## Responsive admin sidebar (2026-11-27)
+
+- The admin sidebar stays pinned to the viewport on desktop, scrolls its links independently, and collapses to an icon rail. Below 1024px, a sticky menu button opens a scrollable drawer with touch controls and keyboard dismissal.
+- The desktop rail and mobile drawer animate in both directions over 220ms. The drawer keeps focus inside until it finishes closing. Reduced-motion users get instant changes.
+- No API contract or data migration is required. Web typecheck, lint, production build, three unit tests, and six targeted Chromium layout tests passed. The browser checks cover motion in both directions and responsive behavior at five viewport widths. The build reports the existing dependency annotation and bundle size warnings.

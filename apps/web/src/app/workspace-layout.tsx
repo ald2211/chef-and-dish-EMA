@@ -1,11 +1,9 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
-  CalendarDays, ChevronRight, ClipboardList, LayoutDashboard, Menu, Package,
-  PanelLeftClose, PanelLeftOpen, ReceiptText, ShieldCheck, Truck, Users
+  CalendarDays, ClipboardList, LayoutDashboard, Menu, Package,
+  PanelLeftClose, PanelLeftOpen, ReceiptText, ShieldCheck, Truck, Users, X
 } from 'lucide-react';
 import type { AdminSection } from '../features/admin/dashboard.js';
-import { Modal } from '../shared/components/modal.js';
-import { Button } from '../shared/components/ui.js';
 
 const navigation: { label: string; pages: { id: AdminSection; label: string; icon: typeof Truck }[] }[] = [
   { label: 'Operations', pages: [
@@ -21,22 +19,22 @@ const navigation: { label: string; pages: { id: AdminSection; label: string; ico
   ] }
 ];
 
-function WorkspaceBrand({ compact = false, className = '' }: { compact?: boolean; className?: string }) {
-  return <a className={`workspace-brand ${className}`} href="/" aria-label="Chef and Dish home"><span className="brand-mark" aria-hidden="true">C&amp;D</span><span className={compact ? 'sr-only' : undefined}>Chef &amp; Dish</span></a>;
+function WorkspaceBrand() {
+  return <a className="brand workspace-brand" href="/" aria-label="Chef and Dish home"><span className="brand-mark" aria-hidden="true">C&amp;D</span><span className="workspace-brand-label">Chef <i>&amp;</i> Dish</span></a>;
 }
 
-function AdminNavigation({ active, compact = false, onSelect }: { active: AdminSection; compact?: boolean; onSelect: (page: AdminSection) => void }) {
-  return <nav className="workspace-nav" aria-label="Workspace navigation">
+function AdminNavigation({ id, active, compact = false, onSelect }: { id?: string; active: AdminSection; compact?: boolean; onSelect: (page: AdminSection) => void }) {
+  return <nav id={id} className="workspace-nav" aria-label="Workspace navigation">
     {navigation.map((group) => <div className="workspace-nav-group" key={group.label}>
-      <p className={compact ? 'sr-only' : 'workspace-nav-label'}>{group.label}</p>
+      <p className="workspace-nav-label">{group.label}</p>
       {group.pages.map(({ id, label, icon: Icon }) => <button
         key={id}
         type="button"
-        className="workspace-nav-link"
+        className={active === id ? 'nav-item workspace-nav-link active' : 'nav-item workspace-nav-link'}
         aria-current={active === id ? 'page' : undefined}
         title={compact ? label : undefined}
         onClick={() => onSelect(id)}
-      ><Icon aria-hidden="true" size={19} strokeWidth={1.8} /><span className={compact ? 'sr-only' : undefined}>{label}</span></button>)}
+      ><Icon aria-hidden="true" size={19} strokeWidth={1.8} /><span className="workspace-nav-link-label">{label}</span></button>)}
     </div>)}
   </nav>;
 }
@@ -44,41 +42,84 @@ function AdminNavigation({ active, compact = false, onSelect }: { active: AdminS
 export function AdminLayout({ active, onSelect, account, children }: { active: AdminSection; onSelect: (section: AdminSection) => void; account: ReactNode; children: ReactNode }) {
   const [compact, setCompact] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const label = navigation.flatMap((group) => group.pages).find((page) => page.id === active)?.label;
+  const drawerRef = useRef<HTMLDialogElement>(null);
+  const drawerPanelRef = useRef<HTMLDivElement>(null);
+  const closeButtonRef = useRef<HTMLButtonElement>(null);
+
+  async function closeDrawer() {
+    const drawer = drawerRef.current;
+    if (!drawer?.open || drawer.hasAttribute('data-closing')) return;
+
+    drawer.setAttribute('data-closing', '');
+    const animations = drawerPanelRef.current?.getAnimations() ?? [];
+    await Promise.allSettled(animations.map((animation) => animation.finished));
+    if (drawer.hasAttribute('data-closing')) {
+      drawer.close();
+      drawer.removeAttribute('data-closing');
+    }
+  }
+
   useEffect(() => {
     const desktop = window.matchMedia('(min-width: 1024px)');
-    const sync = () => { if (desktop.matches) setDrawerOpen(false); };
+    const sync = () => {
+      if (desktop.matches) {
+        drawerRef.current?.close();
+        drawerRef.current?.removeAttribute('data-closing');
+      }
+    };
     desktop.addEventListener('change', sync);
     return () => desktop.removeEventListener('change', sync);
   }, []);
 
-  return <div className={`admin-shell bg-muted/30 ${compact ? 'admin-shell-compact' : ''}`}>
+  return <div className={compact ? 'admin-shell admin-shell-compact' : 'admin-shell'}>
     <a className="workspace-skip" href="#workspace-main">Skip to content</a>
     <aside className="admin-sidebar" aria-label="Admin sidebar">
-      <WorkspaceBrand compact={compact} />
-      <AdminNavigation active={active} compact={compact} onSelect={onSelect} />
-      <button
-        type="button"
-        className="workspace-nav-link workspace-collapse"
-        aria-label={compact ? 'Expand sidebar' : 'Collapse sidebar'}
-        aria-expanded={!compact}
-        onClick={() => setCompact((current) => !current)}
-      >{compact ? <PanelLeftOpen aria-hidden="true" size={19} /> : <PanelLeftClose aria-hidden="true" size={19} />}{!compact && <span>Collapse sidebar</span>}</button>
+      <div className="workspace-sidebar-heading">
+        <WorkspaceBrand />
+        <button
+          type="button"
+          className="workspace-icon-button workspace-sidebar-toggle"
+          aria-label={compact ? 'Expand sidebar' : 'Collapse sidebar'}
+          title={compact ? 'Expand sidebar' : 'Collapse sidebar'}
+          aria-controls="admin-sidebar-nav"
+          aria-expanded={!compact}
+          onClick={() => setCompact((current) => !current)}
+        >{compact ? <PanelLeftOpen aria-hidden="true" size={19} /> : <PanelLeftClose aria-hidden="true" size={19} />}</button>
+      </div>
+      <AdminNavigation id="admin-sidebar-nav" active={active} compact={compact} onSelect={onSelect} />
     </aside>
-    <div className="workspace-main-column min-w-0">
-      <header className="workspace-topbar">
-        <div className="flex min-w-0 items-center gap-2.5">
-          <Button variant="outline" className="workspace-mobile-menu workspace-icon-button" aria-label="Open navigation" aria-haspopup="dialog" aria-expanded={drawerOpen} onClick={() => setDrawerOpen(true)}><Menu aria-hidden="true" size={20} /></Button>
-          <WorkspaceBrand compact className="workspace-mobile-brand" />
-          <p className="workspace-breadcrumb m-0 flex min-w-0 items-center gap-2"><span className="workspace-breadcrumb-root">Administration</span><ChevronRight aria-hidden="true" className="workspace-breadcrumb-separator size-4 shrink-0" /><span className="truncate font-semibold text-foreground">{label}</span></p>
+    <div className="main-column">
+      <header className="topbar workspace-topbar">
+        <div className="workspace-topbar-label">
+          <button type="button" className="workspace-mobile-menu workspace-icon-button" aria-label="Open navigation" aria-haspopup="dialog" aria-controls="admin-navigation-drawer" aria-expanded={drawerOpen} onClick={(event) => {
+            event.currentTarget.focus();
+            drawerRef.current?.showModal();
+            closeButtonRef.current?.focus();
+            setDrawerOpen(true);
+          }}><Menu aria-hidden="true" size={20} /></button>
+          <div><span className="topbar-label">CHEF &amp; DISH</span><span className="topbar-separator">/</span><span>Admin</span></div>
         </div>
-        <div className="workspace-account shrink-0">{account}</div>
+        {account}
       </header>
       <main id="workspace-main" tabIndex={-1} className="workspace-content">{children}</main>
     </div>
-    {drawerOpen && <Modal title="Chef & Dish navigation" onClose={() => setDrawerOpen(false)}>
-      <AdminNavigation active={active} onSelect={(section) => { onSelect(section); setDrawerOpen(false); }} />
-    </Modal>}
+    <dialog
+      ref={drawerRef}
+      id="admin-navigation-drawer"
+      className="workspace-drawer"
+      aria-label="Chef & Dish navigation"
+      onClose={() => setDrawerOpen(false)}
+      onCancel={(event) => { event.preventDefault(); void closeDrawer(); }}
+      onClick={(event) => { if (event.target === event.currentTarget) void closeDrawer(); }}
+    >
+      <div ref={drawerPanelRef} className="workspace-drawer-panel">
+        <div className="workspace-sidebar-heading">
+          <WorkspaceBrand />
+          <button ref={closeButtonRef} type="button" className="workspace-icon-button" aria-label="Close" onClick={() => void closeDrawer()}><X aria-hidden="true" size={20} /></button>
+        </div>
+        <AdminNavigation active={active} onSelect={(section) => { onSelect(section); void closeDrawer(); }} />
+      </div>
+    </dialog>
   </div>;
 }
 
