@@ -343,3 +343,9 @@ Immediate next slice: continue Phase 20 with isolated API persistence and browse
 - Removed warehouse management endpoints and the warehouse forms, filters, and selectors. The API resolves `WH-ARK` for new stock operations, and location IDs remain on internal records for stock transactions and audit history. Older requests can specify the ID of `WH-ARK` during the transition.
 - A fresh database provisions the fixed warehouse on first use. An existing database with other warehouses requires an explicit stock cutover before this version is deployed.
 - `pnpm check`, `pnpm validate:openapi`, `pnpm build`, and two targeted Chromium tests passed. The full browser journey requires isolated Atlas and Clerk settings in `.env.e2e`. The web build reports the existing dependency annotation and bundle-size warnings.
+
+## Automatic inventory SKUs (2026-11-29)
+
+- Add item accepts a name, free-text unit, and optional opening quantity. The API generates an immutable SKU from the item ID and retries against the existing unique index if an older SKU collides.
+- Existing item IDs and SKUs require no migration. OpenAPI documents the simplified creation request. Added coverage for duplicate names, collision retries, and creating “8 feet counter” with the custom unit “feets”.
+- `pnpm check`, `pnpm validate:openapi`, `pnpm build`, and three targeted Chromium tests passed. The full browser journey requires isolated Atlas and Clerk credentials.

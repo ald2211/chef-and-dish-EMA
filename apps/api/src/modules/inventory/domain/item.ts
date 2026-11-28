@@ -6,7 +6,6 @@ export interface InventoryItem {
 }
 
 export interface NewInventoryItem {
-  sku: string;
   name: string;
   unit: string;
 }

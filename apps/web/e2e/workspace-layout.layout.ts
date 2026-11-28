@@ -80,6 +80,27 @@ async function assertNoPageOverflow(page: Page) {
   await expect.poll(() => page.locator('html').evaluate((root) => root.scrollWidth - root.clientWidth)).toBe(0);
 }
 
+test('admin adds an item with a generated SKU and a custom unit', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mockWorkspace(page, 'ADMIN');
+  const counter = { name: '8 feet counter', unit: 'feets' };
+  const sku = 'ITEM-64B000000000000000000002';
+  await page.route('**/inventory/items', (route) => route.fulfill({ status: 201, json: { data: { id: itemId, sku, ...counter } } }));
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Open navigation' }).click();
+  await page.getByRole('button', { name: 'Stock management', exact: true }).click();
+  await page.getByRole('tab', { name: 'Add item' }).click();
+  await expect(page.getByLabel('Unique SKU')).toHaveCount(0);
+  await page.getByRole('textbox', { name: 'Item name' }).fill(counter.name);
+  await page.getByRole('textbox', { name: 'Unit' }).fill(counter.unit);
+  const submission = page.waitForRequest('**/inventory/items');
+  await page.getByRole('button', { name: 'Add item', exact: true }).click();
+  expect((await submission).postDataJSON()).toEqual(counter);
+  await expect(page.getByRole('heading', { name: counter.name })).toBeVisible();
+  await expect(page.getByText(`${sku} · counted in ${counter.unit}`)).toBeVisible();
+  await assertNoPageOverflow(page);
+});
+
 test('admin adjusts stock without choosing a warehouse', async ({ page }) => {
   await mockWorkspace(page, 'ADMIN');
   await page.route('**/inventory/stock-adjustments', (route) => route.fulfill({ status: 201, json: { data: { id: 'adjustment' } } }));

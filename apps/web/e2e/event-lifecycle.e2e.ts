@@ -6,7 +6,6 @@ const adminEmail = process.env.CLERK_TEST_ADMIN_EMAIL ?? '';
 const driverEmail = process.env.CLERK_TEST_DRIVER_EMAIL ?? '';
 const secondDriverEmail = process.env.CLERK_TEST_SECOND_DRIVER_EMAIL;
 const runId = `${Date.now()}`;
-const sku = `E2E-${runId}`;
 const itemName = `E2E Dinner Plate ${runId}`;
 const eventName = `E2E Catering ${runId}`;
 
@@ -31,7 +30,6 @@ test('admin and assigned driver complete an event stock lifecycle', async ({ pag
   await expect(page.getByRole('tab', { name: 'Locations' })).toHaveCount(0);
   await page.getByRole('tab', { name: 'Add item' }).click();
   await page.getByLabel('Item name').fill(itemName);
-  await page.getByLabel('Unique SKU').fill(sku);
   await page.getByLabel('Unit').fill('piece');
   await expect(page.getByLabel('Opening location')).toHaveCount(0);
   await page.getByLabel('Opening quantity').fill('5');
@@ -87,7 +85,11 @@ test('admin and assigned driver complete an event stock lifecycle', async ({ pag
     await expect(driverPage.getByRole('heading', { name: 'Your events' })).toBeVisible();
     await driverPage.locator('.driver-event-card').filter({ hasText: eventName }).click();
     await expect(driverPage.getByLabel('Load location')).toHaveCount(0);
-    await driverPage.getByLabel('Item 1').selectOption({ label: `${sku} · ${itemName} (piece)` });
+    const itemPicker = driverPage.getByLabel('Item 1');
+    const itemOption = itemPicker.getByRole('option').filter({ hasText: itemName });
+    const itemId = await itemOption.getAttribute('value');
+    if (!itemId) throw new Error('The new item is missing from the driver catalog.');
+    await itemPicker.selectOption(itemId);
     await driverPage.getByLabel('Loaded quantity').fill('4');
     await driverPage.getByRole('button', { name: 'Record load trip' }).click();
     await expect(driverPage.getByRole('status').filter({ hasText: 'LOAD trip recorded' })).toBeVisible();
@@ -102,7 +104,7 @@ test('admin and assigned driver complete an event stock lifecycle', async ({ pag
 
     await driverPage.getByRole('button', { name: 'Unload return' }).click();
     await expect(driverPage.getByLabel('Return warehouse')).toHaveCount(0);
-    await driverPage.getByLabel('Item 1').selectOption({ label: `${sku} · ${itemName} (piece)` });
+    await itemPicker.selectOption(itemId);
     await driverPage.getByLabel('Returned intact').fill('3');
     await driverPage.getByLabel('Reported missing').fill('1');
     const unloadStatuses: number[] = [];
@@ -151,8 +153,8 @@ test('admin and assigned driver complete an event stock lifecycle', async ({ pag
   }
 
   await page.getByRole('button', { name: 'Stock management' }).click();
-  await page.getByLabel('Search items').fill(sku);
-  const stockRow = page.getByRole('row').filter({ hasText: sku });
+  await page.getByLabel('Search items').fill(itemName);
+  const stockRow = page.getByRole('row').filter({ hasText: itemName });
   await expect(stockRow.locator('td').nth(1)).toHaveText('5');
   await expect(stockRow.locator('td').nth(2)).toHaveText('4');
   await expect(stockRow.locator('td').nth(3)).toHaveText('4');

@@ -9,7 +9,8 @@ const mocks = vi.hoisted(() => ({
   getAuth: vi.fn(),
   resolveIdentity: vi.fn(),
   getWarehouseId: vi.fn(),
-  recordUnloadTrip: vi.fn()
+  recordUnloadTrip: vi.fn(),
+  insertItem: vi.fn<(row: { sku: string }) => Promise<unknown>>()
 }));
 
 vi.mock('@clerk/express', () => ({ getAuth: mocks.getAuth }));
@@ -18,6 +19,7 @@ vi.mock('../../../container/register.js', () => ({ container: { resolve: () => (
 vi.mock('../../identity/application/resolve-identity.js', () => ({ resolveIdentity: mocks.resolveIdentity }));
 vi.mock('../../events/application/get-event.js', () => ({ getEvent: () => ({ status: 'ACTIVE' }) }));
 vi.mock('../infrastructure/location-model.js', () => ({ getStockWarehouseId: mocks.getWarehouseId }));
+vi.mock('../infrastructure/item-model.js', () => ({ ItemModel: { create: mocks.insertItem } }));
 vi.mock('../application/record-unload-trip.js', () => ({ recordUnloadTrip: mocks.recordUnloadTrip }));
 
 const app = express();
@@ -49,6 +51,41 @@ function submit(path: string, body: object, method = 'POST'): Promise<Response> 
     body: JSON.stringify(body)
   });
 }
+
+describe('catalog item creation', () => {
+  const item = { name: '8 feet counter', unit: 'feets' };
+
+  beforeEach(() => {
+    vi.resetAllMocks();
+    mocks.getAuth.mockReturnValue({ userId: 'user_test' });
+    mocks.resolveIdentity.mockResolvedValue({ clerkUserId: 'user_test', role: 'ADMIN' });
+    mocks.insertItem.mockImplementation(async (row) => row);
+  });
+
+  it('generates distinct SKUs for concurrent items with the same name and unit', async () => {
+    const responses = await Promise.all([submit('/items', item), submit('/items', item)]);
+    expect(responses.map((response) => response.status)).toEqual([201, 201]);
+    const records: unknown[] = await Promise.all(responses.map((response) => response.json()));
+    for (const record of records) {
+      expect(record).toEqual({ data: { ...item, id: expect.any(String), sku: expect.stringMatching(/^ITEM-[A-F0-9]{24}$/) } });
+    }
+    const savedSkus = mocks.insertItem.mock.calls.map(([row]) => row.sku);
+    expect(new Set(savedSkus).size).toBe(2);
+  });
+
+  it('retries if a generated SKU collides with an existing code', async () => {
+    mocks.insertItem.mockRejectedValueOnce({ code: 11000 });
+    expect((await submit('/items', item)).status).toBe(201);
+    expect(mocks.insertItem).toHaveBeenCalledTimes(2);
+    const attemptedSkus = mocks.insertItem.mock.calls.map(([row]) => row.sku);
+    expect(new Set(attemptedSkus).size).toBe(2);
+  });
+
+  it('rejects a caller-supplied SKU', async () => {
+    expect((await submit('/items', { ...item, sku: 'MANUAL' })).status).toBe(400);
+    expect(mocks.insertItem).not.toHaveBeenCalled();
+  });
+});
 
 describe('fixed stock warehouse', () => {
   beforeEach(() => {

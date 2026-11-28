@@ -31,11 +31,6 @@ const events = new MongooseEventRepository();
 const stockUnitOfWork = container.resolve<StockUnitOfWork>('stockUnitOfWork');
 const createItemSchema = z
   .object({
-    sku: z
-      .string()
-      .trim()
-      .toUpperCase()
-      .regex(/^[A-Z0-9][A-Z0-9_-]{0,39}$/),
     name: z.string().trim().min(1).max(160),
     unit: z.string().trim().min(1).max(40)
   })

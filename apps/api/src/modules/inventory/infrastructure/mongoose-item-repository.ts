@@ -21,13 +21,17 @@ function isDuplicateKeyError(error: unknown): error is { code: number } {
 
 export class MongooseItemRepository implements ItemRepository {
   async create(item: NewInventoryItem): Promise<InventoryItem> {
-    try {
-      const row = await ItemModel.create(item);
-      return toItem({ _id: row._id, sku: row.sku, name: row.name, unit: row.unit });
-    } catch (error) {
-      if (isDuplicateKeyError(error)) throw new AppError(409, 'SKU_ALREADY_EXISTS', 'An inventory item with this SKU already exists.');
-      throw error;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const id = new Types.ObjectId();
+      const sku = `ITEM-${id.toHexString().toUpperCase()}`;
+      try {
+        return toItem(await ItemModel.create({ _id: id, sku, name: item.name, unit: item.unit }));
+      } catch (error) {
+        // A SKU entered before automatic generation may already use this code.
+        if (!isDuplicateKeyError(error)) throw error;
+      }
     }
+    throw new AppError(503, 'ITEM_CODE_UNAVAILABLE', 'An item code could not be assigned. Please try again.');
   }
 
   async list(limit: number, after?: string): Promise<ItemPage> {

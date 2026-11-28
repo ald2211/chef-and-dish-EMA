@@ -8,7 +8,7 @@ const itemSchema = itemPageSchema.shape.data.element;
 const MAX_STOCK_UNITS = 10_000;
 const itemStockSchema = itemSchema.extend({ available: z.number().int(), reserved: z.number().int(), outOnEvent: z.number().int(), damaged: z.number().int(), missing: z.number().int(), current: z.number().int(), total: z.number().int() });
 const stockPageSchema = z.object({ data: z.array(itemStockSchema), pagination: z.object({ nextCursor: z.string().nullable() }) });
-const itemFormSchema = z.object({ sku: z.string().trim().toUpperCase().regex(/^[A-Z0-9][A-Z0-9_-]{0,39}$/), name: z.string().trim().min(1).max(160), unit: z.string().trim().min(1).max(40), initialQuantity: z.number().int().min(0).max(MAX_STOCK_UNITS) }).strict();
+const itemFormSchema = z.object({ name: z.string().trim().min(1).max(160), unit: z.string().trim().min(1).max(40), initialQuantity: z.number().int().min(0).max(MAX_STOCK_UNITS) }).strict();
 const adjustmentSchema = z.object({ itemId: z.string().regex(/^[0-9a-fA-F]{24}$/), action: z.enum(['ADD', 'REMOVE']), quantity: z.number().int().min(1).max(MAX_STOCK_UNITS), reason: z.string().trim().min(1).max(240) }).strict();
 const movementPageSchema = stockMovementPageSchema;
 type StockItem = z.infer<typeof itemStockSchema>;
@@ -31,7 +31,7 @@ export function AdminStockManagement() {
   const [reason, setReason] = useState('');
   const [adjustmentKey, setAdjustmentKey] = useState(newKey);
   const [feedback, setFeedback] = useState<{ error: boolean; text: string } | null>(null);
-  const [newItem, setNewItem] = useState({ sku: '', name: '', unit: '', initialQuantity: '0' });
+  const [newItem, setNewItem] = useState({ name: '', unit: '', initialQuantity: '0' });
   const [pendingOpeningStock, setPendingOpeningStock] = useState<{ itemId: string; quantity: number; idempotencyKey: string } | null>(null);
 
   const stockQuery = useInfiniteQuery({
@@ -71,7 +71,7 @@ export function AdminStockManagement() {
   });
   const addItem = useMutation({
     mutationFn: async ({ input, idempotencyKey }: { input: z.infer<typeof itemFormSchema>; idempotencyKey: string }) => {
-      const created = await apiRequest('/inventory/items', tokenOrThrow(await getToken()), z.object({ data: itemSchema }), { method: 'POST', body: JSON.stringify({ sku: input.sku, name: input.name, unit: input.unit }) });
+      const created = await apiRequest('/inventory/items', tokenOrThrow(await getToken()), z.object({ data: itemSchema }), { method: 'POST', body: JSON.stringify({ name: input.name, unit: input.unit }) });
       if (input.initialQuantity === 0) return { item: created.data, openingStockAdded: true, stockError: '', openingStockRequest: null };
       try {
         await apiRequest('/inventory/stock-adjustments', tokenOrThrow(await getToken()), z.object({ data: z.object({ id: z.string() }) }), {
@@ -84,7 +84,7 @@ export function AdminStockManagement() {
       }
     },
     onSuccess: async (result) => {
-      setNewItem({ sku: '', name: '', unit: '', initialQuantity: '0' });
+      setNewItem({ name: '', unit: '', initialQuantity: '0' });
       setSelectedItem({ ...result.item, available: result.openingStockAdded ? Number(newItem.initialQuantity) : 0, reserved: 0, outOnEvent: 0, damaged: 0, missing: 0, current: result.openingStockAdded ? Number(newItem.initialQuantity) : 0, total: result.openingStockAdded ? Number(newItem.initialQuantity) : 0 });
       setShowingDetails(true);
       setSelectedItemId(result.item.id);
@@ -144,9 +144,8 @@ export function AdminStockManagement() {
         {stockQuery.hasNextPage && <button className="text-button" type="button" disabled={stockQuery.isFetchingNextPage} onClick={() => void stockQuery.fetchNextPage()}>{stockQuery.isFetchingNextPage ? 'Loading…' : 'Load more items'}</button>}
       </section>
     </>}
-    {stockTab === 'add' && <section className="panel stock-add-panel"><div className="panel-heading"><div><p className="eyebrow">ITEM CATALOG</p><h2>Add an item</h2><p className="muted">Every item needs a unique SKU. You can also record its opening quantity.</p></div></div><form className="stock-add-form" onSubmit={submitNewItem}>
+    {stockTab === 'add' && <section className="panel stock-add-panel"><div className="panel-heading"><div><p className="eyebrow">ITEM CATALOG</p><h2>Add an item</h2></div></div><form className="stock-add-form" onSubmit={submitNewItem}>
       <label>Item name<input value={newItem.name} maxLength={160} onChange={(event) => setNewItem({ ...newItem, name: event.target.value })} placeholder="Dinner plate" required /></label>
-      <label>Unique SKU<input value={newItem.sku} maxLength={40} onChange={(event) => setNewItem({ ...newItem, sku: event.target.value.toUpperCase() })} placeholder="PLATE-DINNER" required /><small>Letters, numbers, hyphens, and underscores.</small></label>
       <label>Unit<input value={newItem.unit} maxLength={40} onChange={(event) => setNewItem({ ...newItem, unit: event.target.value })} placeholder="pieces" required /></label>
       <label>Opening quantity<input type="number" min="0" max={MAX_STOCK_UNITS} step="1" value={newItem.initialQuantity} onChange={(event) => setNewItem({ ...newItem, initialQuantity: event.target.value })} /><small>Whole units only; maximum {MAX_STOCK_UNITS.toLocaleString()} per item.</small></label>
       <button className="button" disabled={addItem.isPending}>{addItem.isPending ? 'Adding…' : 'Add item'}</button>
