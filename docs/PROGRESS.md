@@ -349,3 +349,29 @@ Immediate next slice: continue Phase 20 with isolated API persistence and browse
 - Add item accepts a name, free-text unit, and optional opening quantity. The API generates an immutable SKU from the item ID and retries against the existing unique index if an older SKU collides.
 - Existing item IDs and SKUs require no migration. OpenAPI documents the simplified creation request. Added coverage for duplicate names, collision retries, and creating “8 feet counter” with the custom unit “feets”.
 - `pnpm check`, `pnpm validate:openapi`, `pnpm build`, and three targeted Chromium tests passed. The full browser journey requires isolated Atlas and Clerk credentials.
+
+## Event allocations and shared driver checklist (2026-11-29)
+
+- Admins allocate stock or release unused quantities from an event's Stock allocation tab. Assigned drivers share the checklist, enter full or partial loads, and see items marked done after the saved quantities meet the allocation.
+- The load transaction consumes event reservations and records progress, stock balances, and movement history together. Corrections preserve historical stock sources and update the shared counts for reservation-backed trips. Existing records require no migration.
+- Driver unloads collect returned and reported-missing quantities. Admin reconciliation still confirms shortages and records damage. OpenAPI documents the checklist response and allocation limit.
+- `pnpm check`, `pnpm validate:openapi`, `pnpm build`, and eight targeted Chromium tests passed. Browser checks covered the stock allocation form on desktop and mobile, checklist loads and unloads, and retries. The full two-driver browser journey requires the isolated Atlas and Clerk settings in `.env.e2e`.
+
+## Event closeout and returned stock (2026-11-29)
+
+- Events and driver unloads show units still to return, reported missing, and held returns separately. Reconciliation uses the event's stored report counts and only exposes damage inputs for older pending damage reports.
+- New unloads record intact returns immediately and hold them until the admin closes the reconciled event. Close and stock release commit together with an immutable movement per item. Retries and concurrent close attempts release each return once.
+- Prior unloads retain their recorded stock treatment. Existing records require no migration. OpenAPI documents the progress fields and closeout behavior.
+- `pnpm check`, OpenAPI validation, the production build, and four targeted Chromium tests passed. The tests cover missing reports, hidden damage fields, corrections to held returns, and release on close without double credit. The full browser journey requires isolated Atlas and Clerk settings.
+
+## MongoDB startup recovery (2026-11-29)
+
+- MongoDB connection failures are retried with backoff. Data endpoints return `503 DATABASE_UNAVAILABLE` while the connection is unavailable. Liveness and readiness remain accessible.
+- Verified the local API returned a 503 during startup, then readiness returned 200 after reconnection. A read-only lookup against the configured Atlas `identityusers` collection succeeded. No migration required.
+- `pnpm check` and `pnpm validate:openapi` passed. The readiness regression test covers liveness, a fast database-unavailable response, and normal authentication after recovery.
+
+## Stock management display (2026-11-29)
+
+- Stock Management shows confirmed missing quantities in the item list and details. Removed damage totals and columns from both views. Item selection shows names and sends the item ID.
+- The display uses existing stock responses. Historical movements and stock accounting require no API change or migration.
+- Web typecheck, lint, unit tests, and two targeted Chromium tests passed. The stock check covers a nonzero missing count, name-only options, and mobile layout.

@@ -6,7 +6,7 @@ export interface EventRepository {
   listForActor(role: 'ADMIN' | 'DRIVER', clerkUserId: string): Promise<EventRecord[]>;
   findById(id: string): Promise<EventRecord | null>;
   findAccessibleById(id: string, role: 'ADMIN' | 'DRIVER', clerkUserId: string): Promise<EventRecord | null>;
-  update(id: string, event: NewEvent): Promise<EventRecord | null>;
+  update(id: string, event: NewEvent, expectedStatus: EventRecord['status']): Promise<EventRecord | null>;
   delete(id: string): Promise<boolean>;
   assignDriver(id: string, clerkUserId: string): Promise<EventRecord | null>;
   countAll(): Promise<number>;

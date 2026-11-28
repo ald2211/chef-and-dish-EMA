@@ -2,6 +2,7 @@ import { once } from 'node:events';
 import { createServer } from 'node:http';
 import express from 'express';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AppError } from '../../../shared/errors/app-error.js';
 import { errorHandler } from '../../../shared/http/error-handler.js';
 import { inventoryRouter } from './routes.js';
 
@@ -9,15 +10,17 @@ const mocks = vi.hoisted(() => ({
   getAuth: vi.fn(),
   resolveIdentity: vi.fn(),
   getWarehouseId: vi.fn(),
+  getEvent: vi.fn(),
+  listReservations: vi.fn(),
   recordUnloadTrip: vi.fn(),
   insertItem: vi.fn<(row: { sku: string }) => Promise<unknown>>()
 }));
 
 vi.mock('@clerk/express', () => ({ getAuth: mocks.getAuth }));
 vi.mock('../../../shared/config/env.js', () => ({ env: { clerkConfigured: true, initialAdminClerkUserIds: [] } }));
-vi.mock('../../../container/register.js', () => ({ container: { resolve: () => ({}) } }));
+vi.mock('../../../container/register.js', () => ({ container: { resolve: () => ({ listReservationsForEvent: mocks.listReservations }) } }));
 vi.mock('../../identity/application/resolve-identity.js', () => ({ resolveIdentity: mocks.resolveIdentity }));
-vi.mock('../../events/application/get-event.js', () => ({ getEvent: () => ({ status: 'ACTIVE' }) }));
+vi.mock('../../events/application/get-event.js', () => ({ getEvent: mocks.getEvent }));
 vi.mock('../infrastructure/location-model.js', () => ({ getStockWarehouseId: mocks.getWarehouseId }));
 vi.mock('../infrastructure/item-model.js', () => ({ ItemModel: { create: mocks.insertItem } }));
 vi.mock('../application/record-unload-trip.js', () => ({ recordUnloadTrip: mocks.recordUnloadTrip }));
@@ -93,6 +96,7 @@ describe('fixed stock warehouse', () => {
     mocks.getAuth.mockReturnValue({ userId: 'user_test' });
     mocks.resolveIdentity.mockResolvedValue({ clerkUserId: 'user_test', role: 'DRIVER' });
     mocks.getWarehouseId.mockResolvedValue(warehouseId);
+    mocks.getEvent.mockResolvedValue({ status: 'ACTIVE' });
     mocks.recordUnloadTrip.mockResolvedValue({ replayed: false, trip: { id: 'trip' } });
   });
 
@@ -103,6 +107,7 @@ describe('fixed stock warehouse', () => {
       eventId,
       locationId: warehouseId,
       returnLocationId: warehouseId,
+      returnCreditTiming: 'EVENT_CLOSE',
       lines: [{ itemId, quantity: 2, damagedQuantity: 0, missingQuantity: 0 }],
       idempotencyKey,
       actorClerkUserId: 'user_test'
@@ -119,5 +124,28 @@ describe('fixed stock warehouse', () => {
     expect((await fetch(baseUrl + '/locations')).status).toBe(404);
     expect((await submit('/locations', { code: 'OTHER', name: 'Other' })).status).toBe(404);
     expect((await submit(`/locations/${warehouseId}`, { code: 'OTHER', name: 'Other' }, 'PATCH')).status).toBe(404);
+  });
+});
+
+describe('shared event checklist access', () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    mocks.getAuth.mockReturnValue({ userId: 'user_driver' });
+    mocks.resolveIdentity.mockResolvedValue({ clerkUserId: 'user_driver', role: 'DRIVER' });
+    mocks.getEvent.mockResolvedValue({ status: 'ACTIVE' });
+    mocks.listReservations.mockResolvedValue({ reservations: [], nextCursor: null });
+  });
+
+  it('lists allocations after checking the driver assignment', async () => {
+    expect((await fetch(`${baseUrl}/events/${eventId}/reservations`)).status).toBe(200);
+    expect(mocks.getEvent).toHaveBeenCalledWith(eventId, 'DRIVER', 'user_driver', expect.any(Object));
+    expect(mocks.listReservations).toHaveBeenCalledOnce();
+  });
+
+  it('keeps another event’s checklist and allocation writes out of driver access', async () => {
+    mocks.getEvent.mockRejectedValue(new AppError(404, 'EVENT_NOT_FOUND', 'Event not found.'));
+    expect((await fetch(`${baseUrl}/events/${eventId}/reservations`)).status).toBe(404);
+    expect(mocks.listReservations).not.toHaveBeenCalled();
+    expect((await submit(`/events/${eventId}/reservations`, { itemId, quantity: 2, action: 'RESERVE', reason: 'Test' })).status).toBe(403);
   });
 });

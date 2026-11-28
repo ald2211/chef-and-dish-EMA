@@ -1,4 +1,4 @@
-import { Types } from 'mongoose';
+import mongoose, { Types, type ClientSession } from 'mongoose';
 import type { EventRepository } from '../application/event-repository.js';
 import type { EventListQuery, EventPage, EventRecord, NewEvent } from '../domain/event.js';
 import { EventModel } from './event-model.js';
@@ -70,10 +70,29 @@ export class MongooseEventRepository implements EventRepository {
     return row ? toRecord(row) : null;
   }
 
-  async update(id: string, event: NewEvent): Promise<EventRecord | null> {
-    const row = await EventModel.findByIdAndUpdate(new Types.ObjectId(id), { $set: event }, { new: true, runValidators: true })
+  async update(id: string, event: NewEvent, expectedStatus: EventRecord['status']): Promise<EventRecord | null> {
+    const statusFilter = expectedStatus === 'UPCOMING'
+      ? { $or: [{ status: 'UPCOMING' as const }, { status: { $exists: false } }] }
+      : { status: expectedStatus };
+    const row = await EventModel.findOneAndUpdate({ _id: new Types.ObjectId(id), ...statusFilter }, { $set: event }, { new: true, runValidators: true })
       .lean<EventRow>().exec();
     return row ? toRecord(row) : null;
+  }
+
+  async closeWithStockRelease(id: string, event: NewEvent, release: (session: ClientSession) => Promise<void>): Promise<EventRecord | null> {
+    return mongoose.connection.transaction(async (session) => {
+      const row = await EventModel.findOneAndUpdate(
+        { _id: new Types.ObjectId(id), status: 'ACTIVE' },
+        { $set: { ...event, status: 'CLOSED' } },
+        { new: true, runValidators: true, session }
+      ).lean<EventRow>().exec();
+      if (!row) {
+        const closed = await EventModel.findOne({ _id: new Types.ObjectId(id), status: 'CLOSED' }).session(session).lean<EventRow>().exec();
+        return closed ? toRecord(closed) : null;
+      }
+      await release(session);
+      return toRecord(row);
+    });
   }
 
   async delete(id: string): Promise<boolean> {

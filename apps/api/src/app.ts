@@ -6,7 +6,9 @@ import express from 'express';
 import helmet from 'helmet';
 import { pinoHttp } from 'pino-http';
 import swaggerUi from 'swagger-ui-express';
+import { databaseReady } from './infrastructure/database/mongoose.js';
 import { env } from './shared/config/env.js';
+import { AppError } from './shared/errors/app-error.js';
 import { errorHandler } from './shared/http/error-handler.js';
 import { logger } from './shared/logging/logger.js';
 import { openApiDocument } from './shared/openapi/openapi.js';
@@ -33,6 +35,14 @@ app.use(pinoHttp({ logger, genReqId: (request, response) => {
   return requestId;
 } }));
 app.use(express.json({ limit: '100kb' }));
+app.use('/api/v1/health', healthRouter);
+app.use('/api/v1', (_request, _response, next) => {
+  if (env.clerkConfigured && !databaseReady()) {
+    next(new AppError(503, 'DATABASE_UNAVAILABLE', 'The workspace database is temporarily unavailable. Please try again shortly.'));
+    return;
+  }
+  next();
+});
 app.use('/api/v1', identityRouter);
 app.use('/api/v1/events', eventsRouter);
 app.use('/api/v1/inventory', inventoryRouter);
@@ -40,7 +50,6 @@ app.use('/api/v1/customers', customersRouter);
 app.use('/api/v1/invoices', billingRouter);
 app.use('/api/v1/workers', workforceRouter);
 app.use('/api/v1/reports', reportingRouter);
-app.use('/api/v1/health', healthRouter);
 if (env.NODE_ENV !== 'production') {
   app.get('/api/openapi.json', (_request, response) => response.json(openApiDocument));
   app.use('/api/docs', swaggerUi.serve, swaggerUi.setup(openApiDocument));

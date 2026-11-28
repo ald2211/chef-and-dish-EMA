@@ -1,4 +1,4 @@
-import mongoose, { Types } from 'mongoose';
+import mongoose, { Types, type ClientSession } from 'mongoose';
 import { AppError } from '../../../shared/errors/app-error.js';
 import { decimalToSafeInteger } from '../../../shared/numbers/decimal-to-safe-integer.js';
 import type {
@@ -10,7 +10,7 @@ import type {
   StockReconciliation,
   StockTripPage,
   StockBalanceSummary,
-  OutstandingStock,
+  OutstandingStockProgress,
   EventReservation,
   ItemStockTotals
 } from '../domain/stock.js';
@@ -45,7 +45,7 @@ interface BalanceRow {
 
 interface MovementRow {
   _id: Types.ObjectId;
-  operation: 'ADJUSTMENT' | 'RESERVE' | 'RELEASE' | 'LOAD' | 'UNLOAD' | 'RECONCILIATION';
+  operation: StockMovement['operation'];
   idempotencyKey: string;
   itemId: Types.ObjectId;
   locationId: Types.ObjectId;
@@ -75,6 +75,8 @@ interface TripRow {
   actorClerkUserId: string;
   lines: Array<{ itemId: Types.ObjectId; quantity: number; damagedQuantity?: number; missingQuantity?: number }>;
   damageApprovalStatus?: 'PENDING' | 'APPROVED';
+  loadSource?: 'RESERVED';
+  returnCreditTiming?: 'EVENT_CLOSE';
   correctsTripId?: Types.ObjectId;
   correctionReason?: string;
   createdAt: Date;
@@ -87,9 +89,10 @@ interface OutstandingRow {
   quantity: number;
   reportedDamagedQuantity?: number;
   reportedMissingQuantity?: number;
+  awaitingCloseQuantity?: number;
 }
 
-interface ReservationRow extends OutstandingRow { _id: Types.ObjectId }
+interface ReservationRow extends OutstandingRow { _id: Types.ObjectId; loadedQuantity?: number }
 
 interface ReconciliationRow {
   _id: Types.ObjectId;
@@ -158,6 +161,8 @@ function toTrip(row: TripRow): StockTrip {
       missingQuantity: line.missingQuantity ?? 0
     })),
     ...(row.operation === 'UNLOAD' ? { damageApprovalStatus: row.damageApprovalStatus ?? 'APPROVED' } : {}),
+    ...(row.loadSource ? { loadSource: row.loadSource } : {}),
+    ...(row.returnCreditTiming ? { returnCreditTiming: row.returnCreditTiming } : {}),
     ...(row.correctsTripId ? { correctsTripId: row.correctsTripId.toHexString() } : {}),
     ...(row.correctionReason ? { correctionReason: row.correctionReason } : {}),
     createdAt: row.createdAt.toISOString()
@@ -186,12 +191,12 @@ function isDuplicateKeyError(error: unknown): error is { code: number } {
 }
 
 export class MongooseStockUnitOfWork implements StockUnitOfWork {
-  async execute<T>(work: (transaction: StockTransaction) => Promise<T>): Promise<T> {
+  async execute<T>(work: (transaction: StockTransaction) => Promise<T>, existingSession?: ClientSession): Promise<T> {
     let lastDuplicateKeyError: unknown;
     for (let attempt = 0; attempt < 3; attempt += 1) {
-      const session = await mongoose.startSession();
+      const session = existingSession ?? await mongoose.startSession();
       try {
-        return await session.withTransaction(async () => {
+        const run = async () => {
           const transaction: StockTransaction = {
             findMovement: async (idempotencyKey, operation = 'ADJUSTMENT') => {
               const row = await StockMovementModel.findOne({ operation, idempotencyKey })
@@ -324,22 +329,32 @@ export class MongooseStockUnitOfWork implements StockUnitOfWork {
               if (!balance) throw new Error('Reserved stock balance could not be reconciled.');
               return toBalance(balance);
             },
-            loadForEvent: async (eventId, itemId, locationId, quantity) => {
+            loadForEvent: async (eventId, itemId, locationId, quantity, fromReservation) => {
               const eventObjectId = new Types.ObjectId(eventId);
               const itemObjectId = new Types.ObjectId(itemId);
               const locationObjectId = new Types.ObjectId(locationId);
+              if (fromReservation) {
+                const reservation = await EventReservationModel.updateOne(
+                  { eventId: eventObjectId, itemId: itemObjectId, locationId: locationObjectId, quantity: { $gte: quantity } },
+                  { $inc: { quantity: -quantity, loadedQuantity: quantity } },
+                  { session }
+                ).exec();
+                if (!reservation.matchedCount) throw new AppError(422, 'INSUFFICIENT_EVENT_RESERVATION', 'This load exceeds the remaining allocation. Refresh the checklist or ask an admin to allocate more stock.');
+              }
+              const bucket = fromReservation ? 'reserved' : 'available';
               const balanceRow = await StockBalanceModel.findOneAndUpdate(
                 {
                   itemId: itemObjectId,
                   locationId: locationObjectId,
-                  available: { $gte: quantity }
+                  [bucket]: { $gte: quantity }
                 },
-                { $inc: { available: -quantity, outOnEvent: quantity } },
+                { $inc: { [bucket]: -quantity, outOnEvent: quantity } },
                 { new: true, runValidators: true, session }
               )
                 .lean<BalanceRow>()
                 .exec();
               if (!balanceRow) {
+                if (fromReservation) throw new Error('Allocated stock balance could not be reconciled.');
                 throw new AppError(
                   422,
                   'INSUFFICIENT_AVAILABLE_STOCK',
@@ -371,14 +386,14 @@ export class MongooseStockUnitOfWork implements StockUnitOfWork {
                 balance: toBalance(balanceRow),
                 outstandingBefore: outstandingRow.quantity - quantity,
                 outstandingAfter: outstandingRow.quantity,
-                availableUsed: quantity
+                availableUsed: fromReservation ? 0 : quantity
               };
             },
-            unloadFromEvent: async (eventId, itemId, locationId, quantity, damagedQuantity, missingQuantity, returnLocationId = locationId) => {
+            unloadFromEvent: async (eventId, itemId, locationId, quantity, damagedQuantity, missingQuantity, returnLocationId = locationId, creditOnClose = false) => {
               const eventObjectId = new Types.ObjectId(eventId);
               const itemObjectId = new Types.ObjectId(itemId);
               const locationObjectId = new Types.ObjectId(locationId);
-              const stockOutQuantity = quantity;
+              const stockOutQuantity = creditOnClose ? 0 : quantity;
               const reportedQuantity = quantity + damagedQuantity + missingQuantity;
               const outstandingRow = await EventOutstandingModel.findOneAndUpdate(
                 {
@@ -397,7 +412,7 @@ export class MongooseStockUnitOfWork implements StockUnitOfWork {
                     ]
                   }
                 },
-                { $inc: { quantity: -stockOutQuantity, reportedDamagedQuantity: damagedQuantity, reportedMissingQuantity: missingQuantity } },
+                { $inc: { quantity: -quantity, reportedDamagedQuantity: damagedQuantity, reportedMissingQuantity: missingQuantity, ...(creditOnClose ? { awaitingCloseQuantity: quantity } : {}) } },
                 { new: true, runValidators: true, session }
               )
                 .lean<OutstandingRow>()
@@ -415,7 +430,7 @@ export class MongooseStockUnitOfWork implements StockUnitOfWork {
                   locationId: locationObjectId,
                   outOnEvent: { $gte: stockOutQuantity }
                 },
-                { $inc: { available: returnLocationId === locationId ? quantity : 0, outOnEvent: -stockOutQuantity } },
+                { $inc: { available: !creditOnClose && returnLocationId === locationId ? quantity : 0, outOnEvent: -stockOutQuantity } },
                 { new: true, runValidators: true, session }
               )
                 .lean<BalanceRow>()
@@ -425,12 +440,12 @@ export class MongooseStockUnitOfWork implements StockUnitOfWork {
               }
               return {
                 balance: toBalance(balanceRow),
-                outstandingBefore: outstandingRow.quantity + stockOutQuantity,
+                outstandingBefore: outstandingRow.quantity + quantity,
                 outstandingAfter: outstandingRow.quantity
               };
             },
-            reverseLoadForEvent: async (_eventId, itemId, locationId, quantity) => {
-              const eventObjectId = new Types.ObjectId(_eventId);
+            reverseLoadForEvent: async (eventId, itemId, locationId, quantity, fromReservation) => {
+              const eventObjectId = new Types.ObjectId(eventId);
               const itemObjectId = new Types.ObjectId(itemId);
               const locationObjectId = new Types.ObjectId(locationId);
               const outstandingRow = await EventOutstandingModel.findOneAndUpdate(
@@ -439,28 +454,38 @@ export class MongooseStockUnitOfWork implements StockUnitOfWork {
                 { new: true, runValidators: true, session }
               ).lean<OutstandingRow>().exec();
               if (!outstandingRow) throw new AppError(409, 'TRIP_STOCK_CHANGED', 'This trip can no longer be corrected because its outstanding quantity changed.');
+              if (fromReservation) {
+                const reservation = await EventReservationModel.updateOne(
+                  { eventId: eventObjectId, itemId: itemObjectId, locationId: locationObjectId, loadedQuantity: { $gte: quantity } },
+                  { $inc: { quantity, loadedQuantity: -quantity } },
+                  { session }
+                ).exec();
+                if (!reservation.matchedCount) throw new Error('Allocated load could not be reversed.');
+              }
+              const bucket = fromReservation ? 'reserved' : 'available';
               const balanceRow = await StockBalanceModel.findOneAndUpdate(
                 { itemId: itemObjectId, locationId: locationObjectId, outOnEvent: { $gte: quantity } },
-                { $inc: { available: quantity, outOnEvent: -quantity } },
+                { $inc: { [bucket]: quantity, outOnEvent: -quantity } },
                 { new: true, runValidators: true, session }
               ).lean<BalanceRow>().exec();
               if (!balanceRow) throw new AppError(409, 'TRIP_STOCK_CHANGED', 'This trip can no longer be corrected because its stock balance changed.');
               return { balance: toBalance(balanceRow), outstandingBefore: outstandingRow.quantity + quantity, outstandingAfter: outstandingRow.quantity };
             },
-            reverseUnloadForEvent: async (eventId, itemId, locationId, quantity, damagedQuantity, missingQuantity, damagePending, returnLocationId = locationId) => {
+            reverseUnloadForEvent: async (eventId, itemId, locationId, quantity, damagedQuantity, missingQuantity, damagePending, returnLocationId = locationId, creditOnClose = false) => {
               const eventObjectId = new Types.ObjectId(eventId);
               const itemObjectId = new Types.ObjectId(itemId);
               const locationObjectId = new Types.ObjectId(locationId);
               const reversedDamage = damagePending ? 0 : damagedQuantity;
-              const removedAvailable = returnLocationId === locationId ? quantity : 0;
-              const stockOutQuantity = quantity + reversedDamage;
+              const removedAvailable = !creditOnClose && returnLocationId === locationId ? quantity : 0;
+              const stockOutQuantity = (creditOnClose ? 0 : quantity) + reversedDamage;
               const outstandingQuantity = quantity + (damagePending ? 0 : damagedQuantity);
               const outstandingRow = await EventOutstandingModel.findOneAndUpdate(
                 { eventId: eventObjectId, itemId: itemObjectId, locationId: locationObjectId },
-                { $inc: { quantity: outstandingQuantity, reportedDamagedQuantity: damagePending ? -damagedQuantity : 0, reportedMissingQuantity: damagePending ? -missingQuantity : 0 }, $setOnInsert: { eventId: eventObjectId, itemId: itemObjectId, locationId: locationObjectId } },
+                { $inc: { quantity: outstandingQuantity, reportedDamagedQuantity: damagePending ? -damagedQuantity : 0, reportedMissingQuantity: damagePending ? -missingQuantity : 0, ...(creditOnClose ? { awaitingCloseQuantity: -quantity } : {}) }, $setOnInsert: { eventId: eventObjectId, itemId: itemObjectId, locationId: locationObjectId } },
                 { upsert: true, new: true, runValidators: true, session }
               ).lean<OutstandingRow>().exec();
               if (!outstandingRow) throw new AppError(500, 'TRIP_CORRECTION_FAILED', 'The event stock correction could not be recorded.');
+              if ((outstandingRow.awaitingCloseQuantity ?? 0) < 0) throw new AppError(409, 'TRIP_STOCK_CHANGED', 'The return awaiting event close could not be reversed safely.');
               if (damagePending && ((outstandingRow.reportedDamagedQuantity ?? 0) < 0 || (outstandingRow.reportedMissingQuantity ?? 0) < 0)) throw new AppError(409, 'TRIP_STOCK_CHANGED', 'This pending damage report could not be reversed safely.');
               const balanceRow = await StockBalanceModel.findOneAndUpdate(
                 {
@@ -468,7 +493,7 @@ export class MongooseStockUnitOfWork implements StockUnitOfWork {
                   locationId: locationObjectId,
                   available: { $gte: removedAvailable },
                   damaged: { $gte: reversedDamage },
-                  ...(removedAvailable !== quantity ? {
+                  ...(!creditOnClose && removedAvailable !== quantity ? {
                     $expr: { $lte: [{ $add: ['$available', '$reserved', '$outOnEvent', '$damaged', '$missing'] }, MAX_TRACKED_UNITS_PER_ITEM_LOCATION - quantity] }
                   } : {})
                 },
@@ -557,6 +582,27 @@ export class MongooseStockUnitOfWork implements StockUnitOfWork {
                 .exec();
               if (!balanceRow) throw new Error('Event stock balance could not be reconciled.');
               return toBalance(balanceRow);
+            },
+            listReturnsAwaitingClose: async (eventId) => {
+              const rows = await EventOutstandingModel.find({ eventId: new Types.ObjectId(eventId), awaitingCloseQuantity: { $gt: 0 } })
+                .sort({ _id: 1 }).session(session).lean<OutstandingRow[]>().exec();
+              return rows.map((row) => ({ itemId: row.itemId.toHexString(), locationId: row.locationId.toHexString(), quantity: row.awaitingCloseQuantity ?? 0 }));
+            },
+            releaseReturnAtClose: async (eventId, line) => {
+              const itemId = new Types.ObjectId(line.itemId);
+              const locationId = new Types.ObjectId(line.locationId);
+              const held = await EventOutstandingModel.updateOne(
+                { eventId: new Types.ObjectId(eventId), itemId, locationId, quantity: 0, awaitingCloseQuantity: line.quantity },
+                { $set: { awaitingCloseQuantity: 0 } }, { session }
+              ).exec();
+              if (!held.matchedCount) throw new Error('Event returns changed during closeout.');
+              const balance = await StockBalanceModel.findOneAndUpdate(
+                { itemId, locationId, outOnEvent: { $gte: line.quantity } },
+                { $inc: { available: line.quantity, outOnEvent: -line.quantity } },
+                { new: true, session }
+              ).lean<BalanceRow>().exec();
+              if (!balance) throw new Error('Returned stock balance could not be released.');
+              return toBalance(balance);
             },
             findReconciliation: async (idempotencyKey) => {
               const row = await StockReconciliationModel.findOne({ idempotencyKey })
@@ -648,6 +694,8 @@ export class MongooseStockUnitOfWork implements StockUnitOfWork {
                 locationId: row.locationId,
                 ...(row.returnLocationId ? { returnLocationId: row.returnLocationId } : {}),
                 ...(row.damageApprovalStatus ? { damageApprovalStatus: row.damageApprovalStatus } : {}),
+                ...(row.loadSource ? { loadSource: row.loadSource } : {}),
+                ...(row.returnCreditTiming ? { returnCreditTiming: row.returnCreditTiming } : {}),
                 actorClerkUserId: row.actorClerkUserId,
                 lines: row.lines,
                 ...(row.correctsTripId ? { correctsTripId: row.correctsTripId } : {}),
@@ -657,12 +705,13 @@ export class MongooseStockUnitOfWork implements StockUnitOfWork {
             }
           };
           return work(transaction);
-        });
+        };
+        return existingSession ? await run() : await session.withTransaction(run);
       } catch (error) {
-        if (!isDuplicateKeyError(error)) throw error;
+        if (existingSession || !isDuplicateKeyError(error)) throw error;
         lastDuplicateKeyError = error;
       } finally {
-        await session.endSession();
+        if (!existingSession) await session.endSession();
       }
     }
     throw new IdempotencyRaceError(lastDuplicateKeyError);
@@ -699,27 +748,35 @@ export class MongooseStockUnitOfWork implements StockUnitOfWork {
     return row ? toReconciliation(row) : null;
   }
 
-  async listOutstandingForEvent(eventId: string): Promise<OutstandingStock[]> {
-    const rows = await EventOutstandingModel.find({ eventId: new Types.ObjectId(eventId), quantity: { $gt: 0 } })
+  async listOutstandingForEvent(eventId: string): Promise<OutstandingStockProgress[]> {
+    const rows = await EventOutstandingModel.find({ eventId: new Types.ObjectId(eventId), $or: [{ quantity: { $gt: 0 } }, { awaitingCloseQuantity: { $gt: 0 } }] })
       .sort({ _id: 1 })
       .lean<OutstandingRow[]>()
       .exec();
-    return rows.map((row) => ({
-      itemId: row.itemId.toHexString(),
-      locationId: row.locationId.toHexString(),
-      quantity: row.quantity
-    }));
+    return rows.map((row) => {
+      const reportedDamagedQuantity = row.reportedDamagedQuantity ?? 0;
+      const reportedMissingQuantity = row.reportedMissingQuantity ?? 0;
+      return {
+        itemId: row.itemId.toHexString(),
+        locationId: row.locationId.toHexString(),
+        quantity: row.quantity,
+        awaitingCloseQuantity: row.awaitingCloseQuantity ?? 0,
+        reportedDamagedQuantity,
+        reportedMissingQuantity,
+        remainingToReturnQuantity: Math.max(0, row.quantity - reportedDamagedQuantity - reportedMissingQuantity)
+      };
+    });
   }
 
   async listReservationsForEvent(eventId: string, limit: number, after?: string): Promise<{ reservations: EventReservation[]; nextCursor: string | null }> {
     const rows = await EventReservationModel.find({
       eventId: new Types.ObjectId(eventId),
-      quantity: { $gt: 0 },
+      $or: [{ quantity: { $gt: 0 } }, { loadedQuantity: { $gt: 0 } }],
       ...(after ? { _id: { $gt: new Types.ObjectId(after) } } : {})
     }).sort({ _id: 1 }).limit(limit + 1).lean<ReservationRow[]>().exec();
     const hasMore = rows.length > limit;
     const reservations = rows.slice(0, limit).map((row) => ({
-      itemId: row.itemId.toHexString(), locationId: row.locationId.toHexString(), quantity: row.quantity
+      itemId: row.itemId.toHexString(), locationId: row.locationId.toHexString(), quantity: row.quantity, loadedQuantity: row.loadedQuantity ?? 0
     }));
     return { reservations, nextCursor: hasMore ? rows[limit - 1]?._id.toHexString() ?? null : null };
   }
@@ -747,7 +804,7 @@ export class MongooseStockUnitOfWork implements StockUnitOfWork {
     after?: string
   ): Promise<StockMovementPage> {
     const filter = {
-      operation: { $in: ['ADJUSTMENT', 'RESERVE', 'RELEASE', 'LOAD', 'UNLOAD', 'RECONCILIATION'] as const },
+      operation: { $in: ['ADJUSTMENT', 'RESERVE', 'RELEASE', 'LOAD', 'UNLOAD', 'RECONCILIATION', 'RETURN_RELEASE'] as const },
       ...(locationId ? { locationId: new Types.ObjectId(locationId) } : {}),
       ...(itemId ? { itemId: new Types.ObjectId(itemId) } : {}),
       ...(after ? { _id: { $gt: new Types.ObjectId(after) } } : {})

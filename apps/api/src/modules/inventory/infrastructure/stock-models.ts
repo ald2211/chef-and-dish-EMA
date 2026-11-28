@@ -12,7 +12,7 @@ interface StockBalanceDocument {
 }
 
 interface StockMovementDocument {
-  operation: 'ADJUSTMENT' | 'RESERVE' | 'RELEASE' | 'LOAD' | 'UNLOAD' | 'RECONCILIATION';
+  operation: 'ADJUSTMENT' | 'RESERVE' | 'RELEASE' | 'LOAD' | 'UNLOAD' | 'RECONCILIATION' | 'RETURN_RELEASE';
   idempotencyKey: string;
   itemId: Types.ObjectId;
   locationId: Types.ObjectId;
@@ -48,6 +48,8 @@ interface StockTripDocument {
   actorClerkUserId: string;
   lines: StockTripLineDocument[];
   damageApprovalStatus?: 'PENDING' | 'APPROVED';
+  loadSource?: 'RESERVED';
+  returnCreditTiming?: 'EVENT_CLOSE';
   correctsTripId?: Types.ObjectId;
   correctionReason?: string;
   createdAt: Date;
@@ -60,12 +62,17 @@ interface EventOutstandingDocument {
   quantity: number;
   reportedDamagedQuantity?: number;
   reportedMissingQuantity?: number;
+  awaitingCloseQuantity?: number;
 }
 
 interface EventStockStateDocument {
   eventId: Types.ObjectId;
   finalized: boolean;
   revision: number;
+}
+
+interface EventReservationDocument extends EventOutstandingDocument {
+  loadedQuantity?: number;
 }
 
 interface ReconciliationLineDocument {
@@ -110,7 +117,7 @@ const stockMovementSchema = new Schema<StockMovementDocument>(
   {
     operation: {
       type: String,
-      enum: ['ADJUSTMENT', 'RESERVE', 'RELEASE', 'LOAD', 'UNLOAD', 'RECONCILIATION'],
+      enum: ['ADJUSTMENT', 'RESERVE', 'RELEASE', 'LOAD', 'UNLOAD', 'RECONCILIATION', 'RETURN_RELEASE'],
       required: true,
       immutable: true
     },
@@ -152,6 +159,8 @@ const stockTripSchema = new Schema<StockTripDocument>(
     eventId: { type: Schema.Types.ObjectId, required: true, immutable: true },
     locationId: { type: Schema.Types.ObjectId, required: true, immutable: true },
     returnLocationId: { type: Schema.Types.ObjectId, immutable: true },
+    loadSource: { type: String, enum: ['RESERVED'], immutable: true },
+    returnCreditTiming: { type: String, enum: ['EVENT_CLOSE'], immutable: true },
     actorClerkUserId: { type: String, required: true, immutable: true },
     lines: {
       type: [
@@ -183,18 +192,20 @@ const eventOutstandingSchema = new Schema<EventOutstandingDocument>(
     locationId: { type: Schema.Types.ObjectId, required: true, immutable: true },
     quantity: { type: Number, required: true, min: 0, default: 0, validate: Number.isSafeInteger },
     reportedDamagedQuantity: { type: Number, required: true, min: 0, default: 0, validate: Number.isSafeInteger },
-    reportedMissingQuantity: { type: Number, required: true, min: 0, default: 0, validate: Number.isSafeInteger }
+    reportedMissingQuantity: { type: Number, required: true, min: 0, default: 0, validate: Number.isSafeInteger },
+    awaitingCloseQuantity: { type: Number, min: 0, validate: Number.isSafeInteger }
   },
   { timestamps: true, versionKey: false }
 );
 eventOutstandingSchema.index({ eventId: 1, itemId: 1, locationId: 1 }, { unique: true });
 
-const eventReservationSchema = new Schema<EventOutstandingDocument>(
+const eventReservationSchema = new Schema<EventReservationDocument>(
   {
     eventId: { type: Schema.Types.ObjectId, required: true, immutable: true },
     itemId: { type: Schema.Types.ObjectId, required: true, immutable: true },
     locationId: { type: Schema.Types.ObjectId, required: true, immutable: true },
-    quantity: { type: Number, required: true, min: 0, default: 0, validate: Number.isSafeInteger }
+    quantity: { type: Number, required: true, min: 0, default: 0, validate: Number.isSafeInteger },
+    loadedQuantity: { type: Number, min: 0, validate: Number.isSafeInteger }
   },
   { timestamps: true, versionKey: false }
 );
@@ -246,7 +257,7 @@ export const EventOutstandingModel = model<EventOutstandingDocument>(
   'EventOutstanding',
   eventOutstandingSchema
 );
-export const EventReservationModel = model<EventOutstandingDocument>('EventReservation', eventReservationSchema);
+export const EventReservationModel = model<EventReservationDocument>('EventReservation', eventReservationSchema);
 export const EventStockStateModel = model<EventStockStateDocument>(
   'EventStockState',
   eventStockStateSchema

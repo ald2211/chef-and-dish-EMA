@@ -22,8 +22,13 @@ function stockBalance(id: string) {
   return { itemId: id, locationId, available: 42, reserved: 0, outOnEvent: 6, damaged: 0, missing: 0 };
 }
 
-async function mockWorkspace(page: Page, role: 'ADMIN' | 'DRIVER', options: { empty?: boolean } = {}) {
+async function mockWorkspace(page: Page, role: 'ADMIN' | 'DRIVER', options: { empty?: boolean; missingStock?: number } = {}) {
   const trips: Array<Record<string, unknown>> = [];
+  const balance = { ...stockBalance(itemId), missing: options.missingStock ?? 0 };
+  let remaining = role === 'DRIVER' ? 50 : 0;
+  let loadedQuantity = 0;
+  let reportedMissingQuantity = 0;
+  let awaitingCloseQuantity = 0;
   await page.route('**/api/v1/**', async (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path === '/api/v1/me') return route.fulfill({ json: { data: { clerkUserId: 'layout-user', role } } });
@@ -33,9 +38,9 @@ async function mockWorkspace(page: Page, role: 'ADMIN' | 'DRIVER', options: { em
     if (path === '/api/v1/drivers') return route.fulfill({ json: { data: [] } });
     if (path === '/api/v1/inventory/items') return route.fulfill({ json: { data: [item, secondItem], pagination } });
     if (path === '/api/v1/inventory/items/stock-summary') return route.fulfill({ json: {
-      data: [{ ...item, ...stockBalance(itemId), current: 48, total: 48 }], pagination
+      data: [{ ...item, ...balance, current: 48, total: 48 + balance.missing }], pagination
     } });
-    if (path === '/api/v1/inventory/balances') return route.fulfill({ json: { data: [stockBalance(itemId)], pagination } });
+    if (path === '/api/v1/inventory/balances') return route.fulfill({ json: { data: [balance], pagination } });
     if (path === '/api/v1/inventory/movements') return route.fulfill({ json: { data: [], pagination } });
     if (path === `/api/v1/reports/events/${eventId}/audit` || path === `/api/v1/reports/events/${upcomingEvent.id}/audit`) {
       const empty = path.includes(upcomingEvent.id);
@@ -63,12 +68,39 @@ async function mockWorkspace(page: Page, role: 'ADMIN' | 'DRIVER', options: { em
         workforceLedger: { data: [], pagination }
       } } });
     }
-    if (path === `/api/v1/inventory/events/${eventId}/available-stock`) return route.fulfill({ json: { data: [stockBalance(itemId), stockBalance(secondItemId)], pagination } });
-    if (path === `/api/v1/inventory/events/${eventId}/outstanding`) return route.fulfill({ json: { data: [{ itemId, locationId, quantity: 6 }] } });
+    if (path === `/api/v1/inventory/events/${eventId}/reservations`) {
+      if (route.request().method() === 'POST') {
+        const body: unknown = route.request().postDataJSON();
+        if (typeof body === 'object' && body !== null && 'quantity' in body && typeof body.quantity === 'number') {
+          remaining += 'action' in body && body.action === 'RELEASE' ? -body.quantity : body.quantity;
+        }
+        return route.fulfill({ status: 201, json: { data: { id: 'layout-allocation' } } });
+      }
+      return route.fulfill({ json: { data: remaining + loadedQuantity ? [{ itemId, locationId, quantity: remaining, loadedQuantity, item }] : [], pagination } });
+    }
+    if (path === `/api/v1/inventory/events/${eventId}/outstanding`) return route.fulfill({ json: { data: [{
+      itemId, locationId, quantity: 6 - awaitingCloseQuantity, remainingToReturnQuantity: 6 - awaitingCloseQuantity - reportedMissingQuantity,
+      reportedMissingQuantity, reportedDamagedQuantity: 0, awaitingCloseQuantity
+    }] } });
     if (path === `/api/v1/inventory/events/${eventId}/trips`) return route.fulfill({ json: { data: trips } });
     if (path === '/api/v1/inventory/load-trips' || path === '/api/v1/inventory/unload-trips') {
       const body: unknown = route.request().postDataJSON();
-      const trip = { id: 'layout-trip', ...(typeof body === 'object' && body !== null ? body : {}), locationId, actorClerkUserId: 'layout-user', actorDisplayName: 'Layout Driver', operation: path.endsWith('/load-trips') ? 'LOAD' : 'UNLOAD', createdAt: '2026-11-26T13:00:00Z' };
+      const isLoad = path.endsWith('/load-trips');
+      if (typeof body === 'object' && body !== null && 'lines' in body && Array.isArray(body.lines)) {
+        for (const value of body.lines) {
+          const line: unknown = value;
+          if (typeof line === 'object' && line !== null && 'itemId' in line && line.itemId === itemId && 'quantity' in line && typeof line.quantity === 'number') {
+            if (isLoad) {
+              remaining -= line.quantity;
+              loadedQuantity += line.quantity;
+            } else {
+              awaitingCloseQuantity += line.quantity;
+              if ('missingQuantity' in line && typeof line.missingQuantity === 'number') reportedMissingQuantity += line.missingQuantity;
+            }
+          }
+        }
+      }
+      const trip = { id: `layout-trip-${trips.length}`, ...(typeof body === 'object' && body !== null ? body : {}), locationId, actorClerkUserId: 'layout-user', actorDisplayName: 'Layout Driver', operation: isLoad ? 'LOAD' : 'UNLOAD', createdAt: '2026-11-26T13:00:00Z' };
       trips.unshift(trip);
       return route.fulfill({ status: 201, json: { data: trip } });
     }
@@ -102,40 +134,121 @@ test('admin adds an item with a generated SKU and a custom unit', async ({ page 
 });
 
 test('admin adjusts stock without choosing a warehouse', async ({ page }) => {
-  await mockWorkspace(page, 'ADMIN');
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await mockWorkspace(page, 'ADMIN', { missingStock: 3 });
   await page.route('**/inventory/stock-adjustments', (route) => route.fulfill({ status: 201, json: { data: { id: 'adjustment' } } }));
   await page.goto('/');
   await page.getByRole('button', { name: 'Stock management', exact: true }).click();
   await expect(page.getByRole('tab', { name: 'Locations' })).toHaveCount(0);
   await expect(page.getByLabel('Location', { exact: true })).toHaveCount(0);
-  await page.getByRole('combobox', { name: 'Item', exact: true }).selectOption(itemId);
+  const picker = page.getByRole('combobox', { name: 'Item', exact: true });
+  await expect(picker.locator('option')).toHaveText(['Choose item', item.name]);
+  const itemRow = page.getByRole('row', { name: new RegExp(item.name) });
+  await expect(page.getByRole('columnheader', { name: 'Missing', exact: true })).toBeVisible();
+  await expect(page.getByRole('columnheader', { name: 'Damaged', exact: true })).toHaveCount(0);
+  await expect(itemRow.getByRole('cell').last()).toHaveText('3');
+  await picker.selectOption(itemId);
   await page.getByLabel('Quantity').fill('2');
   await page.getByLabel('Reason').fill('Opening stock count');
   const submission = page.waitForRequest('**/inventory/stock-adjustments');
   await page.getByRole('button', { name: 'Add stock', exact: true }).click();
   expect((await submission).postDataJSON()).toEqual({ itemId, quantityDelta: 2, reason: 'Opening stock count' });
   await expect(page.getByRole('status')).toContainText('Stock update recorded in history.');
+  await itemRow.getByRole('button', { name: new RegExp(item.name) }).click();
+  await expect(page.getByRole('columnheader', { name: 'Missing', exact: true })).toBeVisible();
+  await expect(page.getByRole('columnheader', { name: 'Damaged', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('table').locator('tbody td').last()).toHaveText('3');
+  await expect(page.getByText('Damaged', { exact: true })).toHaveCount(0);
+  await assertNoPageOverflow(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await assertNoPageOverflow(page);
 });
 
-test('driver loads and unloads without choosing a warehouse', async ({ page }) => {
+test('admin allocates stock and releases unused quantities from event details', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await mockWorkspace(page, 'ADMIN');
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Events', exact: true }).click();
+  await page.getByRole('button', { name: 'Open event' }).click();
+  await page.getByRole('button', { name: 'Stock allocation' }).click();
+  await page.getByRole('combobox', { name: 'Item', exact: true }).selectOption(itemId);
+  await page.getByRole('spinbutton', { name: 'Quantity' }).fill('25');
+  const allocation = page.waitForRequest((request) => request.url().includes('/reservations') && request.method() === 'POST');
+  await page.getByRole('button', { name: 'Allocate stock', exact: true }).click();
+  expect((await allocation).postDataJSON()).toEqual({ action: 'RESERVE', itemId, quantity: 25, reason: 'Event stock allocation' });
+  await expect(page.getByRole('list', { name: 'Allocated items' })).toContainText('0 loaded · 25 remaining');
+  await page.getByRole('combobox', { name: 'Action' }).selectOption('RELEASE');
+  await page.getByRole('combobox', { name: 'Item', exact: true }).selectOption(itemId);
+  await page.getByRole('spinbutton', { name: 'Quantity' }).fill('5');
+  await page.getByRole('button', { name: 'Release stock', exact: true }).click();
+  await expect(page.getByRole('list', { name: 'Allocated items' })).toContainText('0 loaded · 20 remaining');
+  await assertNoPageOverflow(page);
+  await page.screenshot({ path: testInfo.outputPath('allocation.png'), fullPage: true });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.getByRole('list', { name: 'Allocated items' })).toContainText('20 remaining');
+  await assertNoPageOverflow(page);
+  await page.screenshot({ path: testInfo.outputPath('allocation-mobile.png'), fullPage: true });
+});
+
+test('driver records partial and completed checklist loads and reports missing items', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await mockWorkspace(page, 'DRIVER');
   await page.goto('/');
   await page.getByRole('button', { name: /Riverside reception/ }).click();
-  await expect(page.getByLabel('Load location')).toHaveCount(0);
-  await page.getByLabel('Item 1').selectOption(itemId);
+  const checklist = page.getByRole('list', { name: 'Load checklist' });
+  await expect(checklist).toContainText('0 of 50 loaded · 50 remaining');
+  const plate = checklist.getByRole('checkbox', { name: item.name });
+  await plate.check();
+  const quantity = checklist.getByRole('spinbutton', { name: /Quantity to load/ });
+  await expect(quantity).toHaveValue('50');
+  await checklist.getByRole('button', { name: `Decrease quantity for ${item.name}` }).click();
+  await expect(quantity).toHaveValue('49');
+  await checklist.getByRole('button', { name: `Increase quantity for ${item.name}` }).click();
+  await expect(quantity).toHaveValue('50');
+  await quantity.fill('25');
   const load = page.waitForRequest('**/inventory/load-trips');
   await page.getByRole('button', { name: 'Record load trip' }).click();
-  expect((await load).postDataJSON()).toEqual({ eventId, lines: [{ itemId, quantity: 1 }] });
+  expect((await load).postDataJSON()).toEqual({ eventId, lines: [{ itemId, quantity: 25 }] });
   await expect(page.getByRole('status').filter({ hasText: 'LOAD trip recorded' })).toBeVisible();
+  await expect(checklist).toContainText('25 of 50 loaded · 25 remaining');
+
+  await plate.check();
+  await expect(quantity).toHaveValue('25');
+  await page.getByRole('button', { name: 'Record load trip' }).click();
+  await expect(checklist).toContainText('50 of 50 loaded · Done');
+  await expect(plate).toBeChecked();
+  await expect(plate).toBeDisabled();
 
   await page.getByRole('button', { name: 'Unload return' }).click();
-  await expect(page.getByLabel('Return warehouse')).toHaveCount(0);
+  await expect(page.getByLabel('Damaged', { exact: true })).toHaveCount(0);
   await page.getByLabel('Item 1').selectOption(itemId);
+  await page.getByLabel('Reported missing').fill('1');
   const unload = page.waitForRequest('**/inventory/unload-trips');
   await page.getByRole('button', { name: 'Record unload trip' }).click();
-  expect((await unload).postDataJSON()).toEqual({ eventId, lines: [{ itemId, quantity: 1, damagedQuantity: 0, missingQuantity: 0 }] });
+  expect((await unload).postDataJSON()).toEqual({ eventId, lines: [{ itemId, quantity: 1, missingQuantity: 1 }] });
   await expect(page.getByRole('status').filter({ hasText: 'UNLOAD trip recorded' })).toBeVisible();
+  await expect(page.getByText('4 still to return · 1 reported missing · 1 returned and awaiting close')).toBeVisible();
+  await expect(page.getByText('0 damaged', { exact: false })).toHaveCount(0);
+  await assertNoPageOverflow(page);
+});
+
+test('event overview and reconciliation separate missing reports from returns', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mockWorkspace(page, 'ADMIN');
+  await page.route(`**/events/${eventId}/outstanding`, (route) => route.fulfill({ json: { data: [{
+    itemId, locationId, quantity: 10, remainingToReturnQuantity: 0, reportedMissingQuantity: 10, reportedDamagedQuantity: 0, awaitingCloseQuantity: 4
+  }] } }));
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Open navigation' }).click();
+  await page.getByRole('button', { name: 'Events', exact: true }).click();
+  await page.getByRole('button', { name: 'Open event' }).click();
+  const itemRow = page.getByRole('row', { name: /White dinner plate/ });
+  await expect(itemRow.getByRole('cell').last()).toHaveText('0');
+  await expect(page.getByText('10 reported missing', { exact: true })).toBeVisible();
+  await expect(page.getByRole('columnheader', { name: /damaged/i })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Reconciliation', exact: true }).click();
+  await expect(page.getByRole('spinbutton', { name: 'Missing quantity to finalize' })).toHaveValue('10');
+  await expect(page.getByRole('spinbutton', { name: /damaged/i })).toHaveCount(0);
   await assertNoPageOverflow(page);
 });
 
@@ -334,25 +447,20 @@ for (const width of widths) {
       await mockWorkspace(page, 'DRIVER');
       await page.goto('/');
       await expect(page.getByRole('heading', { name: 'Your events' })).toBeVisible();
-      await expect(page.getByRole('navigation', { name: 'Workspace navigation' })).toHaveCount(0);
+      await expect(page.getByRole('complementary', { name: 'Admin sidebar' })).toHaveCount(0);
       await page.getByRole('button', { name: /Riverside reception/ }).click();
       await expect(page.getByLabel('Load location')).toHaveCount(0);
-      const search = page.getByRole('searchbox', { name: 'Search trip items' });
-      await search.fill('jug');
-      const picker = page.getByRole('combobox', { name: 'Item 1', exact: true });
-      await expect(picker.locator('option')).toHaveCount(2);
-      await expect(picker.locator('option').last()).toHaveText(/Glass water jug/);
-      await search.fill('plate');
-      await picker.selectOption(itemId);
-      const quantity = page.getByRole('spinbutton', { name: 'Loaded quantity' });
-      await page.getByRole('button', { name: 'Increase loaded quantity' }).click();
-      await expect(quantity).toHaveValue('2');
+      const plate = page.getByRole('checkbox', { name: item.name });
+      await plate.check();
+      const quantity = page.getByRole('spinbutton', { name: /Quantity to load/ });
+      await expect(quantity).toHaveValue('50');
+      await quantity.fill('2');
       await expect(quantity).toHaveAttribute('inputmode', 'numeric');
       const submit = page.getByRole('button', { name: 'Record load trip' });
-      for (const control of [submit, quantity, page.getByRole('button', { name: 'Decrease loaded quantity' }), page.getByRole('button', { name: 'Increase loaded quantity' })]) {
+      for (const control of [submit, quantity]) {
         expect((await control.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(48);
       }
-      if (width < 640) await expect(submit.locator('..')).toHaveCSS('position', 'sticky');
+      if (width < 640) await expect(submit).toHaveCSS('position', 'sticky');
       await assertNoPageOverflow(page);
       await page.evaluate(() => {
         if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
@@ -360,7 +468,7 @@ for (const width of widths) {
       });
       await page.screenshot({ path: testInfo.outputPath('driver.png'), fullPage: true });
       await submit.click();
-      await expect(page.getByRole('status').filter({ hasText: 'Load trip recorded' })).toBeVisible();
+      await expect(page.getByRole('status').filter({ hasText: 'LOAD trip recorded' })).toBeVisible();
       await page.getByRole('button', { name: 'Unload return' }).click();
       await expect(page.getByRole('button', { name: 'Unload return' })).toHaveAttribute('aria-pressed', 'true');
       await expect(page.getByLabel('Return warehouse')).toHaveCount(0);
@@ -430,8 +538,9 @@ test('driver can retry a failed trip without losing the item or quantity', async
   await page.goto('/');
   await page.getByRole('button', { name: /Riverside reception/ }).click();
   await expect(page.getByLabel('Load location')).toHaveCount(0);
-  await page.getByRole('combobox', { name: 'Item 1' }).selectOption(itemId);
-  const quantity = page.getByRole('spinbutton', { name: 'Loaded quantity' });
+  const plate = page.getByRole('checkbox', { name: item.name });
+  await plate.check();
+  const quantity = page.getByRole('spinbutton', { name: /Quantity to load/ });
   await quantity.fill('3');
   const record = page.getByRole('button', { name: 'Record load trip' });
   await record.click();
@@ -443,8 +552,8 @@ test('driver can retry a failed trip without losing the item or quantity', async
   }
   await expect(page.getByRole('status').filter({ hasText: 'Could not record the trip' })).toBeVisible();
   await expect(quantity).toHaveValue('3');
-  await expect(page.getByRole('combobox', { name: 'Item 1' })).toHaveValue(itemId);
+  await expect(plate).toBeChecked();
   await record.click();
-  await expect(page.getByRole('status').filter({ hasText: 'Load trip recorded' })).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: 'LOAD trip recorded' })).toBeVisible();
   expect(keys).toEqual([expect.any(String), keys[0]]);
 });

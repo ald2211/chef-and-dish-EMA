@@ -13,6 +13,7 @@ import { getEvent, listEvents } from '../application/get-event.js';
 import { updateEvent } from '../application/update-event.js';
 import { MongooseEventRepository } from '../infrastructure/mongoose-event-repository.js';
 import { MongooseStockUnitOfWork } from '../../inventory/infrastructure/mongoose-stock-unit-of-work.js';
+import { releaseEventReturns } from '../../inventory/application/release-event-returns.js';
 import { MongooseInvoiceRepository } from '../../billing/infrastructure/mongoose-invoice-repository.js';
 import { MongooseWorkerLedgerRepository } from '../../workforce/infrastructure/mongoose-worker-ledger-repository.js';
 import { eventStatuses } from '../domain/event.js';
@@ -96,7 +97,9 @@ eventsRouter.patch('/:eventId', async (request, response) => {
   const eventId = eventIdSchema.parse(request.params.eventId);
   const input = updateEventSchema.parse(request.body);
   const event = await updateEvent(eventId, input, events, {
-    hasFinalizedReconciliation: async (requestedEventId) => Boolean(await stock.findReconciliationByEvent(requestedEventId))
+    hasFinalizedReconciliation: async (requestedEventId) => Boolean(await stock.findReconciliationByEvent(requestedEventId)),
+    closeEvent: (requestedEventId, next) => events.closeWithStockRelease(requestedEventId, next,
+      (session) => stock.execute((transaction) => releaseEventReturns(requestedEventId, actor.clerkUserId, transaction), session))
   });
   response.status(200).json({ data: event });
 });

@@ -44,8 +44,17 @@ export async function correctStockTrip(request: CorrectStockTripRequest, unitOfW
       if (request.actorRole === 'DRIVER' && target.actorClerkUserId !== request.actorClerkUserId) throw new AppError(403, 'TRIP_ACTOR_MISMATCH', 'Drivers can correct only their own trips.');
       for (const line of request.lines) if (!(await transaction.itemExists(line.itemId))) throw new AppError(404, 'ITEM_NOT_FOUND', 'Inventory item not found.');
 
+      const fromReservation = target.loadSource === 'RESERVED';
+      if (target.operation === 'LOAD' && !fromReservation) {
+        const originalCounts = new Map(target.lines.map((line) => [line.itemId, line.quantity]));
+        if (request.lines.some((line) => line.quantity > (originalCounts.get(line.itemId) ?? 0))) {
+          throw new AppError(422, 'INSUFFICIENT_EVENT_RESERVATION', 'Record any additional items as a new trip from the allocation checklist.');
+        }
+      }
+
       const returnLocationId = target.returnLocationId ?? target.locationId;
       const returnsToSource = returnLocationId === target.locationId;
+      const creditOnClose = target.returnCreditTiming === 'EVENT_CLOSE';
       const trip = await transaction.insertTrip({
         operation: target.operation,
         idempotencyKey: request.idempotencyKey,
@@ -54,24 +63,27 @@ export async function correctStockTrip(request: CorrectStockTripRequest, unitOfW
         ...(target.returnLocationId ? { returnLocationId: target.returnLocationId } : {}),
         actorClerkUserId: request.actorClerkUserId,
         lines: request.lines,
+        ...(fromReservation ? { loadSource: 'RESERVED' as const } : {}),
+        ...(creditOnClose ? { returnCreditTiming: 'EVENT_CLOSE' as const } : {}),
         ...(target.operation === 'UNLOAD' ? { damageApprovalStatus: 'PENDING' as const } : {}),
         correctsTripId: target.id,
         correctionReason: request.reason
       });
       for (const [index, line] of target.lines.entries()) {
-        const stockOutQuantity = line.quantity;
+        const stockOutQuantity = creditOnClose ? 0 : line.quantity;
         const previouslyAppliedDamage = target.operation === 'UNLOAD' && target.damageApprovalStatus !== 'PENDING' ? (line.damagedQuantity ?? 0) : 0;
         const damagePending = target.operation === 'UNLOAD' && target.damageApprovalStatus === 'PENDING';
         const reversal = target.operation === 'LOAD'
-          ? await transaction.reverseLoadForEvent(target.eventId, line.itemId, target.locationId, line.quantity)
-          : await transaction.reverseUnloadForEvent(target.eventId, line.itemId, target.locationId, line.quantity, line.damagedQuantity ?? 0, line.missingQuantity ?? 0, damagePending, returnLocationId);
-        const quantityDelta = target.operation === 'LOAD' ? line.quantity : returnsToSource ? -line.quantity : 0;
+          ? await transaction.reverseLoadForEvent(target.eventId, line.itemId, target.locationId, line.quantity, fromReservation)
+          : await transaction.reverseUnloadForEvent(target.eventId, line.itemId, target.locationId, line.quantity, line.damagedQuantity ?? 0, line.missingQuantity ?? 0, damagePending, returnLocationId, creditOnClose);
+        const quantityDelta = target.operation === 'LOAD' ? (fromReservation ? 0 : line.quantity) : returnsToSource ? -stockOutQuantity : 0;
         const movement: Omit<StockMovement, 'id' | 'createdAt'> = {
           operation: target.operation,
           idempotencyKey: `${request.idempotencyKey}:reversal:${index}`,
           itemId: line.itemId,
           locationId: target.locationId,
           quantityDelta,
+          ...(fromReservation ? { reservedDelta: line.quantity } : {}),
           outOnEventDelta: target.operation === 'LOAD' ? -line.quantity : stockOutQuantity + previouslyAppliedDamage,
           damagedDelta: -previouslyAppliedDamage,
           reason: `Trip correction reversal: ${request.reason}`,
@@ -84,7 +96,7 @@ export async function correctStockTrip(request: CorrectStockTripRequest, unitOfW
           outstandingAfter: reversal.outstandingAfter
         };
         if (target.operation === 'LOAD') await transaction.insertMovement(movement);
-        else await recordUnloadMovement(transaction, movement, returnLocationId, -line.quantity);
+        else await recordUnloadMovement(transaction, movement, returnLocationId, -stockOutQuantity);
       }
       for (const [index, line] of request.lines.entries()) {
         let availableUsed = 0;
@@ -92,25 +104,27 @@ export async function correctStockTrip(request: CorrectStockTripRequest, unitOfW
         let outstandingBefore: number;
         let outstandingAfter: number;
         if (target.operation === 'LOAD') {
-          const result = await transaction.loadForEvent(target.eventId, line.itemId, target.locationId, line.quantity);
+          const result = await transaction.loadForEvent(target.eventId, line.itemId, target.locationId, line.quantity, fromReservation);
           balance = result.balance;
           outstandingBefore = result.outstandingBefore;
           outstandingAfter = result.outstandingAfter;
           availableUsed = result.availableUsed;
         } else {
-          const result = await transaction.unloadFromEvent(target.eventId, line.itemId, target.locationId, line.quantity, line.damagedQuantity ?? 0, line.missingQuantity ?? 0, returnLocationId);
+          const result = await transaction.unloadFromEvent(target.eventId, line.itemId, target.locationId, line.quantity, line.damagedQuantity ?? 0, line.missingQuantity ?? 0, returnLocationId, creditOnClose);
           balance = result.balance;
           outstandingBefore = result.outstandingBefore;
           outstandingAfter = result.outstandingAfter;
         }
-        const quantityDelta = target.operation === 'LOAD' ? -availableUsed : returnsToSource ? line.quantity : 0;
+        const stockOutQuantity = creditOnClose ? 0 : line.quantity;
+        const quantityDelta = target.operation === 'LOAD' ? -availableUsed : returnsToSource ? stockOutQuantity : 0;
         const movement: Omit<StockMovement, 'id' | 'createdAt'> = {
           operation: target.operation,
           idempotencyKey: `${request.idempotencyKey}:replacement:${index}`,
           itemId: line.itemId,
           locationId: target.locationId,
           quantityDelta,
-          outOnEventDelta: target.operation === 'LOAD' ? line.quantity : -line.quantity,
+          ...(fromReservation ? { reservedDelta: -line.quantity } : {}),
+          outOnEventDelta: target.operation === 'LOAD' ? line.quantity : -stockOutQuantity,
           damagedDelta: 0,
           reason: `Trip correction: ${request.reason}`,
           actorClerkUserId: request.actorClerkUserId,
@@ -122,7 +136,7 @@ export async function correctStockTrip(request: CorrectStockTripRequest, unitOfW
           outstandingAfter
         };
         if (target.operation === 'LOAD') await transaction.insertMovement(movement);
-        else await recordUnloadMovement(transaction, movement, returnLocationId, line.quantity);
+        else await recordUnloadMovement(transaction, movement, returnLocationId, stockOutQuantity);
       }
       return { trip, replayed: false };
     });

@@ -41,4 +41,10 @@ export class MongooseItemRepository implements ItemRepository {
     const items = rows.slice(0, limit).map(toItem);
     return { items, nextCursor: hasMore ? items.at(-1)?.id ?? null : null };
   }
+
+  async listByIds(ids: string[]): Promise<InventoryItem[]> {
+    if (!ids.length) return [];
+    const rows = await ItemModel.find({ _id: { $in: ids.map((id) => new Types.ObjectId(id)) } }).lean<ItemRow[]>().exec();
+    return rows.map(toItem);
+  }
 }

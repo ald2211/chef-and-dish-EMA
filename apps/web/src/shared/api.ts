@@ -95,7 +95,7 @@ export const stockBalancePageSchema = z.object({
 
 export const stockMovementPageSchema = z.object({
   data: z.array(z.object({
-    id: z.string(), operation: z.enum(['ADJUSTMENT', 'RESERVE', 'RELEASE', 'LOAD', 'UNLOAD', 'RECONCILIATION']),
+    id: z.string(), operation: z.enum(['ADJUSTMENT', 'RESERVE', 'RELEASE', 'LOAD', 'UNLOAD', 'RECONCILIATION', 'RETURN_RELEASE']),
     idempotencyKey: z.string(), itemId: z.string(), locationId: z.string(), quantityDelta: z.number().int(),
     reason: z.string(), actorClerkUserId: z.string(), availableBefore: z.number().int(), availableAfter: z.number().int(),
     reservedDelta: z.number().int().optional(), outOnEventDelta: z.number().int().optional(), eventId: z.string().optional(),
@@ -114,6 +114,7 @@ const tripSchema = z.object({
   actorDisplayName: z.string().nullable().optional(),
   operation: z.enum(['LOAD', 'UNLOAD']),
   damageApprovalStatus: z.enum(['PENDING', 'APPROVED']).optional(),
+  loadSource: z.literal('RESERVED').optional(),
   createdAt: z.string(),
   correctsTripId: z.string().optional(),
   correctionReason: z.string().optional(),
@@ -129,7 +130,26 @@ export const tripPageSchema = z.object({
 
 export const tripListSchema = z.object({ data: tripPageSchema.shape.data });
 
-export const eventStockLinesSchema = z.object({ data: z.array(z.object({ itemId: z.string(), locationId: z.string(), quantity: z.number().int().nonnegative() })) });
+export const eventStockLinesSchema = z.object({ data: z.array(z.object({
+  itemId: z.string(),
+  locationId: z.string(),
+  quantity: z.number().int().nonnegative(),
+  remainingToReturnQuantity: z.number().int().nonnegative(),
+  reportedMissingQuantity: z.number().int().nonnegative(),
+  reportedDamagedQuantity: z.number().int().nonnegative(),
+  awaitingCloseQuantity: z.number().int().nonnegative()
+})) });
+export const eventAllocationPageSchema = z.object({
+  data: z.array(z.object({
+    itemId: z.string(),
+    locationId: z.string(),
+    quantity: z.number().int().nonnegative(),
+    loadedQuantity: z.number().int().nonnegative(),
+    item: itemPageSchema.shape.data.element.nullable()
+  })),
+  pagination: paginationSchema
+});
+export type EventAllocation = z.infer<typeof eventAllocationPageSchema>['data'][number];
 
 export const eventAuditResponseSchema = z.object({
   data: z.object({

@@ -89,7 +89,7 @@ const eventTripSchema = z
       .array(
         z
           .object({
-            itemId: z.string().regex(/^[0-9a-fA-F]{24}$/),
+            itemId: z.string().regex(/^[0-9a-fA-F]{24}$/).toLowerCase(),
             quantity: z.number().int().safe().positive()
           })
           .strict()
@@ -238,14 +238,14 @@ inventoryRouter.post('/unload-trips', async (request, response) => {
   const idempotencyKey = idempotencyKeySchema.parse(request.get('Idempotency-Key'));
   const locationId = await resolveWarehouseId(input.locationId, input.returnLocationId);
   const result = await recordUnloadTrip(
-    { ...input, locationId, returnLocationId: locationId, idempotencyKey, actorClerkUserId: actor.clerkUserId },
+    { ...input, locationId, returnLocationId: locationId, returnCreditTiming: 'EVENT_CLOSE', idempotencyKey, actorClerkUserId: actor.clerkUserId },
     stockUnitOfWork
   );
   response.status(result.replayed ? 200 : 201).json({ data: result.trip });
 });
 
 const eventReservationSchema = z.object({
-  itemId: z.string().regex(/^[0-9a-fA-F]{24}$/),
+  itemId: z.string().regex(/^[0-9a-fA-F]{24}$/).toLowerCase(),
   locationId: legacyLocationIdSchema,
   quantity: z.number().int().safe().positive(),
   action: z.enum(['RESERVE', 'RELEASE']),
@@ -258,7 +258,14 @@ inventoryRouter.get('/events/:eventId/reservations', async (request, response) =
   await getEvent(eventId, actor.role, actor.clerkUserId, events);
   const query = listItemsQuery.parse(request.query);
   const page = await stockUnitOfWork.listReservationsForEvent(eventId, query.limit, query.after);
-  response.status(200).json({ data: page.reservations, pagination: { nextCursor: page.nextCursor } });
+  const catalog = await items.listByIds(page.reservations.map((row) => row.itemId));
+  const itemById = new Map(catalog.map((item) => [item.id, item]));
+  const data = page.reservations.map((row) => ({
+    ...row,
+    loadedQuantity: row.loadedQuantity ?? 0,
+    item: itemById.get(row.itemId) ?? null
+  }));
+  response.status(200).json({ data, pagination: { nextCursor: page.nextCursor } });
 });
 
 inventoryRouter.post('/events/:eventId/reservations', async (request, response) => {
@@ -307,7 +314,7 @@ inventoryRouter.post('/trips/:tripId/corrections', async (request, response) => 
   const event = await getEvent(target.eventId, actor.role, actor.clerkUserId, events);
   if (event.status !== 'ACTIVE') throw new AppError(409, 'EVENT_NOT_ACTIVE', 'Trips can only be corrected while the event is active.');
   const lineSchema = z.object({
-    itemId: z.string().regex(/^[0-9a-fA-F]{24}$/),
+    itemId: z.string().regex(/^[0-9a-fA-F]{24}$/).toLowerCase(),
     quantity: z.number().int().safe().nonnegative(),
     damagedQuantity: z.number().int().safe().nonnegative().default(0),
     missingQuantity: z.number().int().safe().nonnegative().default(0)

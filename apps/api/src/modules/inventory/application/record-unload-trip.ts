@@ -96,6 +96,10 @@ export async function recordUnloadTrip(
         throw new AppError(404, 'LOCATION_NOT_FOUND', 'Stock location not found.');
       }
       const returnLocationId = request.returnLocationId ?? request.locationId;
+      const creditOnClose = request.returnCreditTiming === 'EVENT_CLOSE';
+      if (creditOnClose && returnLocationId !== request.locationId) {
+        throw new AppError(422, 'INVALID_RETURN_WAREHOUSE', 'Returns awaiting event close must go back to the original warehouse.');
+      }
       if (returnLocationId !== request.locationId && !(await transaction.locationExists(returnLocationId))) {
         throw new AppError(404, 'LOCATION_NOT_FOUND', 'Return warehouse not found.');
       }
@@ -114,18 +118,19 @@ export async function recordUnloadTrip(
           line.quantity,
           line.damagedQuantity ?? 0,
           line.missingQuantity ?? 0,
-          returnLocationId
+          returnLocationId,
+          creditOnClose
         );
-        const sourceAvailableDelta = returnLocationId === request.locationId ? line.quantity : 0;
+        const sourceAvailableDelta = !creditOnClose && returnLocationId === request.locationId ? line.quantity : 0;
         const movement: Omit<StockMovement, 'id' | 'createdAt'> = {
           operation: 'UNLOAD',
           idempotencyKey: `${request.idempotencyKey}:line:${lineIndex}`,
           itemId: line.itemId,
           locationId: request.locationId,
           quantityDelta: sourceAvailableDelta,
-          outOnEventDelta: -line.quantity,
+          outOnEventDelta: creditOnClose ? 0 : -line.quantity,
           damagedDelta: 0,
-          reason: 'Driver event return',
+          reason: creditOnClose ? 'Driver return awaiting event close' : 'Driver event return',
           actorClerkUserId: request.actorClerkUserId,
           availableBefore: balance.available - sourceAvailableDelta,
           availableAfter: balance.available,
@@ -134,7 +139,7 @@ export async function recordUnloadTrip(
           outstandingBefore,
           outstandingAfter
         };
-        await recordUnloadMovement(transaction, movement, returnLocationId, line.quantity);
+        await recordUnloadMovement(transaction, movement, returnLocationId, creditOnClose ? 0 : line.quantity);
       }
       return { trip, replayed: false };
     });

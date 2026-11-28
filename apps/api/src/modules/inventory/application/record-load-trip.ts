@@ -69,13 +69,14 @@ export async function recordLoadTrip(
         }
       }
 
-      const trip = asLoadTrip(await transaction.insertTrip({ ...request, operation: 'LOAD' }));
+      const trip = asLoadTrip(await transaction.insertTrip({ ...request, operation: 'LOAD', loadSource: 'RESERVED' }));
       for (const [lineIndex, line] of request.lines.entries()) {
         const { balance, outstandingBefore, outstandingAfter, availableUsed } = await transaction.loadForEvent(
           request.eventId,
           line.itemId,
           request.locationId,
-          line.quantity
+          line.quantity,
+          true
         );
         const movement: Omit<StockMovement, 'id' | 'createdAt'> = {
           operation: 'LOAD',
@@ -83,6 +84,7 @@ export async function recordLoadTrip(
           itemId: line.itemId,
           locationId: request.locationId,
           quantityDelta: -availableUsed,
+          reservedDelta: -line.quantity,
           outOnEventDelta: line.quantity,
           reason: 'Event load',
           actorClerkUserId: request.actorClerkUserId,

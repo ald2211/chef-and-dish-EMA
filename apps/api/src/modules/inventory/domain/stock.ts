@@ -21,7 +21,7 @@ export interface StockAdjustment {
 
 export interface StockMovement extends StockAdjustment {
   id: string;
-  operation: 'ADJUSTMENT' | 'RESERVE' | 'RELEASE' | 'LOAD' | 'UNLOAD' | 'RECONCILIATION';
+  operation: 'ADJUSTMENT' | 'RESERVE' | 'RELEASE' | 'LOAD' | 'UNLOAD' | 'RECONCILIATION' | 'RETURN_RELEASE';
   availableBefore: number;
   availableAfter: number;
   reservedDelta?: number;
@@ -52,6 +52,8 @@ export interface StockTrip {
   actorClerkUserId: string;
   lines: StockTripLine[];
   damageApprovalStatus?: 'PENDING' | 'APPROVED';
+  loadSource?: 'RESERVED';
+  returnCreditTiming?: 'EVENT_CLOSE';
   correctsTripId?: string;
   correctionReason?: string;
   createdAt: string;
@@ -70,7 +72,7 @@ export interface StockTripRequest {
 }
 
 export type StockLoadRequest = Omit<StockTripRequest, 'operation'>;
-export type StockUnloadRequest = StockLoadRequest & { returnLocationId?: string };
+export type StockUnloadRequest = StockLoadRequest & { returnLocationId?: string; returnCreditTiming?: 'EVENT_CLOSE' };
 
 export interface OutstandingStock {
   itemId: string;
@@ -78,7 +80,14 @@ export interface OutstandingStock {
   quantity: number;
 }
 
-export type EventReservation = OutstandingStock;
+export interface OutstandingStockProgress extends OutstandingStock {
+  remainingToReturnQuantity: number;
+  reportedMissingQuantity: number;
+  reportedDamagedQuantity: number;
+  awaitingCloseQuantity: number;
+}
+
+export type EventReservation = OutstandingStock & { loadedQuantity?: number };
 
 export interface ReconciliationLine extends OutstandingStock {
   damagedQuantity: number;

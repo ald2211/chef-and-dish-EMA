@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { EventRecord, NewEvent } from '../domain/event.js';
 import type { EventRepository } from './event-repository.js';
 import { updateEvent } from './update-event.js';
@@ -19,7 +19,7 @@ function setup(status: EventRecord['status'], reconciled = false) {
     assignDriver: async () => saved,
     countAll: async () => 1
   };
-  const closeout = { hasFinalizedReconciliation: async () => reconciled };
+  const closeout = { hasFinalizedReconciliation: async () => reconciled, closeEvent: vi.fn(async (eventId: string, input: NewEvent) => events.update(eventId, input, 'ACTIVE')) };
   return { events, closeout };
 }
 
@@ -37,6 +37,8 @@ describe('updateEvent status transitions', () => {
   it('allows closing an active event after reconciliation', async () => {
     const { events, closeout } = setup('ACTIVE', true);
     await expect(updateEvent(id, { ...eventInput, status: 'CLOSED' }, events, closeout)).resolves.toMatchObject({ status: 'CLOSED' });
+    await expect(updateEvent(id, { ...eventInput, status: 'CLOSED' }, events, closeout)).resolves.toMatchObject({ status: 'CLOSED' });
+    expect(closeout.closeEvent).toHaveBeenCalledOnce();
   });
 
   it('rejects skipping the active state', async () => {

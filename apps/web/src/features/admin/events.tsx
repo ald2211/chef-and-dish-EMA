@@ -2,9 +2,10 @@ import { useMemo, useState } from 'react';
 import { useAuth } from '@clerk/react';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
-import { apiRequest, apiRequestNoContent, eventAuditResponseSchema, itemPageSchema } from '../../shared/api.js';
+import { apiRequest, apiRequestNoContent, eventAuditResponseSchema, eventStockLinesSchema, itemPageSchema } from '../../shared/api.js';
 import { Modal } from '../../shared/components/modal.js';
 import { AdminEventReconciliation } from './inventory.js';
+import { AdminEventStockAllocation } from './event-stock-allocation.js';
 import { AdminWorkforce } from './workforce.js';
 import { AdminEventInvoices } from './billing.js';
 
@@ -53,7 +54,15 @@ export function AdminEvents() {
     onSuccess: async (_result, { event, status }) => {
       setOpenedEvent({ ...event, status });
       setFeedback(`Event ${status === 'ACTIVE' ? 'started' : 'closed'}.`);
-      await client.invalidateQueries({ queryKey: ['events'] });
+      await Promise.all([
+        client.invalidateQueries({ queryKey: ['events'] }),
+        client.invalidateQueries({ queryKey: ['inventory', 'outstanding', event.id] }),
+        client.invalidateQueries({ queryKey: ['inventory', 'stock-summary'] }),
+        client.invalidateQueries({ queryKey: ['inventory', 'balances'] }),
+        client.invalidateQueries({ queryKey: ['inventory', 'movements'] }),
+        client.invalidateQueries({ queryKey: ['reports', 'event-audit', event.id] }),
+        client.invalidateQueries({ queryKey: ['reports', 'overview'] })
+      ]);
     }
   });
   const events = query.data?.pages.flatMap((page) => page.data) ?? [];
@@ -76,44 +85,57 @@ export function AdminEvents() {
 
 function EventDetails({ event, driverNames, drivers, assigning, assignmentError, onAssign, statusChanging, statusError, onChangeStatus, onBack, onEdit }: { event: z.infer<typeof pageSchema>['data'][number]; driverNames: Map<string, string>; drivers: z.infer<typeof driversSchema>['data']; assigning: boolean; assignmentError: string | undefined; onAssign: (clerkUserId: string) => void; statusChanging: boolean; statusError: string | undefined; onChangeStatus: (status: 'ACTIVE' | 'CLOSED') => void; onBack: () => void; onEdit: () => void }) {
   const { getToken } = useAuth();
-  const [tab, setTab] = useState<'overview' | 'activity' | 'drivers' | 'workforce' | 'invoices' | 'reconciliation'>('overview');
+  const [tab, setTab] = useState<'overview' | 'allocation' | 'activity' | 'drivers' | 'workforce' | 'invoices' | 'reconciliation'>('overview');
   const [confirmClose, setConfirmClose] = useState(false);
   const auditQuery = useQuery({
     queryKey: ['reports', 'event-audit', event.id, 'details'],
-    refetchInterval: tab === 'activity' && event.status === 'ACTIVE' ? 15_000 : false,
+    refetchInterval: event.status === 'ACTIVE' && (tab === 'overview' || tab === 'activity') ? 15_000 : false,
     queryFn: async () => apiRequest(`/reports/events/${event.id}/audit?limit=100`, tokenOrThrow(await getToken()), eventAuditResponseSchema)
   });
   const itemsQuery = useQuery({ queryKey: ['inventory', 'items', 'event-details'], queryFn: async () => apiRequest('/inventory/items?limit=100', tokenOrThrow(await getToken()), itemPageSchema) });
-  const outstandingQuery = useQuery({ queryKey: ['inventory', 'outstanding', event.id], queryFn: async () => apiRequest(`/inventory/events/${event.id}/outstanding`, tokenOrThrow(await getToken()), z.object({ data: z.array(z.object({ itemId: z.string(), locationId: z.string(), quantity: z.number().int() })) })) });
+  const outstandingQuery = useQuery({
+    queryKey: ['inventory', 'outstanding', event.id],
+    refetchInterval: event.status === 'ACTIVE' ? 15_000 : false,
+    queryFn: async () => apiRequest(`/inventory/events/${event.id}/outstanding`, tokenOrThrow(await getToken()), eventStockLinesSchema)
+  });
   const audit = auditQuery.data?.data;
   const names = new Map((itemsQuery.data?.data ?? []).map((item) => [item.id, item.name]));
   const trips = audit?.stock.trips.data ?? [];
   const correctedTrips = new Set(trips.flatMap((trip) => trip.correctsTripId ? [trip.correctsTripId] : []));
-  const itemTotals = new Map<string, { loaded: number; returned: number; reportedDamaged: number; approvedDamaged: number; reportedMissing: number; confirmedMissing: number; outstanding: number }>();
+  const emptyTotals = { loaded: 0, returned: 0, awaitingClose: 0, reportedMissing: 0, confirmedMissing: 0, stillToReturn: 0 };
+  const itemTotals = new Map<string, typeof emptyTotals>();
   for (const trip of trips.filter((entry) => !correctedTrips.has(entry.id))) for (const line of trip.lines) {
-    const total = itemTotals.get(line.itemId) ?? { loaded: 0, returned: 0, reportedDamaged: 0, approvedDamaged: 0, reportedMissing: 0, confirmedMissing: 0, outstanding: 0 };
+    const total = itemTotals.get(line.itemId) ?? { ...emptyTotals };
     if (trip.operation === 'LOAD') total.loaded += line.quantity;
-    else { total.returned += line.quantity; if (trip.damageApprovalStatus === 'PENDING') total.reportedDamaged += line.damagedQuantity; else total.approvedDamaged += line.damagedQuantity; total.reportedMissing += line.missingQuantity; }
+    else total.returned += line.quantity;
     itemTotals.set(line.itemId, total);
   }
   for (const line of audit?.stock.reconciliation?.lines ?? []) {
-    const total = itemTotals.get(line.itemId) ?? { loaded: 0, returned: 0, reportedDamaged: 0, approvedDamaged: 0, reportedMissing: 0, confirmedMissing: 0, outstanding: 0 };
-    total.approvedDamaged += line.damagedQuantity;
+    const total = itemTotals.get(line.itemId) ?? { ...emptyTotals };
     total.confirmedMissing += line.missingQuantity;
     itemTotals.set(line.itemId, total);
   }
   for (const line of outstandingQuery.data?.data ?? []) {
-    const total = itemTotals.get(line.itemId) ?? { loaded: 0, returned: 0, reportedDamaged: 0, approvedDamaged: 0, reportedMissing: 0, confirmedMissing: 0, outstanding: 0 };
-    total.outstanding += line.quantity;
+    const total = itemTotals.get(line.itemId) ?? { ...emptyTotals };
+    total.stillToReturn += line.remainingToReturnQuantity;
+    total.reportedMissing += line.reportedMissingQuantity;
+    total.awaitingClose += line.awaitingCloseQuantity;
     itemTotals.set(line.itemId, total);
   }
+  const stockProgress = [...itemTotals.values()];
   return <div className="dashboard-grid event-detail-page">
     <section className="event-detail-hero"><button type="button" className="driver-back-link" onClick={onBack}>← All events</button><div className="event-detail-title"><div><span className={`status-badge ${event.status.toLowerCase()}`}>{labels[event.status]}</span><h1>{event.name}</h1><p className="muted">{dateTime(event.startsAt)} · {event.location}</p></div><div className="managed-event-actions"><button className="button button-secondary" type="button" onClick={onEdit}>Edit event</button>{event.status === 'UPCOMING' && <button className="button" type="button" disabled={statusChanging} onClick={() => onChangeStatus('ACTIVE')}>{statusChanging ? 'Starting…' : 'Make active'}</button>}{event.status === 'ACTIVE' && <button className="button button-danger" type="button" disabled={statusChanging || auditQuery.isPending || !audit?.stock.reconciliation} title={audit?.stock.reconciliation ? "Closeout is finalized; this event can be closed." : "Finalize reconciliation to enable closing."} onClick={() => setConfirmClose(true)}>{statusChanging ? 'Closing…' : 'Close event'}</button>}</div></div><p className="event-detail-drivers">Assigned drivers: {event.assignedDriverClerkUserIds.length ? event.assignedDriverClerkUserIds.map((id) => driverNames.get(id) ?? id).join(', ') : 'None'}</p>{statusError && <p className="error-message" role="alert">{statusError}</p>}{event.status === 'ACTIVE' && (auditQuery.isError ? <p className="error-message">Could not verify event closeout: {auditQuery.error.message}</p> : !auditQuery.isPending && !audit?.stock.reconciliation && <p className="muted">Close event becomes available after you finalize reconciliation in the Reconciliation tab.</p>)}</section>
-    <nav className="event-detail-tabs" aria-label="Event details sections"><button type="button" className={tab === 'overview' ? 'selected' : ''} onClick={() => setTab('overview')}>Overview</button><button type="button" className={tab === 'activity' ? 'selected' : ''} onClick={() => setTab('activity')}>Driver activity</button><button type="button" className={tab === 'drivers' ? 'selected' : ''} onClick={() => setTab('drivers')}>Drivers</button><button type="button" className={tab === 'workforce' ? 'selected' : ''} onClick={() => setTab('workforce')}>Workers & earnings</button><button type="button" className={tab === 'invoices' ? 'selected' : ''} onClick={() => setTab('invoices')}>Invoices</button><button type="button" className={tab === 'reconciliation' ? 'selected' : ''} onClick={() => setTab('reconciliation')}>Reconciliation</button></nav>
+    <nav className="event-detail-tabs" aria-label="Event details sections"><button type="button" className={tab === 'overview' ? 'selected' : ''} onClick={() => setTab('overview')}>Overview</button><button type="button" className={tab === 'allocation' ? 'selected' : ''} onClick={() => setTab('allocation')}>Stock allocation</button><button type="button" className={tab === 'activity' ? 'selected' : ''} onClick={() => setTab('activity')}>Driver activity</button><button type="button" className={tab === 'drivers' ? 'selected' : ''} onClick={() => setTab('drivers')}>Drivers</button><button type="button" className={tab === 'workforce' ? 'selected' : ''} onClick={() => setTab('workforce')}>Workers & earnings</button><button type="button" className={tab === 'invoices' ? 'selected' : ''} onClick={() => setTab('invoices')}>Invoices</button><button type="button" className={tab === 'reconciliation' ? 'selected' : ''} onClick={() => setTab('reconciliation')}>Reconciliation</button></nav>
+    {tab === 'allocation' && <AdminEventStockAllocation key={event.id} eventId={event.id} readOnly={event.status === 'CLOSED' || Boolean(audit?.stock.reconciliation)} />}
     {tab === 'overview' && <>
-      <section className="metric-grid event-detail-metrics"><Metric label="Items loaded" value={String([...itemTotals.values()].reduce((sum, total) => sum + total.loaded, 0))} detail="Units sent out with drivers" /><Metric label="Items outstanding" value={outstandingQuery.isError ? '—' : String((outstandingQuery.data?.data ?? []).reduce((sum, line) => sum + line.quantity, 0))} detail="Still to be returned or reconciled" /><Metric label="Closeout" value={audit?.stock.reconciliation ? 'Finalized' : 'Open'} detail={audit?.stock.reconciliation ? dateTime(audit.stock.reconciliation.createdAt) : 'Review after driver returns'} /></section>
+      <section className="metric-grid event-detail-metrics">
+        <Metric label="Items loaded" value={String(stockProgress.reduce((sum, total) => sum + total.loaded, 0))} detail="Units sent out with drivers" />
+        <Metric label="Still to return" value={outstandingQuery.isSuccess ? String(stockProgress.reduce((sum, total) => sum + total.stillToReturn, 0)) : '—'} detail={outstandingQuery.isSuccess ? `${stockProgress.reduce((sum, total) => sum + total.reportedMissing, 0)} reported missing` : 'Waiting for stock status'} />
+        <Metric label="Returns awaiting close" value={outstandingQuery.isSuccess ? String(stockProgress.reduce((sum, total) => sum + total.awaitingClose, 0)) : '—'} detail="Available after event close" />
+        <Metric label="Closeout" value={event.status === 'CLOSED' ? 'Closed' : audit?.stock.reconciliation ? 'Finalized' : 'Open'} detail={audit?.stock.reconciliation ? dateTime(audit.stock.reconciliation.createdAt) : 'Review after driver returns'} />
+      </section>
       <section className="panel"><div className="panel-heading"><div><p className="eyebrow">EVENT STOCK SUMMARY</p><h2>Items used for this event</h2><p className="muted">Totals update as drivers record loads and returns.</p></div></div>
-        {auditQuery.isPending || outstandingQuery.isPending ? <p className="muted">Loading event stock…</p> : auditQuery.isError ? <p className="error-message" role="alert">{auditQuery.error.message}</p> : itemTotals.size === 0 ? <p className="muted">No items have been recorded for this event yet.</p> : <div className="inventory-table-wrap"><table className="inventory-table"><thead><tr><th>Item</th><th>Loaded</th><th>Returned</th><th>Driver-reported damaged</th><th>Admin-approved damaged</th><th>Reported missing</th><th>Confirmed missing</th><th>Outstanding</th></tr></thead><tbody>{[...itemTotals].map(([itemId, total]) => <tr key={itemId}><th scope="row">{names.get(itemId) ?? itemId}</th><td>{total.loaded}</td><td>{total.returned}</td><td>{total.reportedDamaged}</td><td>{total.approvedDamaged}</td><td>{total.reportedMissing}</td><td>{total.confirmedMissing}</td><td>{total.outstanding}</td></tr>)}</tbody></table></div>}
+        {auditQuery.isPending || outstandingQuery.isPending ? <p className="muted">Loading event stock…</p> : auditQuery.isError || outstandingQuery.isError ? <p className="error-message" role="alert">{auditQuery.error?.message ?? outstandingQuery.error?.message}</p> : itemTotals.size === 0 ? <p className="muted">No items have been recorded for this event yet.</p> : <div className="inventory-table-wrap"><table className="inventory-table"><thead><tr><th>Item</th><th>Loaded</th><th>Returned</th><th>Awaiting close</th><th>Reported missing</th><th>Confirmed missing</th><th>Still to return</th></tr></thead><tbody>{[...itemTotals].map(([itemId, total]) => <tr key={itemId}><th scope="row">{names.get(itemId) ?? itemId}</th><td>{total.loaded}</td><td>{total.returned}</td><td>{total.awaitingClose}</td><td>{total.reportedMissing}</td><td>{total.confirmedMissing}</td><td>{total.stillToReturn}</td></tr>)}</tbody></table></div>}
       </section>
     </>}
     {tab === 'activity' && <section className="panel"><div className="panel-heading"><div><p className="eyebrow">DRIVER ACTIVITY</p><h2>Loads and returns</h2><p className="muted">Driver updates and corrections recorded for this event.</p></div></div>
@@ -123,7 +145,7 @@ function EventDetails({ event, driverNames, drivers, assigning, assignmentError,
     {tab === 'workforce' && <AdminWorkforce key={event.id} fixedEvent={event} />}
     {tab === 'invoices' && <AdminEventInvoices eventId={event.id} eventName={event.name} />}
     {tab === 'reconciliation' && <AdminEventReconciliation key={event.id} eventId={event.id} finalized={Boolean(audit?.stock.reconciliation)} />}
-    {confirmClose && <Modal title="Close this event?" onClose={() => setConfirmClose(false)}><p>Drivers will no longer be able to record loads, returns, or corrections after this event is closed.</p><div className="modal-actions"><button className="button button-secondary" type="button" onClick={() => setConfirmClose(false)}>Keep active</button><button className="button button-danger" type="button" disabled={statusChanging} onClick={() => { setConfirmClose(false); onChangeStatus('CLOSED'); }}>Close event</button></div></Modal>}
+    {confirmClose && <Modal title="Close this event?" onClose={() => setConfirmClose(false)}><p>Closing releases returned items into available stock and ends driver trip recording.</p><div className="modal-actions"><button className="button button-secondary" type="button" onClick={() => setConfirmClose(false)}>Keep active</button><button className="button button-danger" type="button" disabled={statusChanging} onClick={() => { setConfirmClose(false); onChangeStatus('CLOSED'); }}>Close event</button></div></Modal>}
   </div>;
 }
 
