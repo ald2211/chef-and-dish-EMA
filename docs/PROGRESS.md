@@ -336,3 +336,10 @@ Immediate next slice: continue Phase 20 with isolated API persistence and browse
 - The admin sidebar stays pinned to the viewport on desktop, scrolls its links independently, and collapses to an icon rail. Below 1024px, a sticky menu button opens a scrollable drawer with touch controls and keyboard dismissal.
 - The desktop rail and mobile drawer animate in both directions over 220ms. The drawer keeps focus inside until it finishes closing. Reduced-motion users get instant changes.
 - No API contract or data migration is required. Web typecheck, lint, production build, three unit tests, and six targeted Chromium layout tests passed. The browser checks cover motion in both directions and responsive behavior at five viewport widths. The build reports the existing dependency annotation and bundle size warnings.
+
+## Single stock warehouse and dummy-data reset (2026-11-29)
+
+- Reset the configured MongoDB application data with explicit approval. Verified that stock, events, billing, customers, and workforce collections were empty, all five application users were preserved, and `WH-ARK` was the sole warehouse.
+- Removed warehouse management endpoints and the warehouse forms, filters, and selectors. The API resolves `WH-ARK` for new stock operations, and location IDs remain on internal records for stock transactions and audit history. Older requests can specify the ID of `WH-ARK` during the transition.
+- A fresh database provisions the fixed warehouse on first use. An existing database with other warehouses requires an explicit stock cutover before this version is deployed.
+- `pnpm check`, `pnpm validate:openapi`, `pnpm build`, and two targeted Chromium tests passed. The full browser journey requires isolated Atlas and Clerk settings in `.env.e2e`. The web build reports the existing dependency annotation and bundle-size warnings.

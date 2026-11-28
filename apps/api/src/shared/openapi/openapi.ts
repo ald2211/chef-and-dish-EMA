@@ -1,3 +1,5 @@
+const legacyWarehouseId = { type: 'string', pattern: '^[0-9a-fA-F]{24}$', deprecated: true, description: 'Defaults to WH-ARK. If supplied, it must identify WH-ARK.' };
+
 export const openApiDocument = {
   openapi: '3.1.0',
   info: { title: 'Chef & Dish API', version: '0.1.0', description: 'Protected event operations API for inventory, billing, workforce, and reporting.' },
@@ -386,43 +388,16 @@ export const openApiDocument = {
         '503': { description: 'Authentication is not configured', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
       } }
     },
-    '/inventory/items/stock-summary': { get: { summary: 'List catalog items with stock totals across locations', security: [{ bearerAuth: [] }], parameters: [
+    '/inventory/items/stock-summary': { get: { summary: 'List catalog items with stock totals at WH-ARK', security: [{ bearerAuth: [] }], parameters: [
       { name: 'limit', in: 'query', required: false, schema: { type: 'integer', minimum: 1, maximum: 100, default: 50 } },
       { name: 'after', in: 'query', required: false, schema: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' } }
     ], responses: {
       '200': { description: 'Item stock summary page', content: { 'application/json': { schema: { $ref: '#/components/schemas/InventoryItemStockPage' } } } },
       '400': { description: 'Invalid pagination query', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
       '401': { description: 'Authentication is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
-      '403': { description: 'Account is not provisioned or is inactive', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
+      '403': { description: 'Account is not provisioned or is inactive', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+      '503': { description: 'Authentication or WH-ARK is not configured', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
     } } },
-    '/inventory/locations': {
-      get: { summary: 'List stock locations', security: [{ bearerAuth: [] }], parameters: [
-        { name: 'limit', in: 'query', required: false, schema: { type: 'integer', minimum: 1, maximum: 100, default: 50 } },
-        { name: 'after', in: 'query', required: false, schema: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' }, description: 'Cursor returned by the previous page.' }
-      ], responses: {
-        '200': { description: 'Stock locations page', content: { 'application/json': { schema: { $ref: '#/components/schemas/StockLocationPage' } } } },
-        '400': { description: 'Invalid pagination query', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
-        '401': { description: 'Authentication is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
-        '403': { description: 'Account is not provisioned or is inactive', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
-        '503': { description: 'Authentication is not configured', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
-      } },
-      post: { summary: 'Create a stock location (admin only)', security: [{ bearerAuth: [] }], requestBody: { required: true, content: { 'application/json': { schema: { $ref: '#/components/schemas/CreateStockLocationRequest' } } } }, responses: {
-        '201': { description: 'Stock location created', content: { 'application/json': { schema: { type: 'object', required: ['data'], properties: { data: { $ref: '#/components/schemas/StockLocation' } } } } } },
-        '400': { description: 'Request validation failed', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
-        '401': { description: 'Authentication is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
-        '403': { description: 'Account is not provisioned or is not an administrator', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
-        '409': { description: 'Location code already exists', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
-        '503': { description: 'Authentication is not configured', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
-      } },
-      patch: { summary: 'Edit a stock location code or name (admin only)', security: [{ bearerAuth: [] }], parameters: [{ name: 'locationId', in: 'path', required: true, schema: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' } }], requestBody: { required: true, content: { 'application/json': { schema: { $ref: '#/components/schemas/CreateStockLocationRequest' } } } }, responses: {
-        '200': { description: 'Stock location updated', content: { 'application/json': { schema: { type: 'object', required: ['data'], properties: { data: { $ref: '#/components/schemas/StockLocation' } } } } } },
-        '400': { description: 'Invalid location ID or request', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
-        '401': { description: 'Authentication is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
-        '403': { description: 'Administrator access is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
-        '404': { description: 'Stock location not found', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
-        '409': { description: 'A location already uses this code', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
-      } }
-    },
     '/inventory/stock-adjustments': { post: { summary: 'Adjust available stock (admin only; idempotency required)', security: [{ bearerAuth: [] }], parameters: [{ name: 'Idempotency-Key', in: 'header', required: true, schema: { type: 'string', minLength: 8, maxLength: 128 } }], requestBody: { required: true, content: { 'application/json': { schema: { $ref: '#/components/schemas/StockAdjustmentRequest' } } } }, responses: {
       '201': { description: 'Stock adjustment recorded', content: { 'application/json': { schema: { type: 'object', required: ['data'], properties: { data: { $ref: '#/components/schemas/StockMovement' } } } } } },
       '200': { description: 'Idempotent replay returned the existing adjustment', content: { 'application/json': { schema: { type: 'object', required: ['data'], properties: { data: { $ref: '#/components/schemas/StockMovement' } } } } } },
@@ -432,7 +407,7 @@ export const openApiDocument = {
       '404': { description: 'Inventory item or location not found', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
       '409': { description: 'Event is not active or idempotency key was reused with a different request', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
       '422': { description: 'Adjustment would make available stock negative or exceed 10,000 tracked units per item at a location', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
-      '503': { description: 'Authentication is not configured', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
+      '503': { description: 'Authentication or WH-ARK is not configured', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
     } } },
     '/inventory/load-trips': { post: { summary: 'Record a multi-item load trip for an accessible event (idempotency required)', security: [{ bearerAuth: [] }], parameters: [{ name: 'Idempotency-Key', in: 'header', required: true, schema: { type: 'string', minLength: 8, maxLength: 128 } }], requestBody: { required: true, content: { 'application/json': { schema: { $ref: '#/components/schemas/EventTripRequest' } } } }, responses: {
       '201': { description: 'Load trip recorded', content: { 'application/json': { schema: { type: 'object', required: ['data'], properties: { data: { $ref: '#/components/schemas/StockEventTrip' } } } } } },
@@ -442,8 +417,8 @@ export const openApiDocument = {
       '403': { description: 'Account is not provisioned or is inactive', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
       '404': { description: 'Event, item, or location not found or inaccessible', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
       '409': { description: 'Event is not active or idempotency key was reused with a different request', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
-      '422': { description: 'Load exceeds available stock at the selected location', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
-      '503': { description: 'Authentication is not configured', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
+      '422': { description: 'Load exceeds available stock at WH-ARK', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+      '503': { description: 'Authentication or WH-ARK is not configured', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
     } } },
     '/inventory/unload-trips': { post: { summary: 'Record intact returns plus damaged and missing reports pending admin approval (idempotency required)', security: [{ bearerAuth: [] }], parameters: [{ name: 'Idempotency-Key', in: 'header', required: true, schema: { type: 'string', minLength: 8, maxLength: 128 } }], requestBody: { required: true, content: { 'application/json': { schema: { $ref: '#/components/schemas/UnloadTripRequest' } } } }, responses: {
       '201': { description: 'Unload trip recorded', content: { 'application/json': { schema: { type: 'object', required: ['data'], properties: { data: { $ref: '#/components/schemas/StockEventTrip' } } } } } },
@@ -454,7 +429,7 @@ export const openApiDocument = {
       '404': { description: 'Event, item, load warehouse, or return warehouse not found or inaccessible', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
       '409': { description: 'Event is not active or idempotency key was reused with a different request', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
       '422': { description: 'Unload exceeds outstanding dispatched quantity or the return warehouse stock limit', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
-      '503': { description: 'Authentication is not configured', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
+      '503': { description: 'Authentication or WH-ARK is not configured', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
     } } },
     '/inventory/trips/{tripId}/corrections': { post: { summary: 'Append an auditable correction for the latest trip before event reconciliation', security: [{ bearerAuth: [] }], parameters: [
       { name: 'tripId', in: 'path', required: true, schema: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' } },
@@ -481,17 +456,18 @@ export const openApiDocument = {
       '404': { description: 'Event not found', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
       '503': { description: 'Authentication is not configured', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
     } } },
-    '/inventory/events/{eventId}/available-stock': { get: { summary: 'List available stock at a location for an accessible event', security: [{ bearerAuth: [] }], parameters: [
+    '/inventory/events/{eventId}/available-stock': { get: { summary: 'List available stock at WH-ARK for an accessible event', security: [{ bearerAuth: [] }], parameters: [
       { name: 'eventId', in: 'path', required: true, schema: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' } },
-      { name: 'locationId', in: 'query', required: true, schema: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' } },
+      { name: 'locationId', in: 'query', required: false, schema: legacyWarehouseId, deprecated: true },
       { name: 'limit', in: 'query', required: false, schema: { type: 'integer', minimum: 1, maximum: 100, default: 100 } },
       { name: 'after', in: 'query', required: false, schema: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' } }
     ], responses: {
-      '200': { description: 'Available stock page for the selected location', content: { 'application/json': { schema: { $ref: '#/components/schemas/StockBalancePage' } } } },
+      '200': { description: 'Available stock page for WH-ARK', content: { 'application/json': { schema: { $ref: '#/components/schemas/StockBalancePage' } } } },
       '400': { description: 'Invalid event or location ID', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
       '401': { description: 'Authentication is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
       '403': { description: 'Event is not assigned to this driver', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
-      '404': { description: 'Event not found', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
+      '404': { description: 'Event or supplied warehouse not found', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+      '503': { description: 'Authentication or WH-ARK is not configured', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
     } } },
     '/inventory/events/{eventId}/reservations': {
       get: { summary: 'List event stock reservations for an accessible event', security: [{ bearerAuth: [] }], parameters: [
@@ -502,7 +478,8 @@ export const openApiDocument = {
         '200': { description: 'Event reservation page', content: { 'application/json': { schema: { $ref: '#/components/schemas/OutstandingStockPage' } } } },
         '401': { description: 'Authentication is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
         '403': { description: 'Event is not assigned to this driver', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
-        '404': { description: 'Event not found', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
+        '404': { description: 'Event not found', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+        '503': { description: 'Authentication or WH-ARK is not configured', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
       } },
       post: { summary: 'Reserve or release event stock (admin only; idempotency required)', security: [{ bearerAuth: [] }], parameters: [
         { name: 'eventId', in: 'path', required: true, schema: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' } },
@@ -527,13 +504,13 @@ export const openApiDocument = {
       '400': { description: 'Request validation failed', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
       '401': { description: 'Authentication is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
       '403': { description: 'Administrator access is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
-      '404': { description: 'Event not found', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+      '404': { description: 'Event or supplied warehouse not found', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
       '409': { description: 'Event already reconciled or idempotency key reused', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
       '422': { description: 'Allocations do not match outstanding quantities', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
-      '503': { description: 'Authentication is not configured', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
+      '503': { description: 'Authentication or WH-ARK is not configured', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
     } } },
-    '/inventory/balances': { get: { summary: 'List stock state balances for a location or item (admin only)', security: [{ bearerAuth: [] }], parameters: [
-      { name: 'locationId', in: 'query', required: false, schema: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' } },
+    '/inventory/balances': { get: { summary: 'List stock state balances at WH-ARK (admin only)', security: [{ bearerAuth: [] }], parameters: [
+      { name: 'locationId', in: 'query', required: false, schema: legacyWarehouseId, deprecated: true },
       { name: 'itemId', in: 'query', required: false, schema: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' } },
       { name: 'limit', in: 'query', required: false, schema: { type: 'integer', minimum: 1, maximum: 100, default: 50 } },
       { name: 'after', in: 'query', required: false, schema: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' } }
@@ -542,10 +519,11 @@ export const openApiDocument = {
       '400': { description: 'Invalid query', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
       '401': { description: 'Authentication is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
       '403': { description: 'Administrator access is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
-      '503': { description: 'Authentication is not configured', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
+      '404': { description: 'Supplied warehouse ID does not identify WH-ARK', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+      '503': { description: 'Authentication or WH-ARK is not configured', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
     } } },
-    '/inventory/movements': { get: { summary: 'List immutable stock movement history for a location or item (admin only)', security: [{ bearerAuth: [] }], parameters: [
-      { name: 'locationId', in: 'query', required: false, schema: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' } },
+    '/inventory/movements': { get: { summary: 'List immutable stock movement history at WH-ARK (admin only)', security: [{ bearerAuth: [] }], parameters: [
+      { name: 'locationId', in: 'query', required: false, schema: legacyWarehouseId, deprecated: true },
       { name: 'itemId', in: 'query', required: false, schema: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' } },
       { name: 'limit', in: 'query', required: false, schema: { type: 'integer', minimum: 1, maximum: 100, default: 50 } },
       { name: 'after', in: 'query', required: false, schema: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' } }
@@ -554,7 +532,8 @@ export const openApiDocument = {
       '400': { description: 'Invalid query', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
       '401': { description: 'Authentication is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
       '403': { description: 'Administrator access is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
-      '503': { description: 'Authentication is not configured', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
+      '404': { description: 'Supplied warehouse ID does not identify WH-ARK', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+      '503': { description: 'Authentication or WH-ARK is not configured', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
     } } },
     '/health/live': { get: { summary: 'Liveness probe', responses: { '200': { description: 'Process is alive' } } } },
     '/health/ready': { get: { summary: 'Readiness probe', responses: { '200': { description: 'Dependencies ready' }, '503': { description: 'Dependencies unavailable' } } } }
@@ -650,19 +629,16 @@ export const openApiDocument = {
       CreateInventoryItemRequest: { type: 'object', additionalProperties: false, required: ['sku', 'name', 'unit'], properties: { sku: { type: 'string', pattern: '^[A-Z0-9][A-Z0-9_-]{0,39}$' }, name: { type: 'string', minLength: 1, maxLength: 160 }, unit: { type: 'string', minLength: 1, maxLength: 40 } } },
       InventoryItem: { type: 'object', required: ['id', 'sku', 'name', 'unit'], properties: { id: { type: 'string' }, sku: { type: 'string' }, name: { type: 'string' }, unit: { type: 'string' } } },
       InventoryItemPage: { type: 'object', required: ['data', 'pagination'], properties: { data: { type: 'array', items: { $ref: '#/components/schemas/InventoryItem' } }, pagination: { type: 'object', required: ['nextCursor'], properties: { nextCursor: { type: ['string', 'null'] } } } } },
-      InventoryItemStock: { allOf: [{ $ref: '#/components/schemas/InventoryItem' }, { type: 'object', required: ['available', 'reserved', 'outOnEvent', 'damaged', 'missing', 'current', 'total'], properties: { available: { type: 'integer', minimum: 0 }, reserved: { type: 'integer', minimum: 0 }, outOnEvent: { type: 'integer', minimum: 0 }, damaged: { type: 'integer', minimum: 0 }, missing: { type: 'integer', minimum: 0 }, current: { type: 'integer', minimum: 0 }, total: { type: 'integer', minimum: 0, description: 'Sum of all tracked quantity buckets across locations.' } } }] },
+      InventoryItemStock: { allOf: [{ $ref: '#/components/schemas/InventoryItem' }, { type: 'object', required: ['available', 'reserved', 'outOnEvent', 'damaged', 'missing', 'current', 'total'], properties: { available: { type: 'integer', minimum: 0 }, reserved: { type: 'integer', minimum: 0 }, outOnEvent: { type: 'integer', minimum: 0 }, damaged: { type: 'integer', minimum: 0 }, missing: { type: 'integer', minimum: 0 }, current: { type: 'integer', minimum: 0 }, total: { type: 'integer', minimum: 0, description: 'Sum of all tracked quantity buckets at WH-ARK.' } } }] },
       InventoryItemStockPage: { type: 'object', required: ['data', 'pagination'], properties: { data: { type: 'array', items: { $ref: '#/components/schemas/InventoryItemStock' } }, pagination: { type: 'object', required: ['nextCursor'], properties: { nextCursor: { type: ['string', 'null'] } } } } },
-      CreateStockLocationRequest: { type: 'object', additionalProperties: false, required: ['code', 'name'], properties: { code: { type: 'string', pattern: '^[A-Z0-9][A-Z0-9_-]{0,31}$' }, name: { type: 'string', minLength: 1, maxLength: 120 } } },
-      StockLocation: { type: 'object', required: ['id', 'code', 'name'], properties: { id: { type: 'string' }, code: { type: 'string' }, name: { type: 'string' } } },
-      StockLocationPage: { type: 'object', required: ['data', 'pagination'], properties: { data: { type: 'array', items: { $ref: '#/components/schemas/StockLocation' } }, pagination: { type: 'object', required: ['nextCursor'], properties: { nextCursor: { type: ['string', 'null'] } } } } },
-      StockAdjustmentRequest: { type: 'object', additionalProperties: false, required: ['itemId', 'locationId', 'quantityDelta', 'reason'], properties: { itemId: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' }, locationId: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' }, quantityDelta: { type: 'integer', minimum: -10000, maximum: 10000, not: { const: 0 } }, reason: { type: 'string', minLength: 1, maxLength: 240 } } },
-      EventTripRequest: { type: 'object', additionalProperties: false, required: ['eventId', 'locationId', 'lines'], properties: { eventId: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' }, locationId: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' }, lines: { type: 'array', minItems: 1, maxItems: 100, items: { type: 'object', additionalProperties: false, required: ['itemId', 'quantity'], properties: { itemId: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' }, quantity: { type: 'integer', minimum: 1 } } } } } },
+      StockAdjustmentRequest: { type: 'object', additionalProperties: false, required: ['itemId', 'quantityDelta', 'reason'], properties: { itemId: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' }, locationId: legacyWarehouseId, quantityDelta: { type: 'integer', minimum: -10000, maximum: 10000, not: { const: 0 } }, reason: { type: 'string', minLength: 1, maxLength: 240 } } },
+      EventTripRequest: { type: 'object', additionalProperties: false, required: ['eventId', 'lines'], properties: { eventId: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' }, locationId: legacyWarehouseId, lines: { type: 'array', minItems: 1, maxItems: 100, items: { type: 'object', additionalProperties: false, required: ['itemId', 'quantity'], properties: { itemId: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' }, quantity: { type: 'integer', minimum: 1 } } } } } },
       UnloadTripRequest: {
-        type: 'object', additionalProperties: false, required: ['eventId', 'locationId', 'lines'],
+        type: 'object', additionalProperties: false, required: ['eventId', 'lines'],
         properties: {
           eventId: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' },
-          locationId: { type: 'string', pattern: '^[0-9a-fA-F]{24}$', description: 'Original load warehouse used to validate outstanding quantities' },
-          returnLocationId: { type: 'string', pattern: '^[0-9a-fA-F]{24}$', description: 'Warehouse receiving intact stock. Defaults to locationId.' },
+          locationId: legacyWarehouseId,
+          returnLocationId: legacyWarehouseId,
           lines: {
             type: 'array', minItems: 1, maxItems: 100,
             items: {
@@ -679,9 +655,9 @@ export const openApiDocument = {
       },
       StockTripCorrectionRequest: { type: 'object', additionalProperties: false, required: ['reason', 'lines'], properties: { reason: { type: 'string', minLength: 1, maxLength: 240 }, lines: { type: 'array', minItems: 1, maxItems: 100, items: { type: 'object', additionalProperties: false, required: ['itemId', 'quantity'], properties: { itemId: { type: 'string' }, quantity: { type: 'integer', minimum: 0 }, damagedQuantity: { type: 'integer', minimum: 0 }, missingQuantity: { type: 'integer', minimum: 0 } } } } } },
       StockEventTrip: { type: 'object', required: ['id', 'operation', 'idempotencyKey', 'eventId', 'locationId', 'actorClerkUserId', 'lines', 'createdAt'], properties: { id: { type: 'string' }, operation: { type: 'string', enum: ['LOAD', 'UNLOAD'] }, damageApprovalStatus: { type: 'string', enum: ['PENDING', 'APPROVED'], description: 'Damage is pending admin approval on new UNLOAD trips; legacy trips are marked approved.' }, idempotencyKey: { type: 'string' }, eventId: { type: 'string' }, locationId: { type: 'string', description: 'Original load warehouse' }, returnLocationId: { type: 'string', description: 'Warehouse receiving intact stock on an unload. When absent, the return warehouse is locationId.' }, actorClerkUserId: { type: 'string' }, actorDisplayName: { type: ['string', 'null'], description: 'Actor display name on activity reads, or null when unavailable.' }, correctsTripId: { type: 'string' }, correctionReason: { type: 'string' }, lines: { type: 'array', items: { type: 'object', required: ['itemId', 'quantity'], properties: { itemId: { type: 'string' }, quantity: { type: 'integer', minimum: 0 }, damagedQuantity: { type: 'integer', minimum: 0 }, missingQuantity: { type: 'integer', minimum: 0 } } } }, createdAt: { type: 'string', format: 'date-time' } } },
-      EventReconciliationRequest: { type: 'object', additionalProperties: false, required: ['lines'], properties: { lines: { type: 'array', maxItems: 100, items: { type: 'object', additionalProperties: false, required: ['itemId', 'locationId', 'damagedQuantity', 'missingQuantity'], properties: { itemId: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' }, locationId: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' }, damagedQuantity: { type: 'integer', minimum: 0 }, missingQuantity: { type: 'integer', minimum: 0 } } } } } },
+      EventReconciliationRequest: { type: 'object', additionalProperties: false, required: ['lines'], properties: { lines: { type: 'array', maxItems: 100, items: { type: 'object', additionalProperties: false, required: ['itemId', 'damagedQuantity', 'missingQuantity'], properties: { itemId: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' }, locationId: legacyWarehouseId, damagedQuantity: { type: 'integer', minimum: 0 }, missingQuantity: { type: 'integer', minimum: 0 } } } } } },
       EventReconciliation: { type: 'object', required: ['id', 'eventId', 'idempotencyKey', 'actorClerkUserId', 'lines', 'createdAt'], properties: { id: { type: 'string' }, eventId: { type: 'string' }, idempotencyKey: { type: 'string' }, actorClerkUserId: { type: 'string' }, lines: { type: 'array', items: { type: 'object', required: ['itemId', 'locationId', 'quantity', 'damagedQuantity', 'missingQuantity'], properties: { itemId: { type: 'string' }, locationId: { type: 'string' }, quantity: { type: 'integer', minimum: 0 }, damagedQuantity: { type: 'integer', minimum: 0 }, missingQuantity: { type: 'integer', minimum: 0 } } } }, createdAt: { type: 'string', format: 'date-time' } } },
-      EventReservationChangeRequest: { type: 'object', additionalProperties: false, required: ['itemId', 'locationId', 'quantity', 'action', 'reason'], properties: { itemId: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' }, locationId: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' }, quantity: { type: 'integer', minimum: 1 }, action: { type: 'string', enum: ['RESERVE', 'RELEASE'] }, reason: { type: 'string', minLength: 1, maxLength: 240 } } },
+      EventReservationChangeRequest: { type: 'object', additionalProperties: false, required: ['itemId', 'quantity', 'action', 'reason'], properties: { itemId: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' }, locationId: legacyWarehouseId, quantity: { type: 'integer', minimum: 1 }, action: { type: 'string', enum: ['RESERVE', 'RELEASE'] }, reason: { type: 'string', minLength: 1, maxLength: 240 } } },
       StockMovement: { type: 'object', required: ['id', 'operation', 'idempotencyKey', 'itemId', 'locationId', 'quantityDelta', 'reason', 'actorClerkUserId', 'availableBefore', 'availableAfter', 'createdAt'], properties: { id: { type: 'string' }, operation: { type: 'string', enum: ['ADJUSTMENT', 'RESERVE', 'RELEASE', 'LOAD', 'UNLOAD', 'RECONCILIATION'] }, idempotencyKey: { type: 'string' }, itemId: { type: 'string' }, locationId: { type: 'string' }, quantityDelta: { type: 'integer' }, reason: { type: 'string' }, actorClerkUserId: { type: 'string' }, availableBefore: { type: 'integer', minimum: 0 }, availableAfter: { type: 'integer', minimum: 0 }, reservedDelta: { type: 'integer' }, outOnEventDelta: { type: 'integer' }, eventId: { type: 'string' }, tripId: { type: 'string' }, outstandingBefore: { type: 'integer', minimum: 0 }, outstandingAfter: { type: 'integer', minimum: 0 }, damagedDelta: { type: 'integer' }, missingDelta: { type: 'integer' }, createdAt: { type: 'string', format: 'date-time' } } },
       OutstandingStock: { type: 'object', required: ['itemId', 'locationId', 'quantity'], properties: { itemId: { type: 'string' }, locationId: { type: 'string' }, quantity: { type: 'integer', minimum: 1 } } },
       OutstandingStockPage: { type: 'object', required: ['data', 'pagination'], properties: { data: { type: 'array', items: { $ref: '#/components/schemas/OutstandingStock' } }, pagination: { type: 'object', required: ['nextCursor'], properties: { nextCursor: { type: ['string', 'null'] } } } } },

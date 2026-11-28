@@ -71,7 +71,7 @@ export interface StockUnitOfWork {
     limit: number,
     after?: string
   ): Promise<StockMovementPage>;
-  getItemStockTotals(itemIds: string[]): Promise<ItemStockTotals[]>;
+  getItemStockTotals(itemIds: string[], locationId: string): Promise<ItemStockTotals[]>;
   listTripsForEvent(eventId: string, limit: number, after?: string): Promise<StockTripPage>;
   listLatestTripsForEvent(eventId: string, limit: number): Promise<StockTrip[]>;
   listMovementsForEvent(eventId: string, limit: number, after?: string): Promise<StockMovementPage>;

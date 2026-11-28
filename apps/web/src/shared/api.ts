@@ -88,11 +88,6 @@ export const itemPageSchema = z.object({
   pagination: paginationSchema
 });
 
-export const locationPageSchema = z.object({
-  data: z.array(z.object({ id: z.string(), code: z.string(), name: z.string() })),
-  pagination: paginationSchema
-});
-
 export const stockBalancePageSchema = z.object({
   data: z.array(z.object({ itemId: z.string(), locationId: z.string(), available: z.number().int(), reserved: z.number().int(), outOnEvent: z.number().int(), damaged: z.number().int(), missing: z.number().int() })),
   pagination: paginationSchema
@@ -166,4 +161,3 @@ export const eventAuditResponseSchema = z.object({
 
 export type EventSummary = z.infer<typeof eventSchema>;
 export type InventoryItemOption = z.infer<typeof itemPageSchema>['data'][number];
-export type LocationOption = z.infer<typeof locationPageSchema>['data'][number];

@@ -5,13 +5,10 @@ const eventId = '64b000000000000000000001';
 const itemId = '64b000000000000000000002';
 const locationId = '64b000000000000000000003';
 const secondItemId = '64b000000000000000000004';
-const returnLocationId = '64b000000000000000000005';
 const event = { id: eventId, name: 'Riverside reception', startsAt: '2026-11-26T12:00:00Z', location: 'Riverside Banquet Hall, Bengaluru', status: 'ACTIVE', assignedDriverClerkUserIds: ['layout-user'] };
 const upcomingEvent = { ...event, id: '64b000000000000000000006', name: 'Garden dinner', status: 'UPCOMING', startsAt: '2026-11-28T12:00:00Z' };
 const item = { id: itemId, name: 'White dinner plate', sku: 'PLATE-001', unit: 'piece' };
 const secondItem = { id: secondItemId, name: 'Glass water jug', sku: 'JUG-001', unit: 'piece' };
-const location = { id: locationId, name: 'Main warehouse', code: 'MAIN' };
-const returnLocation = { id: returnLocationId, name: 'North warehouse', code: 'NORTH' };
 const pagination = { nextCursor: null };
 const overview = {
   generatedAt: '2026-11-26T12:00:00Z',
@@ -38,7 +35,6 @@ async function mockWorkspace(page: Page, role: 'ADMIN' | 'DRIVER', options: { em
     if (path === '/api/v1/inventory/items/stock-summary') return route.fulfill({ json: {
       data: [{ ...item, ...stockBalance(itemId), current: 48, total: 48 }], pagination
     } });
-    if (path === '/api/v1/inventory/locations') return route.fulfill({ json: { data: [location, returnLocation], pagination } });
     if (path === '/api/v1/inventory/balances') return route.fulfill({ json: { data: [stockBalance(itemId)], pagination } });
     if (path === '/api/v1/inventory/movements') return route.fulfill({ json: { data: [], pagination } });
     if (path === `/api/v1/reports/events/${eventId}/audit` || path === `/api/v1/reports/events/${upcomingEvent.id}/audit`) {
@@ -70,9 +66,9 @@ async function mockWorkspace(page: Page, role: 'ADMIN' | 'DRIVER', options: { em
     if (path === `/api/v1/inventory/events/${eventId}/available-stock`) return route.fulfill({ json: { data: [stockBalance(itemId), stockBalance(secondItemId)], pagination } });
     if (path === `/api/v1/inventory/events/${eventId}/outstanding`) return route.fulfill({ json: { data: [{ itemId, locationId, quantity: 6 }] } });
     if (path === `/api/v1/inventory/events/${eventId}/trips`) return route.fulfill({ json: { data: trips } });
-    if (path === '/api/v1/inventory/load-trips') {
+    if (path === '/api/v1/inventory/load-trips' || path === '/api/v1/inventory/unload-trips') {
       const body: unknown = route.request().postDataJSON();
-      const trip = { id: 'layout-trip', ...(typeof body === 'object' && body !== null ? body : {}), actorClerkUserId: 'layout-user', actorDisplayName: 'Layout Driver', operation: 'LOAD', createdAt: '2026-11-26T13:00:00Z' };
+      const trip = { id: 'layout-trip', ...(typeof body === 'object' && body !== null ? body : {}), locationId, actorClerkUserId: 'layout-user', actorDisplayName: 'Layout Driver', operation: path.endsWith('/load-trips') ? 'LOAD' : 'UNLOAD', createdAt: '2026-11-26T13:00:00Z' };
       trips.unshift(trip);
       return route.fulfill({ status: 201, json: { data: trip } });
     }
@@ -83,6 +79,44 @@ async function mockWorkspace(page: Page, role: 'ADMIN' | 'DRIVER', options: { em
 async function assertNoPageOverflow(page: Page) {
   await expect.poll(() => page.locator('html').evaluate((root) => root.scrollWidth - root.clientWidth)).toBe(0);
 }
+
+test('admin adjusts stock without choosing a warehouse', async ({ page }) => {
+  await mockWorkspace(page, 'ADMIN');
+  await page.route('**/inventory/stock-adjustments', (route) => route.fulfill({ status: 201, json: { data: { id: 'adjustment' } } }));
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Stock management', exact: true }).click();
+  await expect(page.getByRole('tab', { name: 'Locations' })).toHaveCount(0);
+  await expect(page.getByLabel('Location', { exact: true })).toHaveCount(0);
+  await page.getByRole('combobox', { name: 'Item', exact: true }).selectOption(itemId);
+  await page.getByLabel('Quantity').fill('2');
+  await page.getByLabel('Reason').fill('Opening stock count');
+  const submission = page.waitForRequest('**/inventory/stock-adjustments');
+  await page.getByRole('button', { name: 'Add stock', exact: true }).click();
+  expect((await submission).postDataJSON()).toEqual({ itemId, quantityDelta: 2, reason: 'Opening stock count' });
+  await expect(page.getByRole('status')).toContainText('Stock update recorded in history.');
+});
+
+test('driver loads and unloads without choosing a warehouse', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mockWorkspace(page, 'DRIVER');
+  await page.goto('/');
+  await page.getByRole('button', { name: /Riverside reception/ }).click();
+  await expect(page.getByLabel('Load location')).toHaveCount(0);
+  await page.getByLabel('Item 1').selectOption(itemId);
+  const load = page.waitForRequest('**/inventory/load-trips');
+  await page.getByRole('button', { name: 'Record load trip' }).click();
+  expect((await load).postDataJSON()).toEqual({ eventId, lines: [{ itemId, quantity: 1 }] });
+  await expect(page.getByRole('status').filter({ hasText: 'LOAD trip recorded' })).toBeVisible();
+
+  await page.getByRole('button', { name: 'Unload return' }).click();
+  await expect(page.getByLabel('Return warehouse')).toHaveCount(0);
+  await page.getByLabel('Item 1').selectOption(itemId);
+  const unload = page.waitForRequest('**/inventory/unload-trips');
+  await page.getByRole('button', { name: 'Record unload trip' }).click();
+  expect((await unload).postDataJSON()).toEqual({ eventId, lines: [{ itemId, quantity: 1, damagedQuantity: 0, missingQuantity: 0 }] });
+  await expect(page.getByRole('status').filter({ hasText: 'UNLOAD trip recorded' })).toBeVisible();
+  await assertNoPageOverflow(page);
+});
 
 test('admin navigation animates in both directions when motion is enabled', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' });
@@ -281,7 +315,7 @@ for (const width of widths) {
       await expect(page.getByRole('heading', { name: 'Your events' })).toBeVisible();
       await expect(page.getByRole('navigation', { name: 'Workspace navigation' })).toHaveCount(0);
       await page.getByRole('button', { name: /Riverside reception/ }).click();
-      await page.getByLabel('Load location').selectOption(locationId);
+      await expect(page.getByLabel('Load location')).toHaveCount(0);
       const search = page.getByRole('searchbox', { name: 'Search trip items' });
       await search.fill('jug');
       const picker = page.getByRole('combobox', { name: 'Item 1', exact: true });
@@ -308,7 +342,7 @@ for (const width of widths) {
       await expect(page.getByRole('status').filter({ hasText: 'Load trip recorded' })).toBeVisible();
       await page.getByRole('button', { name: 'Unload return' }).click();
       await expect(page.getByRole('button', { name: 'Unload return' })).toHaveAttribute('aria-pressed', 'true');
-      await page.getByLabel('Return warehouse').selectOption(returnLocationId);
+      await expect(page.getByLabel('Return warehouse')).toHaveCount(0);
       await expect(page.getByRole('spinbutton', { name: 'Returned intact' })).toBeVisible();
       await assertNoPageOverflow(page);
       expect(errors).toEqual([]);
@@ -374,7 +408,7 @@ test('driver can retry a failed trip without losing the item or quantity', async
   });
   await page.goto('/');
   await page.getByRole('button', { name: /Riverside reception/ }).click();
-  await page.getByLabel('Load location').selectOption(locationId);
+  await expect(page.getByLabel('Load location')).toHaveCount(0);
   await page.getByRole('combobox', { name: 'Item 1' }).selectOption(itemId);
   const quantity = page.getByRole('spinbutton', { name: 'Loaded quantity' });
   await quantity.fill('3');

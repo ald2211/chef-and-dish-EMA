@@ -2,7 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { useAuth } from '@clerk/react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
-import { apiRequest, itemPageSchema, locationPageSchema, tripListSchema } from '../../shared/api.js';
+import { apiRequest, itemPageSchema, tripListSchema } from '../../shared/api.js';
 
 function requireToken(token: string | null): string {
   if (!token) throw new Error('Your session expired. Please sign in again.');
@@ -14,7 +14,6 @@ function newKey(): string { return crypto.randomUUID(); }
 const reconciliationSchema = z.object({
   lines: z.array(z.object({
     itemId: z.string().regex(/^[0-9a-fA-F]{24}$/),
-    locationId: z.string().regex(/^[0-9a-fA-F]{24}$/),
     damagedQuantity: z.number().int().safe().nonnegative(),
     missingQuantity: z.number().int().safe().nonnegative()
   }).strict()).max(100)
@@ -31,10 +30,6 @@ export function AdminEventReconciliation({ eventId, finalized }: { eventId: stri
   const itemsQuery = useQuery({
     queryKey: ['inventory', 'items', 'event-reconciliation'],
     queryFn: async () => apiRequest('/inventory/items?limit=100', requireToken(await getToken()), itemPageSchema)
-  });
-  const locationsQuery = useQuery({
-    queryKey: ['inventory', 'locations', 'event-reconciliation'],
-    queryFn: async () => apiRequest('/inventory/locations?limit=100', requireToken(await getToken()), locationPageSchema)
   });
   const outstandingQuery = useQuery({
     queryKey: ['inventory', 'outstanding', eventId],
@@ -63,7 +58,6 @@ export function AdminEventReconciliation({ eventId, finalized }: { eventId: stri
   });
   const outstanding = outstandingQuery.data?.data ?? [];
   const items = new Map((itemsQuery.data?.data ?? []).map((item) => [item.id, `${item.sku} · ${item.name}`]));
-  const locations = new Map((locationsQuery.data?.data ?? []).map((location) => [location.id, `${location.name} (${location.code})`]));
   const reportedMissing = new Map<string, number>();
   const reportedDamaged = new Map<string, number>();
   const trips = tripsQuery.data?.data ?? [];
@@ -96,7 +90,7 @@ export function AdminEventReconciliation({ eventId, finalized }: { eventId: stri
     const lines = outstanding.map((line) => {
       const key = `${line.itemId}:${line.locationId}`;
       const value = allocations[key] ?? defaultAllocation(line);
-      return { itemId: line.itemId, locationId: line.locationId, damagedQuantity: Number(value.damaged), missingQuantity: Number(value.missing) };
+      return { itemId: line.itemId, damagedQuantity: Number(value.damaged), missingQuantity: Number(value.missing) };
     });
     const parsed = reconciliationSchema.safeParse({ lines });
     if (!parsed.success || lines.some((line, index) => line.damagedQuantity + line.missingQuantity !== outstanding[index]?.quantity)) {
@@ -113,11 +107,11 @@ export function AdminEventReconciliation({ eventId, finalized }: { eventId: stri
     {!finalized && outstandingQuery.isPending && <p className="muted">Loading outstanding stock…</p>}
     {outstandingQuery.isError && <p className="error-message">{outstandingQuery.error.message}</p>}
     {tripsQuery.isError && <p className="error-message">Driver reports could not be loaded: {tripsQuery.error.message}</p>}
-    {(itemsQuery.isError || locationsQuery.isError) && <p className="error-message">{itemsQuery.error?.message ?? locationsQuery.error?.message}</p>}
-    {!finalized && tripsQuery.data && [...reportedDamaged].some(([, quantity]) => quantity > 0) && <div className="reported-damage-summary"><strong>Driver-reported damaged items · awaiting admin review</strong><p className="muted">These are driver reports only. They do not change damaged stock until you review and finalize the allocations below.</p><ul>{[...reportedDamaged].filter(([, quantity]) => quantity > 0).map(([key, quantity]) => { const [itemId, locationId] = key.split(':'); return <li key={key}><span>{items.get(itemId ?? '') ?? itemId} · {locations.get(locationId ?? '') ?? locationId}</span><strong>{quantity} reported</strong></li>; })}</ul></div>}
+    {itemsQuery.isError && <p className="error-message">{itemsQuery.error.message}</p>}
+    {!finalized && tripsQuery.data && [...reportedDamaged].some(([, quantity]) => quantity > 0) && <div className="reported-damage-summary"><strong>Driver-reported damaged items · awaiting admin review</strong><p className="muted">These are driver reports only. They do not change damaged stock until you review and finalize the allocations below.</p><ul>{[...reportedDamaged].filter(([, quantity]) => quantity > 0).map(([key, quantity]) => { const [itemId] = key.split(':'); return <li key={key}><span>{items.get(itemId ?? '') ?? itemId}</span><strong>{quantity} reported</strong></li>; })}</ul></div>}
     {!finalized && outstandingQuery.data && outstanding.length === 0 && <form onSubmit={submit} className="empty-reconciliation"><p className="muted">No items are currently outstanding. You can still finalize this event.</p><button className="button" type="submit" disabled={reconcile.isPending || tripsQuery.isError}>{reconcile.isPending ? 'Finalizing…' : 'Finalize event stock'}</button></form>}
     {!finalized && outstanding.length > 0 && <form className="reconciliation-form" onSubmit={submit}>
-      <div className="reconciliation-table-head"><span>Item / location</span><span>Outstanding</span><span>Approve as damaged</span><span>Confirm missing</span></div>
+      <div className="reconciliation-table-head"><span>Item</span><span>Outstanding</span><span>Approve as damaged</span><span>Confirm missing</span></div>
       {outstanding.map((line) => {
         const key = `${line.itemId}:${line.locationId}`;
         const missingReport = reportedMissing.get(key) ?? 0;
@@ -125,7 +119,7 @@ export function AdminEventReconciliation({ eventId, finalized }: { eventId: stri
         const remaining = line.quantity - Number(allocation.damaged || 0) - Number(allocation.missing || 0);
         return <div className="reconciliation-row" key={key}>
           <small className={remaining === 0 ? 'success-message reconciliation-allocation-status' : 'error-message reconciliation-allocation-status'} aria-live="polite">{remaining === 0 ? 'All outstanding units accounted for' : `${remaining} outstanding unit${remaining === 1 ? '' : 's'} still need a damaged or missing count`}</small>
-          <div><strong>{items.get(line.itemId) ?? line.itemId}</strong><small>{locations.get(line.locationId) ?? line.locationId}</small>{(reportedDamaged.get(key) ?? 0) > 0 && <small className="reported-missing-note">Driver reported {reportedDamaged.get(key)} damaged � awaiting approval</small>}{missingReport > 0 && <small className="reported-missing-note">Driver reported {missingReport} missing · review and confirm</small>}</div>
+          <div><strong>{items.get(line.itemId) ?? line.itemId}</strong>{(reportedDamaged.get(key) ?? 0) > 0 && <small className="reported-missing-note">Driver reported {reportedDamaged.get(key)} damaged � awaiting approval</small>}{missingReport > 0 && <small className="reported-missing-note">Driver reported {missingReport} missing · review and confirm</small>}</div>
           <span>{line.quantity}</span>
           <label className="sr-only" htmlFor={`damaged-${key}`}>Damaged quantity to finalize</label><input id={`damaged-${key}`} type="number" min="0" max={line.quantity} step="1" value={allocation.damaged} disabled={reconcile.isPending} onChange={(event) => { setAllocations((current) => ({ ...current, [key]: { ...allocation, damaged: event.target.value } })); setReconciliationKey(newKey()); setFeedback(null); }} required />
           <label className="sr-only" htmlFor={`missing-${key}`}>Missing quantity to finalize</label><input id={`missing-${key}`} type="number" min="0" max={line.quantity} step="1" value={allocation.missing} disabled={reconcile.isPending} onChange={(event) => { setAllocations((current) => ({ ...current, [key]: { ...allocation, missing: event.target.value } })); setReconciliationKey(newKey()); setFeedback(null); }} required />

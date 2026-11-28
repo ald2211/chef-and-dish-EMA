@@ -253,7 +253,7 @@ export function AdminBilling({ events }: { events: EventSummary[] }) {
             const key = `${eventId}:${line.itemId}:${line.locationId}`;
             const added = lines.some((entry) => entry.shortageSource?.itemId === line.itemId && entry.shortageSource.locationId === line.locationId);
             const alreadyBilled = previouslyBilledSources.has(key);
-            return <div className="shortage-option" key={key}><span>{line.missingQuantity} missing · item {line.itemId.slice(-6)} · location {line.locationId.slice(-6)}</span><button className="text-button" type="button" disabled={added || alreadyBilled || lines.length >= 100} onClick={() => addShortageLine(line)}>{alreadyBilled ? 'Already invoiced' : added ? 'Added' : 'Add charge line'}</button></div>;
+            return <div className="shortage-option" key={key}><span>{line.missingQuantity} missing · item {line.itemId.slice(-6)}</span><button className="text-button" type="button" disabled={added || alreadyBilled || lines.length >= 100} onClick={() => addShortageLine(line)}>{alreadyBilled ? 'Already invoiced' : added ? 'Added' : 'Add charge line'}</button></div>;
           }) : <p className="muted">No confirmed missing stock for this event.</p>)}
         </div>}
         {itemsAndLocationsMore(customersQuery.hasNextPage, () => void customersQuery.fetchNextPage())}

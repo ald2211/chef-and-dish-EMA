@@ -66,7 +66,7 @@ export function AdminDashboard({ section }: { section: AdminSection }) {
 
     {overviewQuery.isPending ? <p className="muted">Loading operations totals…</p> : overviewQuery.isError ? <p className="error-message">{overviewQuery.error.message}</p> : overview && <section className="metric-grid" aria-label="Operations totals">
       <Metric label="Events" value={String(overview.events.count)} detail="All scheduled events" />
-      <Metric label="Available stock" value={String(overview.stock.available)} detail="Whole units across locations" />
+      <Metric label="Available stock" value={String(overview.stock.available)} detail="Units ready to load" />
       <Metric label="Out on event" value={String(overview.stock.outOnEvent)} detail={`${overview.stock.damaged} damaged · ${overview.stock.missing} missing`} />
       <Metric label="Invoice balance due" value={money(overview.invoices.dueMinor)} detail={`${overview.invoices.issuedCount} issued invoices`} />
       <Metric label="Worker payable" value={money(overview.workforce.pendingMinor)} detail={`${overview.workforce.workerCount} workers · INR`} />
@@ -91,7 +91,7 @@ export function AdminDashboard({ section }: { section: AdminSection }) {
         <AuditSection title="Invoices" entries={audit.invoices.data.map((invoice) => `${invoice.invoiceNumber ?? 'Draft'} · ${invoice.paymentStatus} · due ${money(invoice.dueMinor)}`)} cursor={audit.invoices.pagination.nextCursor} onNext={(cursor) => setCursors((value) => ({ ...value, invoiceAfter: cursor }))} />
         <AuditSection title="Payments" entries={audit.payments.data.map((payment) => `${money(payment.amountMinor)} · ${payment.paymentMethod} · ${dateTime(payment.createdAt)}`)} cursor={audit.payments.pagination.nextCursor} onNext={(cursor) => setCursors((value) => ({ ...value, paymentAfter: cursor }))} />
         <AuditSection title="Workforce ledger" entries={audit.workforceLedger.data.map((entry) => `${entry.kind} · ${money(entry.amountMinor)} · ${entry.reason}`)} cursor={audit.workforceLedger.pagination.nextCursor} onNext={(cursor) => setCursors((value) => ({ ...value, ledgerAfter: cursor }))} />
-        <div className="audit-card"><h3>Reconciliation</h3>{audit.stock.reconciliation ? <p>{audit.stock.reconciliation.lines.length} item/location allocations · {dateTime(audit.stock.reconciliation.createdAt)}</p> : <p className="muted">Not finalized</p>}</div>
+        <div className="audit-card"><h3>Reconciliation</h3>{audit.stock.reconciliation ? <p>{audit.stock.reconciliation.lines.length} items reviewed · {dateTime(audit.stock.reconciliation.createdAt)}</p> : <p className="muted">Not finalized</p>}</div>
       </div>}
     </section>
     </>}

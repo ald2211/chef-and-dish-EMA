@@ -790,7 +790,7 @@ export class MongooseStockUnitOfWork implements StockUnitOfWork {
     return { movements, nextCursor: hasMore ? movements.at(-1)?.id ?? null : null };
   }
 
-  async getItemStockTotals(itemIds: string[]): Promise<ItemStockTotals[]> {
+  async getItemStockTotals(itemIds: string[], locationId: string): Promise<ItemStockTotals[]> {
     if (itemIds.length === 0) return [];
     const rows = await StockBalanceModel.aggregate<{
       _id: Types.ObjectId;
@@ -800,7 +800,7 @@ export class MongooseStockUnitOfWork implements StockUnitOfWork {
       damaged: Types.Decimal128;
       missing: Types.Decimal128;
     }>([
-      { $match: { itemId: { $in: itemIds.map((id) => new Types.ObjectId(id)) } } },
+      { $match: { locationId: new Types.ObjectId(locationId), itemId: { $in: itemIds.map((id) => new Types.ObjectId(id)) } } },
       { $group: {
         _id: '$itemId',
         available: { $sum: { $toDecimal: '$available' } },
