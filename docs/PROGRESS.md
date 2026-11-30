@@ -389,3 +389,20 @@ Immediate next slice: continue Phase 20 with isolated API persistence and browse
 - Drafts use a single INR discount before tax. The print and PDF totals show the combined discount. Editing an older draft carries its existing discount amount into the new field. Issued invoice records retain their stored amounts.
 - OpenAPI documents the loaded-item endpoint and invoice discount. Existing invoice records require no migration. The movement model declares an index for event load lookups.
 - Workspace lint, typecheck, tests, build, and OpenAPI validation passed. Chromium verified import, discount validation, save and reopen across responsive widths. An isolated MongoDB check verified load corrections, pagination, and discount persistence.
+
+## Invoice line prices (2026-12-01)
+
+- The invoice draft takes one price in INR for the full quantity on each line. Changing the quantity does not change that price. The invoice register, print view, and PDF show the quantity and line amount.
+- The draft API accepts a full-line price in paise and retains support for legacy unit-rate requests. Old drafts open with their existing line amounts. Issued invoice totals retain their original values, and existing records require no migration.
+- Workspace lint, typecheck, tests, build, and OpenAPI validation passed. Chromium verified that quantity changes leave the total unchanged and that the price survives reopening. An isolated MongoDB check verified draft saves, updates, and legacy pricing compatibility.
+
+## Missing item names on invoices (2026-12-01)
+
+- Event audit resolves reconciliation item names from the inventory catalog in one lookup. The invoice picker and shortage-charge lines show the catalog name followed by “(missing)”. Reopening and saving a draft updates the old ID-based label. Issued invoices retain their saved descriptions.
+- OpenAPI documents the item name on audit responses. No data migration is required. Lint, typecheck, tests, and OpenAPI validation passed. Chromium verified the named picker, mobile layout, and saved invoice description.
+
+## Invoice discount mode (2026-12-01)
+
+- The draft totals offer Amount (₹) and Percentage (%) modes. Percentage discounts apply to the subtotal before tax, round to the nearest paise, and display the calculated amount in the preview.
+- Drafts reopen in their saved mode. Existing fixed discounts retain their amounts. OpenAPI documents the two mutually exclusive inputs. No migration is required.
+- Workspace lint, typecheck, tests, and OpenAPI validation passed. Chromium verified switching modes, validation, and reopening a percentage draft on responsive layouts. An isolated MongoDB check verified rate persistence, recalculation, and switching to a fixed amount.

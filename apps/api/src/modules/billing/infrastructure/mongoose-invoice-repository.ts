@@ -15,7 +15,8 @@ interface InvoiceRow {
   lines: Array<{
     description: string;
     quantity: number;
-    unitRateMinor: number;
+    unitRateMinor?: number;
+    linePriceMinor?: number;
     discountRateBps: number;
     lineSubtotalMinor: number;
     discountMinor: number;
@@ -23,6 +24,7 @@ interface InvoiceRow {
   }>;
   subtotalMinor: number;
   discountMinor: number;
+  invoiceDiscountRateBps?: number;
   taxRateBps: number;
   taxMinor: number;
   totalMinor: number;
@@ -63,7 +65,9 @@ function toInvoice(row: InvoiceRow): Invoice {
     lines: row.lines.map((line) => ({
       description: line.description,
       quantity: line.quantity,
-      unitRateMinor: line.unitRateMinor,
+      ...(line.unitRateMinor === undefined
+        ? { linePriceMinor: line.linePriceMinor ?? line.lineSubtotalMinor + line.discountMinor }
+        : { unitRateMinor: line.unitRateMinor }),
       discountRateBps: line.discountRateBps,
       lineSubtotalMinor: line.lineSubtotalMinor,
       discountMinor: line.discountMinor,
@@ -74,6 +78,7 @@ function toInvoice(row: InvoiceRow): Invoice {
     })),
     subtotalMinor: row.subtotalMinor,
     discountMinor: row.discountMinor,
+    ...(row.invoiceDiscountRateBps !== undefined ? { invoiceDiscountRateBps: row.invoiceDiscountRateBps } : {}),
     taxRateBps: row.taxRateBps,
     taxMinor: row.taxMinor,
     totalMinor: row.totalMinor,
@@ -143,7 +148,8 @@ export class MongooseInvoiceRepository implements InvoiceRepository {
       lines: row.lines.map((line) => ({
         description: line.description,
         quantity: line.quantity,
-        unitRateMinor: line.unitRateMinor,
+        ...(line.linePriceMinor === undefined ? {} : { linePriceMinor: line.linePriceMinor }),
+        ...(line.unitRateMinor === undefined ? {} : { unitRateMinor: line.unitRateMinor }),
         discountRateBps: line.discountRateBps,
         lineSubtotalMinor: line.lineSubtotalMinor,
         discountMinor: line.discountMinor,
@@ -151,6 +157,7 @@ export class MongooseInvoiceRepository implements InvoiceRepository {
       })),
       subtotalMinor: row.subtotalMinor,
       discountMinor: row.discountMinor,
+      ...(row.invoiceDiscountRateBps !== undefined ? { invoiceDiscountRateBps: row.invoiceDiscountRateBps } : {}),
       taxRateBps: row.taxRateBps,
       taxMinor: row.taxMinor,
       totalMinor: row.totalMinor,
@@ -164,6 +171,10 @@ export class MongooseInvoiceRepository implements InvoiceRepository {
   async updateDraft(id: string, invoice: NewInvoice, actorClerkUserId: string, expectedUpdatedAt?: string): Promise<Invoice> {
     const currentTime = Date.now();
     const updatedAt = new Date(expectedUpdatedAt ? Math.max(currentTime, new Date(expectedUpdatedAt).getTime() + 1) : currentTime);
+    const unset = {
+      ...(!invoice.eventId ? { eventId: 1 } : {}),
+      ...(invoice.invoiceDiscountRateBps === undefined ? { invoiceDiscountRateBps: 1 } : {})
+    };
     const updated = await InvoiceModel.findOneAndUpdate(
       {
         _id: new Types.ObjectId(id), status: 'DRAFT',
@@ -178,13 +189,14 @@ export class MongooseInvoiceRepository implements InvoiceRepository {
           })),
           subtotalMinor: invoice.subtotalMinor,
           discountMinor: invoice.discountMinor,
+          ...(invoice.invoiceDiscountRateBps !== undefined ? { invoiceDiscountRateBps: invoice.invoiceDiscountRateBps } : {}),
           taxRateBps: invoice.taxRateBps,
           taxMinor: invoice.taxMinor,
           totalMinor: invoice.totalMinor,
           lastUpdatedByClerkUserId: actorClerkUserId,
           updatedAt
         },
-        ...(!invoice.eventId ? { $unset: { eventId: 1 } } : {})
+        ...(Object.keys(unset).length ? { $unset: unset } : {})
       },
       { new: true, runValidators: true, overwriteImmutable: true }
     ).lean<InvoiceRow>().exec();

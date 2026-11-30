@@ -619,17 +619,21 @@ export const openApiDocument = {
       InvoicePage: { type: 'object', required: ['data', 'pagination'], properties: { data: { type: 'array', items: { $ref: '#/components/schemas/Invoice' } }, pagination: { type: 'object', required: ['nextCursor'], properties: { nextCursor: { type: ['string', 'null'] } } } } },
       CreateInvoiceRequest: {
         type: 'object', additionalProperties: false, required: ['customerId', 'taxRateBps', 'lines'],
+        not: { required: ['invoiceDiscountMinor', 'invoiceDiscountRateBps'] },
         properties: {
           customerId: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' },
           eventId: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' },
           taxRateBps: { type: 'integer', minimum: 0, maximum: 10000 },
           invoiceDiscountMinor: { $ref: '#/components/schemas/InvoiceDiscountAmount' },
+          invoiceDiscountRateBps: { $ref: '#/components/schemas/InvoiceDiscountRate' },
           lines: { type: 'array', minItems: 1, maxItems: 100, items: {
-            type: 'object', additionalProperties: false, required: ['description', 'quantity', 'unitRateMinor'],
+            type: 'object', additionalProperties: false, required: ['description', 'quantity'],
+            oneOf: [{ required: ['linePriceMinor'] }, { required: ['unitRateMinor'] }],
             properties: {
               description: { type: 'string', minLength: 1, maxLength: 240 },
               quantity: { type: 'integer', minimum: 1 },
-              unitRateMinor: { type: 'integer', minimum: 0 },
+              linePriceMinor: { type: 'integer', minimum: 0, maximum: Number.MAX_SAFE_INTEGER, description: 'Price for the full line quantity, in paise.' },
+              unitRateMinor: { type: 'integer', minimum: 0, maximum: Number.MAX_SAFE_INTEGER, deprecated: true, description: 'Legacy price per unit, in paise.' },
               discountRateBps: { type: 'integer', minimum: 0, maximum: 10000, default: 0 },
               shortageSource: { type: 'object', additionalProperties: false, required: ['itemId', 'locationId'], properties: {
                 itemId: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' },
@@ -639,20 +643,29 @@ export const openApiDocument = {
           } }
         }
       },
-      InvoiceDiscountAmount: { type: 'integer', minimum: 0, maximum: Number.MAX_SAFE_INTEGER, description: 'Invoice-wide discount in paise, applied after any legacy line discounts and before tax. Defaults to zero on create. Omission on update keeps the existing invoice-wide discount.' },
-      UpdateInvoiceDraftRequest: { type: 'object', additionalProperties: false, required: ['eventId', 'taxRateBps', 'lines'], properties: { eventId: { anyOf: [{ type: 'string', pattern: '^[0-9a-fA-F]{24}$' }, { type: 'null' }] }, taxRateBps: { type: 'integer', minimum: 0, maximum: 10000 }, invoiceDiscountMinor: { $ref: '#/components/schemas/InvoiceDiscountAmount' }, lines: { type: 'array', minItems: 1, maxItems: 100, items: { $ref: '#/components/schemas/CreateInvoiceRequest/properties/lines/items' } } } },
+      InvoiceDiscountAmount: { type: 'integer', minimum: 0, maximum: Number.MAX_SAFE_INTEGER, description: 'Invoice-wide discount in paise, applied after any legacy line discounts and before tax.' },
+      InvoiceDiscountRate: { type: 'integer', minimum: 0, maximum: 10000, description: 'Invoice-wide discount in basis points. Applied to the subtotal after any legacy line discounts and before tax, then rounded to the nearest paise.' },
+      UpdateInvoiceDraftRequest: {
+        type: 'object', additionalProperties: false, required: ['eventId', 'taxRateBps', 'lines'],
+        description: 'Omitting both discount fields keeps the draft’s discount setting.',
+        not: { required: ['invoiceDiscountMinor', 'invoiceDiscountRateBps'] },
+        properties: { eventId: { anyOf: [{ type: 'string', pattern: '^[0-9a-fA-F]{24}$' }, { type: 'null' }] }, taxRateBps: { type: 'integer', minimum: 0, maximum: 10000 }, invoiceDiscountMinor: { $ref: '#/components/schemas/InvoiceDiscountAmount' }, invoiceDiscountRateBps: { $ref: '#/components/schemas/InvoiceDiscountRate' }, lines: { type: 'array', minItems: 1, maxItems: 100, items: { $ref: '#/components/schemas/CreateInvoiceRequest/properties/lines/items' } } }
+      },
       Invoice: {
         type: 'object',
         required: ['id', 'customerId', 'currency', 'status', 'lines', 'subtotalMinor', 'discountMinor', 'taxRateBps', 'taxMinor', 'totalMinor', 'paidMinor', 'creditedMinor', 'dueMinor', 'paymentStatus', 'createdByClerkUserId', 'createdAt'],
         properties: {
           id: { type: 'string' }, customerId: { type: 'string' }, eventId: { type: 'string' },
           currency: { type: 'string', const: 'INR' }, status: { type: 'string', enum: ['DRAFT', 'ISSUED'] },
-          lines: { type: 'array', items: { type: 'object', required: ['description', 'quantity', 'unitRateMinor', 'discountRateBps', 'lineSubtotalMinor', 'discountMinor'], properties: {
+          lines: { type: 'array', items: { type: 'object', required: ['description', 'quantity', 'discountRateBps', 'lineSubtotalMinor', 'discountMinor'],
+            oneOf: [{ required: ['linePriceMinor'] }, { required: ['unitRateMinor'] }], properties: {
             description: { type: 'string' }, quantity: { type: 'integer' }, unitRateMinor: { type: 'integer' },
+            linePriceMinor: { type: 'integer', minimum: 0, description: 'Price for the full line quantity, in paise.' },
             discountRateBps: { type: 'integer' }, lineSubtotalMinor: { type: 'integer' }, discountMinor: { type: 'integer' },
             shortageSource: { type: 'object', required: ['itemId', 'locationId'], properties: { itemId: { type: 'string' }, locationId: { type: 'string' } } }
           } } },
           subtotalMinor: { type: 'integer', minimum: 0, description: 'Subtotal after legacy line discounts and before the invoice-wide discount.' }, discountMinor: { type: 'integer', minimum: 0, description: 'Combined discount across the invoice and any legacy line discounts.' },
+          invoiceDiscountRateBps: { $ref: '#/components/schemas/InvoiceDiscountRate' },
           taxRateBps: { type: 'integer', minimum: 0, maximum: 10000 }, taxMinor: { type: 'integer', minimum: 0 },
           totalMinor: { type: 'integer', minimum: 0 }, paidMinor: { type: 'integer', minimum: 0 }, creditedMinor: { type: 'integer', minimum: 0 }, dueMinor: { type: 'integer', minimum: 0 },
           paymentStatus: { type: 'string', enum: ['NOT_PAYABLE', 'UNPAID', 'PARTIALLY_PAID', 'PAID', 'CREDITED'] },
@@ -710,7 +723,7 @@ export const openApiDocument = {
       StockTripCorrectionRequest: { type: 'object', additionalProperties: false, required: ['reason', 'lines'], properties: { reason: { type: 'string', minLength: 1, maxLength: 240 }, lines: { type: 'array', minItems: 1, maxItems: 100, items: { type: 'object', additionalProperties: false, required: ['itemId', 'quantity'], properties: { itemId: { type: 'string' }, quantity: { type: 'integer', minimum: 0 }, damagedQuantity: { type: 'integer', minimum: 0 }, missingQuantity: { type: 'integer', minimum: 0 } } } } } },
       StockEventTrip: { type: 'object', required: ['id', 'operation', 'idempotencyKey', 'eventId', 'locationId', 'actorClerkUserId', 'lines', 'createdAt'], properties: { id: { type: 'string' }, operation: { type: 'string', enum: ['LOAD', 'UNLOAD'] }, loadSource: { const: 'RESERVED', description: 'Present for loads recorded against an event allocation.' }, returnCreditTiming: { const: 'EVENT_CLOSE', description: 'Returned units become available when the event closes.' }, damageApprovalStatus: { type: 'string', enum: ['PENDING', 'APPROVED'], description: 'Damage is pending admin approval on new UNLOAD trips; legacy trips are marked approved.' }, idempotencyKey: { type: 'string' }, eventId: { type: 'string' }, locationId: { type: 'string', description: 'Original load warehouse' }, returnLocationId: { type: 'string', description: 'Warehouse receiving intact stock on an unload. When absent, the return warehouse is locationId.' }, actorClerkUserId: { type: 'string' }, actorDisplayName: { type: ['string', 'null'], description: 'Actor display name on activity reads, or null when unavailable.' }, correctsTripId: { type: 'string' }, correctionReason: { type: 'string' }, lines: { type: 'array', items: { type: 'object', required: ['itemId', 'quantity'], properties: { itemId: { type: 'string' }, quantity: { type: 'integer', minimum: 0 }, damagedQuantity: { type: 'integer', minimum: 0 }, missingQuantity: { type: 'integer', minimum: 0 } } } }, createdAt: { type: 'string', format: 'date-time' } } },
       EventReconciliationRequest: { type: 'object', additionalProperties: false, required: ['lines'], properties: { lines: { type: 'array', maxItems: 100, items: { type: 'object', additionalProperties: false, required: ['itemId', 'damagedQuantity', 'missingQuantity'], properties: { itemId: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' }, locationId: legacyWarehouseId, damagedQuantity: { type: 'integer', minimum: 0 }, missingQuantity: { type: 'integer', minimum: 0 } } } } } },
-      EventReconciliation: { type: 'object', required: ['id', 'eventId', 'idempotencyKey', 'actorClerkUserId', 'lines', 'createdAt'], properties: { id: { type: 'string' }, eventId: { type: 'string' }, idempotencyKey: { type: 'string' }, actorClerkUserId: { type: 'string' }, lines: { type: 'array', items: { type: 'object', required: ['itemId', 'locationId', 'quantity', 'damagedQuantity', 'missingQuantity'], properties: { itemId: { type: 'string' }, locationId: { type: 'string' }, quantity: { type: 'integer', minimum: 0 }, damagedQuantity: { type: 'integer', minimum: 0 }, missingQuantity: { type: 'integer', minimum: 0 } } } }, createdAt: { type: 'string', format: 'date-time' } } },
+      EventReconciliation: { type: 'object', required: ['id', 'eventId', 'idempotencyKey', 'actorClerkUserId', 'lines', 'createdAt'], properties: { id: { type: 'string' }, eventId: { type: 'string' }, idempotencyKey: { type: 'string' }, actorClerkUserId: { type: 'string' }, lines: { type: 'array', items: { type: 'object', required: ['itemId', 'locationId', 'quantity', 'damagedQuantity', 'missingQuantity'], properties: { itemId: { type: 'string' }, itemName: { type: ['string', 'null'], description: 'Catalog name supplied by event audit, or null if the item is unavailable.' }, locationId: { type: 'string' }, quantity: { type: 'integer', minimum: 0 }, damagedQuantity: { type: 'integer', minimum: 0 }, missingQuantity: { type: 'integer', minimum: 0 } } } }, createdAt: { type: 'string', format: 'date-time' } } },
       EventReservationChangeRequest: { type: 'object', additionalProperties: false, required: ['itemId', 'quantity', 'action', 'reason'], properties: { itemId: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' }, locationId: legacyWarehouseId, quantity: { type: 'integer', minimum: 1 }, action: { type: 'string', enum: ['RESERVE', 'RELEASE'] }, reason: { type: 'string', minLength: 1, maxLength: 240 } } },
       EventAllocationPage: { type: 'object', required: ['data', 'pagination'], properties: {
         data: { type: 'array', items: { type: 'object', required: ['itemId', 'locationId', 'quantity', 'loadedQuantity', 'item'], properties: {

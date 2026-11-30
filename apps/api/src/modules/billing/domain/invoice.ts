@@ -1,15 +1,14 @@
-export interface InvoiceLineRequest {
+export type InvoiceLineRequest = {
   description: string;
   quantity: number;
-  unitRateMinor: number;
   discountRateBps: number;
   shortageSource?: { itemId: string; locationId: string };
-}
+} & ({ linePriceMinor: number; unitRateMinor?: never } | { unitRateMinor: number; linePriceMinor?: never });
 
-export interface InvoiceLine extends InvoiceLineRequest {
+export type InvoiceLine = InvoiceLineRequest & {
   lineSubtotalMinor: number;
   discountMinor: number;
-}
+};
 
 export interface Invoice {
   id: string;
@@ -20,6 +19,7 @@ export interface Invoice {
   lines: InvoiceLine[];
   subtotalMinor: number;
   discountMinor: number;
+  invoiceDiscountRateBps?: number;
   taxRateBps: number;
   taxMinor: number;
   totalMinor: number;
@@ -42,6 +42,7 @@ export interface NewInvoice {
   lines: InvoiceLine[];
   subtotalMinor: number;
   discountMinor: number;
+  invoiceDiscountRateBps?: number;
   taxRateBps: number;
   taxMinor: number;
   totalMinor: number;

@@ -29,6 +29,10 @@ function minorInput(minor: number): string {
   return `${Math.floor(minor / 100)}.${String(minor % 100).padStart(2, '0')}`;
 }
 
+function percentOf(amount: bigint, rateBps: number): bigint {
+  return (amount * BigInt(rateBps) + 5000n) / 10000n;
+}
+
 const customerSchema = z.object({
   name: z.string().trim().min(1).max(160),
   billingEmail: z.string().trim().email().max(254).optional(),
@@ -45,11 +49,12 @@ const invoiceSchema = z.object({
   id: z.string(), customerId: z.string(), eventId: z.string().optional(), currency: z.literal('INR'),
   status: z.enum(['DRAFT', 'ISSUED']),
   lines: z.array(z.object({
-    description: z.string(), quantity: z.number(), unitRateMinor: z.number(), discountRateBps: z.number(),
+    description: z.string(), quantity: z.number(),
     lineSubtotalMinor: z.number(), discountMinor: z.number(),
     shortageSource: z.object({ itemId: z.string(), locationId: z.string() }).optional()
   })),
   subtotalMinor: z.number(), discountMinor: z.number(), taxRateBps: z.number(), taxMinor: z.number(),
+  invoiceDiscountRateBps: z.number().optional(),
   totalMinor: z.number(), paidMinor: z.number(), creditedMinor: z.number(), dueMinor: z.number(),
   paymentStatus: z.enum(['NOT_PAYABLE', 'UNPAID', 'PARTIALLY_PAID', 'PAID', 'CREDITED']),
   invoiceNumber: z.string().optional(), createdAt: z.string(), issuedAt: z.string().optional(),
@@ -71,18 +76,36 @@ interface InvoiceLineDraft {
   rowId: string;
   description: string;
   quantity: string;
-  rate: string;
+  price: string;
   eventItemId?: string;
   shortageSource?: { itemId: string; locationId: string };
 }
 
-function blankLine(): InvoiceLineDraft { return { rowId: crypto.randomUUID(), description: '', quantity: '1', rate: '' }; }
+function blankLine(): InvoiceLineDraft { return { rowId: crypto.randomUUID(), description: '', quantity: '1', price: '' }; }
 const MAX_INVOICE_LINES = 100;
 type DraftFields = {
   taxRateBps: number;
-  invoiceDiscountMinor: number;
-  lines: Array<{ description: string; quantity: number; unitRateMinor: number; shortageSource?: InvoiceLineDraft['shortageSource'] }>;
+  invoiceDiscountMinor?: number;
+  invoiceDiscountRateBps?: number;
+  lines: Array<{ description: string; quantity: number; linePriceMinor: number; shortageSource?: InvoiceLineDraft['shortageSource'] }>;
 };
+
+function linePrice(line: z.infer<typeof invoiceSchema>['lines'][number]): number {
+  return line.lineSubtotalMinor + line.discountMinor;
+}
+
+function missingDescription(name: string | null | undefined): string {
+  return `${name ?? 'Inventory item'} (missing)`;
+}
+
+function legacyMissingItemId(line: InvoiceLineDraft): string | undefined {
+  const itemId = line.shortageSource?.itemId;
+  return itemId && line.description === `Confirmed missing stock (${itemId})` ? itemId : undefined;
+}
+
+function hasLineContent(line: InvoiceLineDraft): boolean {
+  return Boolean(line.description.trim() || line.price.trim() || line.quantity !== '1' || line.shortageSource || line.eventItemId);
+}
 
 export function AdminBilling({ events }: { events: EventSummary[] }) {
   const { getToken } = useAuth();
@@ -100,6 +123,8 @@ export function AdminBilling({ events }: { events: EventSummary[] }) {
   const [eventId, setEventId] = useState('');
   const [taxPercent, setTaxPercent] = useState('0');
   const [discountAmount, setDiscountAmount] = useState('');
+  const [discountPercentage, setDiscountPercentage] = useState('');
+  const [discountMode, setDiscountMode] = useState<'amount' | 'percentage'>('amount');
   const [lines, setLines] = useState<InvoiceLineDraft[]>([blankLine()]);
   const [draftFeedback, setDraftFeedback] = useState<string | null>(null);
   const [draftError, setDraftError] = useState<string | null>(null);
@@ -147,19 +172,21 @@ export function AdminBilling({ events }: { events: EventSummary[] }) {
   const eventNames = new Map(events.map((event) => [event.id, event.name]));
   const previouslyBilledSources = new Set(invoices.flatMap((invoice) => invoice.lines.flatMap((line) => line.shortageSource ? [`${invoice.eventId}:${line.shortageSource.itemId}:${line.shortageSource.locationId}`] : [])));
   const missingLines = eventAuditQuery.data?.data.stock.reconciliation?.lines.filter((line) => line.missingQuantity > 0) ?? [];
+  const missingNames = new Map(missingLines.map((line) => [line.itemId, line.itemName]));
+  const waitingForMissingNames = Boolean(eventId) && !eventAuditQuery.data && lines.some(legacyMissingItemId);
   const loadedItems = eventItemsQuery.data?.pages.flatMap((page) => page.data) ?? [];
   const availableEventItems = loadedItems.filter((item) => !lines.some((line) => !line.shortageSource &&
     (line.eventItemId === item.itemId || (line.description.trim() === item.name && Number(line.quantity) === item.quantity))));
-  const subtotal = lines.reduce((sum, line) => {
-    const quantity = Number(line.quantity);
-    return Number.isSafeInteger(quantity) && quantity > 0 ? sum + BigInt(quantity) * BigInt(parseMinorUnits(line.rate) ?? 0) : sum;
-  }, 0n);
-  const discountMinor = parseMinorUnits(discountAmount || '0');
-  const discountFits = discountMinor !== null && BigInt(discountMinor) <= subtotal;
-  const taxable = discountFits ? subtotal - BigInt(discountMinor) : null;
+  const subtotal = lines.reduce((sum, line) => sum + BigInt(parseMinorUnits(line.price) ?? 0), 0n);
+  const discountValue = parseMinorUnits((discountMode === 'amount' ? discountAmount : discountPercentage) || '0');
+  const discountMinor = discountValue === null ? null : discountMode === 'amount'
+    ? BigInt(discountValue)
+    : discountValue <= 10000 ? percentOf(subtotal, discountValue) : null;
+  const discountFits = discountMinor !== null && discountMinor <= subtotal;
+  const taxable = discountFits ? subtotal - discountMinor : null;
   const taxRateBps = parseMinorUnits(taxPercent);
   const tax = taxable !== null && taxRateBps !== null && taxRateBps <= 10000
-    ? (taxable * BigInt(taxRateBps) + 5000n) / 10000n : null;
+    ? percentOf(taxable, taxRateBps) : null;
 
   const createCustomer = useMutation({
     mutationFn: async (body: z.infer<typeof customerSchema>) => apiRequest('/customers', requireToken(await getToken()), z.object({ data: z.object({ id: z.string(), name: z.string() }) }), { method: 'POST', body: JSON.stringify(body) }),
@@ -174,7 +201,7 @@ export function AdminBilling({ events }: { events: EventSummary[] }) {
     mutationFn: async (body: DraftFields & { customerId: string; eventId?: string }) => apiRequest('/invoices', requireToken(await getToken()), createdInvoiceSchema, { method: 'POST', body: JSON.stringify(body) }),
     onSuccess: async () => {
       setDraftFeedback('Invoice draft saved. Review and issue it from the invoice list.'); setDraftError(null);
-      setLines([blankLine()]); setDiscountAmount('');
+      setLines([blankLine()]); resetDiscount();
       await queryClient.invalidateQueries({ queryKey: ['invoices'] });
     }
   });
@@ -186,11 +213,17 @@ export function AdminBilling({ events }: { events: EventSummary[] }) {
     ),
     onSuccess: async () => {
       setDraftFeedback('Invoice draft updated and totals recalculated.'); setDraftError(null); setEditingInvoiceId(null);
-      setLines([blankLine()]); setCustomerId(''); setEventId(''); setTaxPercent('0'); setDiscountAmount('');
+      setLines([blankLine()]); setCustomerId(''); setEventId(''); setTaxPercent('0'); resetDiscount();
       await queryClient.invalidateQueries({ queryKey: ['invoices'] });
     }
   });
   const savingDraft = createDraft.isPending || updateDraft.isPending;
+
+  function resetDiscount() {
+    setDiscountMode('amount');
+    setDiscountAmount('');
+    setDiscountPercentage('');
+  }
 
   function startEditing(invoice: z.infer<typeof invoiceSchema>, customerName: string) {
     setEditingInvoiceId(invoice.id);
@@ -198,17 +231,21 @@ export function AdminBilling({ events }: { events: EventSummary[] }) {
     setCustomerId(invoice.customerId);
     setEventId(invoice.eventId ?? '');
     setTaxPercent(String(invoice.taxRateBps / 100));
-    setDiscountAmount(invoice.discountMinor ? minorInput(invoice.discountMinor) : '');
+    const rate = invoice.invoiceDiscountRateBps;
+    const usePercentage = rate !== undefined && !invoice.lines.some((line) => line.discountMinor > 0);
+    setDiscountMode(usePercentage ? 'percentage' : 'amount');
+    setDiscountAmount(!usePercentage && invoice.discountMinor ? minorInput(invoice.discountMinor) : '');
+    setDiscountPercentage(usePercentage ? String(rate / 100) : '');
     setLines(invoice.lines.map((line) => ({
       rowId: crypto.randomUUID(), description: line.description, quantity: String(line.quantity),
-      rate: minorInput(line.unitRateMinor),
+      price: minorInput(linePrice(line)),
       ...(line.shortageSource ? { shortageSource: line.shortageSource } : {})
     })));
     setDraftFeedback(null); setDraftError(null);
   }
 
   function cancelEditing() {
-    setEditingInvoiceId(null); setLines([blankLine()]); setCustomerId(''); setEventId(''); setTaxPercent('0'); setDiscountAmount(''); setDraftError(null); setDraftFeedback(null);
+    setEditingInvoiceId(null); setLines([blankLine()]); setCustomerId(''); setEventId(''); setTaxPercent('0'); resetDiscount(); setDraftError(null); setDraftFeedback(null);
   }
 
   function submitCustomer(formEvent: FormEvent<HTMLFormElement>) {
@@ -223,38 +260,49 @@ export function AdminBilling({ events }: { events: EventSummary[] }) {
     const key = `${eventId}:${source.itemId}:${source.locationId}`;
     if (lines.some((entry) => entry.shortageSource?.itemId === source.itemId && entry.shortageSource.locationId === source.locationId)) return;
     if (previouslyBilledSources.has(key)) return;
-    setLines((current) => [...current, {
-      rowId: crypto.randomUUID(), description: `Confirmed missing stock (${source.itemId})`, quantity: String(line.missingQuantity), rate: '', shortageSource: source
+    setLines((current) => [...current.filter(hasLineContent), {
+      rowId: newKey(), description: missingDescription(line.itemName), quantity: String(line.missingQuantity), price: '', shortageSource: source
     }]);
   }
 
+  function draftDescription(line: InvoiceLineDraft): string {
+    const itemId = legacyMissingItemId(line);
+    return itemId ? missingDescription(missingNames.get(itemId)) : line.description;
+  }
+
   function loadEventItems() {
-    const withContent = lines.filter((line) => line.description.trim() || line.rate.trim() || line.quantity !== '1' || line.shortageSource || line.eventItemId);
+    const withContent = lines.filter(hasLineContent);
     const imported = availableEventItems.slice(0, MAX_INVOICE_LINES - withContent.length).map((item) => ({
-      rowId: newKey(), description: item.name, quantity: String(item.quantity), rate: '', eventItemId: item.itemId
+      rowId: newKey(), description: item.name, quantity: String(item.quantity), price: '', eventItemId: item.itemId
     }));
     if (imported.length) setLines([...withContent, ...imported]);
   }
 
   function submitDraft(formEvent: FormEvent<HTMLFormElement>) {
     formEvent.preventDefault(); setDraftError(null); setDraftFeedback(null);
+    if (waitingForMissingNames) return;
     if (!customerId || taxRateBps === null || taxRateBps > 10000) { setDraftError('Choose a customer and enter a tax rate from 0 to 100%.'); return; }
-    if (discountMinor === null) { setDraftError('Enter a valid total discount in INR.'); return; }
+    if (discountValue === null || discountMinor === null) {
+      setDraftError(discountMode === 'amount' ? 'Enter a valid total discount in INR.' : 'Enter a discount percentage from 0 to 100 with up to two decimal places.');
+      return;
+    }
     if (!discountFits) { setDraftError('The total discount cannot exceed the invoice subtotal.'); return; }
     const requestLines: DraftFields['lines'] = [];
     for (const line of lines) {
+      const description = draftDescription(line).trim();
       const quantity = Number(line.quantity);
-      const unitRateMinor = parseMinorUnits(line.rate);
-      if (!line.description.trim() || !Number.isSafeInteger(quantity) || quantity < 1 || unitRateMinor === null) {
-        setDraftError('Check each line description, whole-unit quantity and INR rate.'); return;
+      const linePriceMinor = parseMinorUnits(line.price);
+      if (!description || !Number.isSafeInteger(quantity) || quantity < 1 || linePriceMinor === null) {
+        setDraftError('Check each line description, whole-unit quantity and line price in INR.'); return;
       }
-      requestLines.push({ description: line.description.trim(), quantity, unitRateMinor, ...(line.shortageSource ? { shortageSource: line.shortageSource } : {}) });
+      requestLines.push({ description, quantity, linePriceMinor, ...(line.shortageSource ? { shortageSource: line.shortageSource } : {}) });
     }
+    const discount = discountMode === 'amount' ? { invoiceDiscountMinor: discountValue } : { invoiceDiscountRateBps: discountValue };
     if (editingInvoiceId) {
-      updateDraft.mutate({ invoiceId: editingInvoiceId, body: { eventId: eventId || null, taxRateBps, invoiceDiscountMinor: discountMinor, lines: requestLines } });
+      updateDraft.mutate({ invoiceId: editingInvoiceId, body: { eventId: eventId || null, taxRateBps, ...discount, lines: requestLines } });
       return;
     }
-    createDraft.mutate({ customerId, ...(eventId ? { eventId } : {}), taxRateBps, invoiceDiscountMinor: discountMinor, lines: requestLines });
+    createDraft.mutate({ customerId, ...(eventId ? { eventId } : {}), taxRateBps, ...discount, lines: requestLines });
   }
 
   return <>
@@ -273,7 +321,7 @@ export function AdminBilling({ events }: { events: EventSummary[] }) {
     </section>
 
     <section className="panel">
-      <div className="panel-heading"><div><p className="eyebrow">BILLING</p><h2>{editingInvoiceId ? 'Edit invoice draft' : 'Create invoice draft'}</h2><p className="muted">Amounts are entered in INR and stored as integer paise.</p></div></div>
+      <div className="panel-heading"><div><p className="eyebrow">BILLING</p><h2>{editingInvoiceId ? 'Edit invoice draft' : 'Create invoice draft'}</h2><p className="muted">Enter the price in INR for the full quantity on each line.</p></div></div>
       <form onSubmit={submitDraft}><fieldset className="invoice-form" disabled={savingDraft} aria-label="Invoice draft">
         <div className="form-grid two-column">
           <label>Customer<select value={customerId} disabled={Boolean(editingInvoiceId)} onChange={(event) => setCustomerId(event.target.value)} required><option value="">Choose a customer</option>{recentCustomer && !customers.some((customer) => customer.id === recentCustomer.id) && <option value={recentCustomer.id}>{recentCustomer.name}</option>}{customers.map((customer) => <option key={customer.id} value={customer.id}>{customer.name}</option>)}</select></label>
@@ -295,25 +343,32 @@ export function AdminBilling({ events }: { events: EventSummary[] }) {
         {eventId && eventItemsQuery.hasNextPage && lines.length < MAX_INVOICE_LINES && <button className="text-button" type="button" disabled={eventItemsQuery.isFetching} onClick={() => void eventItemsQuery.fetchNextPage()}>{eventItemsQuery.isFetchingNextPage ? 'Checking loaded items…' : 'Find more event items'}</button>}
         {lines.length >= MAX_INVOICE_LINES && <p className="muted">This draft has reached the 100-line limit.</p>}
         {lines.map((line, index) => <div className="invoice-line" key={line.rowId}>
-          <label>Description<input value={line.description} onChange={(event) => setLines((current) => current.map((entry) => entry.rowId === line.rowId ? { ...entry, description: event.target.value } : entry))} readOnly={Boolean(line.shortageSource)} required /></label>
+          <label>Description<input value={draftDescription(line)} onChange={(event) => setLines((current) => current.map((entry) => entry.rowId === line.rowId ? { ...entry, description: event.target.value } : entry))} readOnly={Boolean(line.shortageSource)} required /></label>
           <label>Qty<input type="number" min="1" step="1" value={line.quantity} onChange={(event) => setLines((current) => current.map((entry) => entry.rowId === line.rowId ? { ...entry, quantity: event.target.value } : entry))} readOnly={Boolean(line.shortageSource)} required /></label>
-          <label>Rate (INR)<input type="number" min="0" step="0.01" value={line.rate} onChange={(event) => setLines((current) => current.map((entry) => entry.rowId === line.rowId ? { ...entry, rate: event.target.value } : entry))} required /></label>
+          <label>Line price (INR)<input type="number" min="0" step="0.01" value={line.price} onChange={(event) => setLines((current) => current.map((entry) => entry.rowId === line.rowId ? { ...entry, price: event.target.value } : entry))} required /></label>
           {(lines.length > 1 || line.eventItemId) && <button className="remove-line" type="button" aria-label={`Remove invoice line ${index + 1}`} onClick={() => setLines((current) => current.length === 1 ? [blankLine()] : current.filter((entry) => entry.rowId !== line.rowId))}>Remove</button>}
         </div>)}
         {eventId && <div className="shortage-picker"><div><h3>Confirmed missing stock</h3><p className="muted">Add a shortage line only when you decide to bill this event for its confirmed loss.</p></div>
           {eventAuditQuery.isPending && <p className="muted">Checking event reconciliation...</p>}
-          {eventAuditQuery.isError && <p className="error-message">{eventAuditQuery.error.message}</p>}
+          {eventAuditQuery.isError && <p className="error-message">{eventAuditQuery.error.message} <button className="text-button" type="button" onClick={() => void eventAuditQuery.refetch()}>Retry missing stock</button></p>}
           {eventAuditQuery.data && (missingLines.length ? missingLines.map((line) => {
             const key = `${eventId}:${line.itemId}:${line.locationId}`;
             const added = lines.some((entry) => entry.shortageSource?.itemId === line.itemId && entry.shortageSource.locationId === line.locationId);
             const alreadyBilled = previouslyBilledSources.has(key);
-            return <div className="shortage-option" key={key}><span>{line.missingQuantity} missing · item {line.itemId.slice(-6)}</span><button className="text-button" type="button" disabled={added || alreadyBilled || lines.length >= 100} onClick={() => addShortageLine(line)}>{alreadyBilled ? 'Already invoiced' : added ? 'Added' : 'Add charge line'}</button></div>;
+            return <div className="shortage-option" key={key}><span>{missingDescription(line.itemName)} · Qty {line.missingQuantity}</span><button className="text-button" type="button" disabled={added || alreadyBilled || lines.length >= 100} onClick={() => addShortageLine(line)}>{alreadyBilled ? 'Already invoiced' : added ? 'Added' : 'Add charge line'}</button></div>;
           }) : <p className="muted">No confirmed missing stock for this event.</p>)}
         </div>}
         {itemsAndLocationsMore(customersQuery.hasNextPage, () => void customersQuery.fetchNextPage())}
         <div className="invoice-draft-totals">
           <p><span>Subtotal</span><strong>{invoiceAmount(subtotal)}</strong></p>
-          <label>Total discount (INR)<input type="text" inputMode="decimal" value={discountAmount} placeholder="0.00" onChange={(event) => setDiscountAmount(event.target.value)} /></label>
+          <div className="invoice-discount-mode" role="group" aria-label="Discount type">
+            <button type="button" aria-pressed={discountMode === 'amount'} onClick={() => { setDiscountMode('amount'); setDraftError(null); }}>Amount (₹)</button>
+            <button type="button" aria-pressed={discountMode === 'percentage'} onClick={() => { setDiscountMode('percentage'); setDraftError(null); }}>Percentage (%)</button>
+          </div>
+          {discountMode === 'amount'
+            ? <label>Total discount (INR)<input type="text" inputMode="decimal" value={discountAmount} placeholder="0.00" onChange={(event) => setDiscountAmount(event.target.value)} /></label>
+            : <><label>Total discount (%)<input type="text" inputMode="decimal" value={discountPercentage} placeholder="0.00" onChange={(event) => setDiscountPercentage(event.target.value)} /></label>
+              {discountPercentage && discountMinor !== null && <p><span>Discount applied</span><strong>{invoiceAmount(discountMinor)}</strong></p>}</>}
           <p><span>Tax</span><strong>{tax === null ? '—' : invoiceAmount(tax)}</strong></p>
           <p><span>Total</span><strong>{tax === null || taxable === null ? '—' : invoiceAmount(taxable + tax)}</strong></p>
         </div>
@@ -321,7 +376,7 @@ export function AdminBilling({ events }: { events: EventSummary[] }) {
         {createDraft.isError && <p className="error-message" role="status">{createDraft.error.message}</p>}
         {updateDraft.isError && <p className="error-message" role="status">{updateDraft.error.message}</p>}
         {draftFeedback && <p className="success-message" role="status">{draftFeedback}</p>}
-        <div className="invoice-form-actions"><button className="button" type="submit" disabled={createDraft.isPending || updateDraft.isPending || customers.length === 0}>{createDraft.isPending || updateDraft.isPending ? 'Saving draft...' : editingInvoiceId ? 'Update invoice draft' : 'Save invoice draft'}</button>{editingInvoiceId && <button className="button button-secondary" type="button" onClick={cancelEditing} disabled={updateDraft.isPending}>Cancel edit</button>}</div>
+        <div className="invoice-form-actions"><button className="button" type="submit" disabled={savingDraft || waitingForMissingNames || customers.length === 0}>{savingDraft ? 'Saving draft...' : editingInvoiceId ? 'Update invoice draft' : 'Save invoice draft'}</button>{editingInvoiceId && <button className="button button-secondary" type="button" onClick={cancelEditing} disabled={updateDraft.isPending}>Cancel edit</button>}</div>
       </fieldset></form>
     </section>
 
@@ -476,7 +531,7 @@ function InvoiceCard({ invoice, customerName, customerDetails, eventName, onEdit
     <div className="invoice-card-header"><div><p className="eyebrow">{invoice.status === 'DRAFT' ? 'DRAFT' : invoice.invoiceNumber ?? 'ISSUED'}</p><h3>{customerName}</h3><p className="muted">{invoice.lines.length} line{invoice.lines.length === 1 ? '' : 's'} · {invoice.eventId ? `Event ${invoice.eventId.slice(-6)}` : 'No linked event'}</p></div>
       <div className="invoice-total"><strong>{money(invoice.totalMinor)}</strong><span>{invoice.status === 'DRAFT' ? 'Not payable' : `${invoice.paymentStatus.replace('_', ' ').toLowerCase()} · due ${money(invoice.dueMinor)}`}</span>{invoice.creditedMinor > 0 && <small>Credits: {money(invoice.creditedMinor)}</small>}</div>
     </div>
-    <div className="invoice-lines-summary">{invoice.lines.map((line, index) => <p key={`${invoice.id}-${index}`}>{line.description} <span>{line.quantity} × {money(line.unitRateMinor)}</span></p>)}</div>
+    <div className="invoice-lines-summary">{invoice.lines.map((line, index) => <p key={`${invoice.id}-${index}`}>{line.description} <span>Qty {line.quantity} · {invoiceAmount(linePrice(line))}</span></p>)}</div>
     {invoice.status === 'DRAFT' ? <div className="invoice-action-row"><button className="button button-secondary button-small" type="button" onClick={() => onEdit?.()}>Edit draft</button><button className="button button-small" type="button" disabled={issueMutation.isPending} onClick={() => { setErrorMessage(null); issueMutation.mutate(); }}>{issueMutation.isPending ? 'Issuing...' : 'Issue invoice'}</button></div> : invoice.dueMinor > 0 && <form className="payment-form" onSubmit={(event) => { event.preventDefault(); setFeedback(null); setErrorMessage(null); paymentMutation.mutate(); }}>
       <label>Payment (INR)<input type="number" min="0.01" step="0.01" value={paymentAmount} onChange={(event) => { setPaymentAmount(event.target.value); setPaymentKey(newKey()); }} required /></label>
       <label>Method<select value={paymentMethod} onChange={(event) => { setPaymentMethod(event.target.value); setPaymentKey(newKey()); }}><option value="UPI">UPI</option><option value="CASH">Cash</option><option value="BANK_TRANSFER">Bank transfer</option><option value="CARD">Card</option><option value="CHEQUE">Cheque</option></select></label>
@@ -517,7 +572,7 @@ function toInvoiceDocument(
   customerDetails: z.infer<typeof customerResponseSchema>['data'][number] | undefined,
   eventName: string | undefined
 ): InvoiceDocument {
-  const grossSubtotal = invoice.lines.reduce((sum, line) => sum + BigInt(line.lineSubtotalMinor) + BigInt(line.discountMinor), 0n);
+  const grossSubtotal = invoice.lines.reduce((sum, line) => sum + BigInt(linePrice(line)), 0n);
   const totals: InvoiceDocument['totals'] = [{ label: 'Subtotal', amount: invoiceAmount(grossSubtotal) }];
   if (invoice.discountMinor > 0) totals.push({ label: 'Discount', amount: `−${invoiceAmount(invoice.discountMinor)}` });
   totals.push(
@@ -537,8 +592,7 @@ function toInvoiceDocument(
     lines: invoice.lines.map((line) => ({
       description: line.description,
       quantity: String(line.quantity),
-      rate: invoiceAmount(line.unitRateMinor),
-      amount: invoiceAmount(line.lineSubtotalMinor + line.discountMinor)
+      amount: invoiceAmount(linePrice(line))
     })),
     totals
   };
@@ -548,7 +602,7 @@ function InvoicePrintSheet({ document: invoice }: { document: InvoiceDocument })
   return <div className="invoice-print-sheet">
     <header className="print-invoice-header"><div><p className="print-brand">CHEF &amp; DISH</p></div><div><h1>INVOICE</h1><strong>{invoice.number}</strong><p>Issued {invoice.issuedDate}</p></div></header>
     <section className="print-invoice-parties"><div><h2>Bill to</h2><strong>{invoice.customerName}</strong>{invoice.customerDetails.map((detail, index) => <p key={index}>{detail}</p>)}</div><div><h2>Event</h2><strong>{invoice.eventName}</strong></div></section>
-    <table className="print-invoice-lines"><thead><tr><th>Description</th><th>Qty</th><th>Rate</th><th>Amount</th></tr></thead><tbody>{invoice.lines.map((line, index) => <tr key={index}><td>{line.description}</td><td>{line.quantity}</td><td>{line.rate}</td><td>{line.amount}</td></tr>)}</tbody></table>
+    <table className="print-invoice-lines"><thead><tr><th>Description</th><th>Qty</th><th>Amount</th></tr></thead><tbody>{invoice.lines.map((line, index) => <tr key={index}><td>{line.description}</td><td>{line.quantity}</td><td>{line.amount}</td></tr>)}</tbody></table>
     <section className="print-invoice-totals">{invoice.totals.map((total) => <p key={total.label} className={total.kind === 'total' ? 'print-grand-total' : total.kind === 'due' ? 'print-due' : undefined}><span>{total.label}</span><strong>{total.amount}</strong></p>)}</section>
     <footer className="print-invoice-footer">Thank you for your business. Amounts are shown in INR.</footer>
   </div>;

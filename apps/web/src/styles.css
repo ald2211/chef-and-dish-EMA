@@ -460,10 +460,15 @@ input::placeholder { color: #abb4ac; }
 .invoice-draft-totals p, .invoice-draft-totals label { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: center; gap: 8px; margin: 0; }
 .invoice-draft-totals strong { text-align: right; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .invoice-draft-totals input { min-width: 0; min-height: 44px; }
+.invoice-discount-mode { display: flex; flex-wrap: wrap; gap: 4px; padding: 3px; border: 1px solid #edf0ec; border-radius: 8px; }
+.invoice-discount-mode button { flex: 1 1 auto; min-height: 44px; padding: 0 8px; border: 0; border-radius: 5px; background: transparent; color: #405346; font: inherit; font-weight: 600; cursor: pointer; }
+.invoice-discount-mode button[aria-pressed="true"] { background: #e3eee5; color: #213a2a; }
 .shortage-picker { display: grid; gap: 8px; border-top: 1px solid #edf0ec; padding-top: 15px; }
 .shortage-picker h3 { margin: 0 0 5px; }
 .shortage-picker p { margin-bottom: 0; }
 .shortage-option { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 12px; border-radius: 7px; background: #f8faf7; color: #657268; font-size: 11px; }
+.shortage-option > span { min-width: 0; overflow-wrap: anywhere; }
+.shortage-option > button { flex-shrink: 0; min-height: 44px; }
 .invoice-list { display: grid; gap: 12px; }
 .billing-filter-row, .workforce-picker-filters { display: flex; flex-wrap: wrap; gap: 10px; }
 .billing-filter-row { margin: 14px 0; }

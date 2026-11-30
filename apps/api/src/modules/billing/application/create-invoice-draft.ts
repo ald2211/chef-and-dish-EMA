@@ -11,6 +11,7 @@ export interface CreateInvoiceRequest {
   lines: InvoiceLineRequest[];
   taxRateBps: number;
   invoiceDiscountMinor?: number;
+  invoiceDiscountRateBps?: number;
   actorClerkUserId: string;
 }
 
@@ -62,14 +63,16 @@ export async function buildInvoiceDraft(
         throw new AppError(422, 'SHORTAGE_EXCEEDS_CONFIRMED_MISSING', 'Shortage quantity exceeds confirmed missing stock.');
       }
     }
-    const gross = assertSafeAmount(line.quantity * line.unitRateMinor);
+    const gross = assertSafeAmount(line.linePriceMinor ?? line.quantity * line.unitRateMinor);
     const discount = calculateRateAmount(gross, line.discountRateBps);
     const net = assertSafeAmount(gross - discount);
     subtotalMinor = assertSafeAmount(subtotalMinor + net);
     discountMinor = assertSafeAmount(discountMinor + discount);
     lines.push({ ...line, lineSubtotalMinor: net, discountMinor: discount });
   }
-  const invoiceDiscountMinor = assertSafeAmount(request.invoiceDiscountMinor ?? 0);
+  const invoiceDiscountMinor = request.invoiceDiscountRateBps === undefined
+    ? assertSafeAmount(request.invoiceDiscountMinor ?? 0)
+    : calculateRateAmount(subtotalMinor, request.invoiceDiscountRateBps);
   if (invoiceDiscountMinor > subtotalMinor) {
     throw new AppError(422, 'INVOICE_DISCOUNT_EXCEEDS_SUBTOTAL', 'The total discount cannot exceed the invoice subtotal.');
   }
@@ -81,6 +84,7 @@ export async function buildInvoiceDraft(
     lines,
     subtotalMinor,
     discountMinor: assertSafeAmount(discountMinor + invoiceDiscountMinor),
+    ...(request.invoiceDiscountRateBps !== undefined ? { invoiceDiscountRateBps: request.invoiceDiscountRateBps } : {}),
     taxRateBps: request.taxRateBps,
     taxMinor,
     totalMinor: assertSafeAmount(taxableMinor + taxMinor),

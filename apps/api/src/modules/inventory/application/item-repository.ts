@@ -3,4 +3,5 @@ import type { InventoryItem, ItemPage, NewInventoryItem } from '../domain/item.j
 export interface ItemRepository {
   create(item: NewInventoryItem): Promise<InventoryItem>;
   list(limit: number, after?: string): Promise<ItemPage>;
+  listByIds(ids: string[]): Promise<InventoryItem[]>;
 }

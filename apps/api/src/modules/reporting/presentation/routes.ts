@@ -9,6 +9,7 @@ import type { IdentityUser } from '../../identity/domain/user.js';
 import { MongooseUserRepository } from '../../identity/infrastructure/mongoose-user-repository.js';
 import { MongooseEventRepository } from '../../events/infrastructure/mongoose-event-repository.js';
 import type { StockUnitOfWork } from '../../inventory/application/stock-unit-of-work.js';
+import { MongooseItemRepository } from '../../inventory/infrastructure/mongoose-item-repository.js';
 import { MongooseInvoiceRepository } from '../../billing/infrastructure/mongoose-invoice-repository.js';
 import { MongooseWorkerLedgerRepository } from '../../workforce/infrastructure/mongoose-worker-ledger-repository.js';
 import { getEventAudit } from '../application/get-event-audit.js';
@@ -18,6 +19,7 @@ export const reportingRouter = Router();
 const users = new MongooseUserRepository();
 const events = new MongooseEventRepository();
 const stock = container.resolve<StockUnitOfWork>('stockUnitOfWork');
+const items = new MongooseItemRepository();
 const invoices = new MongooseInvoiceRepository();
 const workerLedger = new MongooseWorkerLedgerRepository();
 const eventIdSchema = z.string().regex(/^[0-9a-fA-F]{24}$/).transform((id) => id.toLowerCase());
@@ -60,6 +62,6 @@ reportingRouter.get('/events/:eventId/audit', async (request, response) => {
     ...(query.invoiceAfter ? { invoiceAfter: query.invoiceAfter } : {}),
     ...(query.paymentAfter ? { paymentAfter: query.paymentAfter } : {}),
     ...(query.ledgerAfter ? { ledgerAfter: query.ledgerAfter } : {})
-  }, events, stock, invoices, workerLedger, users);
+  }, events, stock, invoices, workerLedger, users, items);
   response.status(200).json({ data: audit });
 });

@@ -4,7 +4,7 @@ interface InvoiceDocument {
   customerName: string;
   customerDetails: string[];
   eventName: string;
-  lines: { description: string; quantity: string; rate: string; amount: string }[];
+  lines: { description: string; quantity: string; amount: string }[];
   totals: { label: string; amount: string; kind?: 'total' | 'due' }[];
 }
 
@@ -105,9 +105,8 @@ function renderPages(invoice: InvoiceDocument): Uint8Array<ArrayBuffer>[] {
     context.fillRect(margin, y, right - margin, 24);
     context.fillStyle = green;
     context.font = 'bold 10px Arial, sans-serif';
-    text('Description', margin + 7, y + 7, 202);
-    text('Qty', 291, y + 7, 38, 'right');
-    text('Rate', 453, y + 7, 120, 'right');
+    text('Description', margin + 7, y + 7, 315);
+    text('Qty', 431, y + 7, 58, 'right');
     text('Amount', right - 7, y + 7, 83, 'right');
     y += 24;
   }
@@ -134,7 +133,7 @@ function renderPages(invoice: InvoiceDocument): Uint8Array<ArrayBuffer>[] {
     tableHeader();
     for (const line of invoice.lines) {
       context.font = '11px Arial, sans-serif';
-      const description = wrapText(context, line.description, 202);
+      const description = wrapText(context, line.description, 315);
       const height = description.length * 14 + 12;
       if (y + height > bottom) {
         finishPage();
@@ -143,9 +142,8 @@ function renderPages(invoice: InvoiceDocument): Uint8Array<ArrayBuffer>[] {
       }
       context.fillStyle = ink;
       context.font = '11px Arial, sans-serif';
-      description.forEach((value, index) => text(value, margin + 7, y + 6 + index * 14, 202));
-      text(line.quantity, 291, y + 6, 38, 'right');
-      text(line.rate, 453, y + 6, 120, 'right');
+      description.forEach((value, index) => text(value, margin + 7, y + 6 + index * 14, 315));
+      text(line.quantity, 431, y + 6, 58, 'right');
       text(line.amount, right - 7, y + 6, 83, 'right');
       y += height;
       rule(y);

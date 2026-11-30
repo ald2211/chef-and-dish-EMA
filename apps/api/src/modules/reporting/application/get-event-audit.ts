@@ -5,6 +5,7 @@ import type { InvoiceRepository } from '../../billing/application/invoice-reposi
 import type { WorkerLedgerRepository } from '../../workforce/application/worker-ledger-repository.js';
 import type { UserRepository } from '../../identity/application/user-repository.js';
 import { nameStockTripActors } from '../../inventory/application/name-stock-trip-actors.js';
+import type { ItemRepository } from '../../inventory/application/item-repository.js';
 
 export interface EventAuditQuery {
   eventId: string;
@@ -23,7 +24,8 @@ export async function getEventAudit(
   stock: StockUnitOfWork,
   invoices: InvoiceRepository,
   workerLedger: WorkerLedgerRepository,
-  users: Pick<UserRepository, 'findDisplayNames'>
+  users: Pick<UserRepository, 'findDisplayNames'>,
+  items: Pick<ItemRepository, 'listByIds'>
 ) {
   const event = await events.findAccessibleById(query.eventId, 'ADMIN', query.clerkUserId);
   if (!event) throw new AppError(404, 'EVENT_NOT_FOUND', 'Event not found.');
@@ -35,13 +37,21 @@ export async function getEventAudit(
     invoices.listPaymentsForEvent(query.eventId, query.limit, query.paymentAfter),
     workerLedger.listForEvent(query.eventId, query.limit, query.ledgerAfter)
   ]);
-  const namedTrips = await nameStockTripActors(trips.trips, users);
+  const itemIds = [...new Set(reconciliation?.lines.map((line) => line.itemId))];
+  const [namedTrips, catalog] = await Promise.all([
+    nameStockTripActors(trips.trips, users),
+    items.listByIds(itemIds)
+  ]);
+  const names = new Map(catalog.map((item) => [item.id, item.name]));
   return {
     event,
     stock: {
       trips: { data: namedTrips, pagination: { nextCursor: trips.nextCursor } },
       movements: { data: movements.movements, pagination: { nextCursor: movements.nextCursor } },
-      reconciliation
+      reconciliation: reconciliation && {
+        ...reconciliation,
+        lines: reconciliation.lines.map((line) => ({ ...line, itemName: names.get(line.itemId) ?? null }))
+      }
     },
     invoices: { data: invoicePage.invoices, pagination: { nextCursor: invoicePage.nextCursor } },
     payments: { data: paymentPage.payments, pagination: { nextCursor: paymentPage.nextCursor } },

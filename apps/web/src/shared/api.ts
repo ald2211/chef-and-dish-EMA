@@ -161,7 +161,7 @@ export const eventAuditResponseSchema = z.object({
         pagination: paginationSchema
       }),
       reconciliation: z.object({
-        id: z.string(), createdAt: z.string(), lines: z.array(z.object({ itemId: z.string(), locationId: z.string(), quantity: z.number(), damagedQuantity: z.number(), missingQuantity: z.number() }))
+        id: z.string(), createdAt: z.string(), lines: z.array(z.object({ itemId: z.string(), itemName: z.string().nullish(), locationId: z.string(), quantity: z.number(), damagedQuantity: z.number(), missingQuantity: z.number() }))
       }).nullable()
     }),
     invoices: z.object({

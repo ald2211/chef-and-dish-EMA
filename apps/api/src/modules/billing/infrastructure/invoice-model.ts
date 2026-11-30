@@ -9,7 +9,8 @@ interface InvoiceShortageSourceDocument {
 interface InvoiceLineDocument {
   description: string;
   quantity: number;
-  unitRateMinor: number;
+  unitRateMinor?: number;
+  linePriceMinor?: number;
   discountRateBps: number;
   lineSubtotalMinor: number;
   discountMinor: number;
@@ -24,6 +25,7 @@ interface InvoiceDocument {
   lines: InvoiceLineDocument[];
   subtotalMinor: number;
   discountMinor: number;
+  invoiceDiscountRateBps?: number;
   taxRateBps: number;
   taxMinor: number;
   totalMinor: number;
@@ -47,7 +49,8 @@ const shortageSourceSchema = new Schema<InvoiceShortageSourceDocument>({
 const invoiceLineSchema = new Schema<InvoiceLineDocument>({
   description: { type: String, required: true, trim: true, maxlength: 240 },
   quantity: { type: Number, required: true, min: 1, validate: Number.isSafeInteger },
-  unitRateMinor: { type: Number, required: true, min: 0, validate: Number.isSafeInteger },
+  unitRateMinor: { type: Number, min: 0, validate: Number.isSafeInteger },
+  linePriceMinor: { type: Number, min: 0, validate: Number.isSafeInteger },
   discountRateBps: { type: Number, required: true, min: 0, max: 10000, validate: Number.isSafeInteger },
   lineSubtotalMinor: { type: Number, required: true, min: 0, validate: Number.isSafeInteger },
   discountMinor: { type: Number, required: true, min: 0, validate: Number.isSafeInteger },
@@ -62,6 +65,7 @@ const invoiceSchema = new Schema<InvoiceDocument>({
   lines: { type: [invoiceLineSchema], required: true, immutable: true },
   subtotalMinor: { type: Number, required: true, min: 0, validate: Number.isSafeInteger, immutable: true },
   discountMinor: { type: Number, required: true, min: 0, validate: Number.isSafeInteger, immutable: true },
+  invoiceDiscountRateBps: { type: Number, min: 0, max: 10000, validate: Number.isSafeInteger, immutable: true },
   taxRateBps: { type: Number, required: true, min: 0, max: 10000, validate: Number.isSafeInteger, immutable: true },
   taxMinor: { type: Number, required: true, min: 0, validate: Number.isSafeInteger, immutable: true },
   totalMinor: { type: Number, required: true, min: 0, validate: Number.isSafeInteger, immutable: true },

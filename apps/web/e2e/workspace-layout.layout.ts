@@ -22,7 +22,7 @@ function stockBalance(id: string) {
   return { itemId: id, locationId, available: 42, reserved: 0, outOnEvent: 6, damaged: 0, missing: 0 };
 }
 
-async function mockWorkspace(page: Page, role: 'ADMIN' | 'DRIVER', options: { empty?: boolean; missingStock?: number } = {}) {
+async function mockWorkspace(page: Page, role: 'ADMIN' | 'DRIVER', options: { empty?: boolean; missingStock?: number; reconciled?: boolean } = {}) {
   const trips: Array<Record<string, unknown>> = [];
   const balance = { ...stockBalance(itemId), missing: options.missingStock ?? 0 };
   let remaining = role === 'DRIVER' ? 50 : 0;
@@ -58,7 +58,9 @@ async function mockWorkspace(page: Page, role: 'ADMIN' | 'DRIVER', options: { em
             pagination: { nextCursor: empty || hasNextTrip ? null : '64b000000000000000000007' }
           },
           movements: { data: [], pagination },
-          reconciliation: null
+          reconciliation: options.reconciled ? { id: 'reconciliation', createdAt: event.startsAt, lines: [
+            { itemId, itemName: item.name, locationId, quantity: 2, damagedQuantity: 0, missingQuantity: 2 }
+          ] } : null
         },
         invoices: { data: empty ? [] : [{
           id: 'layout-invoice', status: 'ISSUED', invoiceNumber: 'INV-002', totalMinor: 900000,
@@ -224,8 +226,8 @@ test('admin loads event items into an invoice draft and enters one total discoun
   const customerId = '64b000000000000000000009';
   const invoice = {
     id: '64b000000000000000000008', customerId, eventId, currency: 'INR', status: 'DRAFT',
-    lines: [{ description: item.name, quantity: 100, unitRateMinor: 500, discountRateBps: 0, lineSubtotalMinor: 50000, discountMinor: 0 }],
-    subtotalMinor: 50000, discountMinor: 2500, taxRateBps: 1800, taxMinor: 8550, totalMinor: 56050,
+    lines: [{ description: item.name, quantity: 100, linePriceMinor: 50000, discountRateBps: 0, lineSubtotalMinor: 50000, discountMinor: 0 }],
+    subtotalMinor: 50000, discountMinor: 2500, invoiceDiscountRateBps: 500, taxRateBps: 1800, taxMinor: 8550, totalMinor: 56050,
     paidMinor: 0, creditedMinor: 0, dueMinor: 0, paymentStatus: 'NOT_PAYABLE', createdAt: '2026-11-30T12:00:00Z'
   };
   let saved = false;
@@ -248,11 +250,13 @@ test('admin loads event items into an invoice draft and enters one total discoun
   const load = form.getByRole('button', { name: 'Load event items' });
   await load.click();
   await expect(form.getByRole('textbox', { name: 'Description' })).toHaveValue(item.name);
-  await expect(form.getByRole('spinbutton', { name: 'Qty' })).toHaveValue('100');
-  await expect(form.getByRole('spinbutton', { name: 'Rate (INR)' })).toHaveValue('');
+  const quantity = form.getByRole('spinbutton', { name: 'Qty' });
+  const price = form.getByRole('spinbutton', { name: 'Line price (INR)' });
+  await expect(quantity).toHaveValue('100');
+  await expect(price).toHaveValue('');
   await expect(load).toBeDisabled();
   await expect(form.getByLabel('Discount (%)', { exact: true })).toHaveCount(0);
-  await form.getByRole('spinbutton', { name: 'Rate (INR)' }).fill('5');
+  await price.fill('500');
   await form.getByRole('spinbutton', { name: 'Tax rate (%)' }).fill('18');
   const discount = form.getByRole('textbox', { name: 'Total discount (INR)' });
   const save = form.getByRole('button', { name: 'Save invoice draft' });
@@ -261,6 +265,23 @@ test('admin loads event items into an invoice draft and enters one total discoun
   await expect(form.getByText('The total discount cannot exceed the invoice subtotal.')).toBeVisible();
   await discount.fill('25');
   await expect(form.getByText('₹560.50')).toBeVisible();
+  await quantity.fill('50');
+  await expect(form.getByText('₹560.50')).toBeVisible();
+  await quantity.fill('100');
+  const percentage = form.getByRole('button', { name: 'Percentage (%)' });
+  const percentageInput = form.getByRole('textbox', { name: 'Total discount (%)' });
+  await percentage.click();
+  await expect(percentageInput).toHaveValue('');
+  await percentageInput.fill('101');
+  await save.click();
+  await expect(form.getByText('Enter a discount percentage from 0 to 100', { exact: false })).toBeVisible();
+  await percentageInput.fill('5');
+  await expect(form.getByText('₹25.00')).toBeVisible();
+  await expect(form.getByText('₹560.50')).toBeVisible();
+  await form.getByRole('button', { name: 'Amount (₹)' }).click();
+  await expect(discount).toHaveValue('25');
+  await percentage.click();
+  await expect(percentageInput).toHaveValue('5');
   for (const width of widths) {
     await page.setViewportSize({ width, height: 900 });
     await assertNoPageOverflow(page);
@@ -268,14 +289,49 @@ test('admin loads event items into an invoice draft and enters one total discoun
   const submission = page.waitForRequest('**/invoices');
   await save.click();
   expect((await submission).postDataJSON()).toEqual({
-    customerId, eventId, taxRateBps: 1800, invoiceDiscountMinor: 2500,
-    lines: [{ description: item.name, quantity: 100, unitRateMinor: 500 }]
+    customerId, eventId, taxRateBps: 1800, invoiceDiscountRateBps: 500,
+    lines: [{ description: item.name, quantity: 100, linePriceMinor: 50000 }]
   });
   await expect(form.getByText('Invoice draft saved.', { exact: false })).toBeVisible();
   await page.getByRole('button', { name: 'Edit draft' }).click();
-  await expect(discount).toHaveValue('25.00');
+  await expect(percentage).toHaveAttribute('aria-pressed', 'true');
+  await expect(percentageInput).toHaveValue('5');
+  await expect(price).toHaveValue('500.00');
   await expect(form.getByRole('textbox', { name: 'Description' })).toHaveValue(item.name);
   await expect(load).toBeDisabled();
+});
+
+test('admin adds a named missing item to an invoice draft', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mockWorkspace(page, 'ADMIN', { reconciled: true });
+  const customerId = '64b000000000000000000009';
+  const description = `${item.name} (missing)`;
+  const line = { description, quantity: 2, linePriceMinor: 3000, shortageSource: { itemId, locationId } };
+  await page.route('**/customers?*', (route) => route.fulfill({ json: { data: [{ id: customerId, name: 'Riverside' }], pagination } }));
+  await page.route('**/invoices?*', (route) => route.fulfill({ json: { data: [], pagination } }));
+  await page.route('**/loaded-items?*', (route) => route.fulfill({ json: { data: [], pagination } }));
+  await page.route('**/invoices', (route) => route.fulfill({ status: 201, json: { data: {
+    id: 'missing-stock-invoice', customerId, eventId, currency: 'INR', status: 'DRAFT',
+    lines: [{ ...line, lineSubtotalMinor: 3000, discountMinor: 0 }],
+    subtotalMinor: 3000, discountMinor: 0, taxRateBps: 0, taxMinor: 0, totalMinor: 3000,
+    paidMinor: 0, creditedMinor: 0, dueMinor: 0, paymentStatus: 'NOT_PAYABLE', createdAt: event.startsAt
+  } } }));
+
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Open navigation' }).click();
+  await page.getByRole('button', { name: 'Customers & billing' }).click();
+  const form = page.getByRole('group', { name: 'Invoice draft' });
+  await form.getByRole('combobox', { name: 'Customer', exact: true }).selectOption(customerId);
+  await form.getByRole('combobox', { name: 'Event (optional)', exact: true }).selectOption(eventId);
+  await expect(form.getByText(`${description} · Qty 2`)).toBeVisible();
+  await form.getByRole('button', { name: 'Add charge line' }).click();
+  await expect(form.getByRole('textbox', { name: 'Description' })).toHaveValue(description);
+  await assertNoPageOverflow(page);
+  await form.getByRole('spinbutton', { name: 'Line price (INR)' }).fill('30');
+  const submission = page.waitForRequest('**/invoices');
+  await form.getByRole('button', { name: 'Save invoice draft' }).click();
+  expect((await submission).postDataJSON().lines).toEqual([line]);
+  await expect(form.getByText('Invoice draft saved.', { exact: false })).toBeVisible();
 });
 
 test('admin allocates stock and releases unused quantities from event details', async ({ page }, testInfo) => {

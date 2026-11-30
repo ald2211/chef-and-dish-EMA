@@ -16,6 +16,7 @@ import { recordInvoicePayment } from '../application/record-invoice-payment.js';
 import { updateInvoiceDraft } from '../application/update-invoice-draft.js';
 import { issueInvoiceCreditNote } from '../application/issue-invoice-credit-note.js';
 import { MongooseInvoiceRepository } from '../infrastructure/mongoose-invoice-repository.js';
+import type { InvoiceLineRequest } from '../domain/invoice.js';
 
 export const billingRouter = Router();
 const users = new MongooseUserRepository();
@@ -25,19 +26,35 @@ const invoices = new MongooseInvoiceRepository();
 const stock = container.resolve<StockUnitOfWork>('stockUnitOfWork');
 const objectIdSchema = z.string().regex(/^[0-9a-fA-F]{24}$/).transform((id) => id.toLowerCase());
 const rateBps = z.number().int().safe().min(0).max(10000);
-const invoiceDiscountSchema = z.number().int().safe().nonnegative().optional();
+const discountFields = {
+  invoiceDiscountMinor: z.number().int().safe().nonnegative().optional(),
+  invoiceDiscountRateBps: rateBps.optional()
+};
+function hasOneDiscount(input: z.output<z.ZodObject<typeof discountFields>>): boolean {
+  return input.invoiceDiscountMinor === undefined || input.invoiceDiscountRateBps === undefined;
+}
+const discountTypeError = { message: 'Choose either a discount amount or a discount percentage.', path: ['invoiceDiscountRateBps'] };
+const priceSchema = z.number().int().safe().nonnegative();
+const invoiceLineFields = {
+  description: z.string().trim().min(1).max(240),
+  quantity: z.number().int().safe().positive(),
+  discountRateBps: rateBps.default(0),
+  shortageSource: z.object({ itemId: objectIdSchema, locationId: objectIdSchema }).strict().optional()
+};
+const invoiceLineSchema = z.union([
+  z.object({ ...invoiceLineFields, linePriceMinor: priceSchema }).strict(),
+  z.object({ ...invoiceLineFields, unitRateMinor: priceSchema }).strict()
+]);
+function toInvoiceLineRequest(line: z.output<typeof invoiceLineSchema>): InvoiceLineRequest {
+  const { shortageSource, ...fields } = line;
+  return { ...fields, ...(shortageSource ? { shortageSource } : {}) };
+}
 const invoiceRequestSchema = z.object({
   customerId: objectIdSchema,
   eventId: objectIdSchema.optional(),
   taxRateBps: rateBps,
-  invoiceDiscountMinor: invoiceDiscountSchema,
-  lines: z.array(z.object({
-    description: z.string().trim().min(1).max(240),
-    quantity: z.number().int().safe().positive(),
-    unitRateMinor: z.number().int().safe().nonnegative(),
-    discountRateBps: rateBps.default(0),
-    shortageSource: z.object({ itemId: objectIdSchema, locationId: objectIdSchema }).strict().optional()
-  }).strict()).min(1).max(100).superRefine((lines, context) => {
+  ...discountFields,
+  lines: z.array(invoiceLineSchema).min(1).max(100).superRefine((lines, context) => {
     const sources = new Set<string>();
     for (const [index, line] of lines.entries()) {
       if (!line.shortageSource) continue;
@@ -48,14 +65,14 @@ const invoiceRequestSchema = z.object({
       sources.add(key);
     }
   })
-}).strict();
+}).strict().refine(hasOneDiscount, discountTypeError);
 const invoiceIdempotencyKeySchema = z.string().min(8).max(128).regex(/^[\x21-\x7E]+$/);
 const invoiceDraftUpdateSchema = z.object({
   eventId: z.union([objectIdSchema, z.null()]),
   taxRateBps: rateBps,
-  invoiceDiscountMinor: invoiceDiscountSchema,
+  ...discountFields,
   lines: invoiceRequestSchema.shape.lines
-}).strict();
+}).strict().refine(hasOneDiscount, discountTypeError);
 const paymentSchema = z.object({
   amountMinor: z.number().int().safe().positive(),
   paymentMethod: z.string().trim().toUpperCase().regex(/^[A-Z][A-Z0-9_-]{1,31}$/),
@@ -105,13 +122,8 @@ billingRouter.post('/', async (request, response) => {
     ...(input.eventId ? { eventId: input.eventId } : {}),
     taxRateBps: input.taxRateBps,
     ...(input.invoiceDiscountMinor !== undefined ? { invoiceDiscountMinor: input.invoiceDiscountMinor } : {}),
-    lines: input.lines.map((line) => ({
-      description: line.description,
-      quantity: line.quantity,
-      unitRateMinor: line.unitRateMinor,
-      discountRateBps: line.discountRateBps,
-      ...(line.shortageSource ? { shortageSource: line.shortageSource } : {})
-    })),
+    ...(input.invoiceDiscountRateBps !== undefined ? { invoiceDiscountRateBps: input.invoiceDiscountRateBps } : {}),
+    lines: input.lines.map(toInvoiceLineRequest),
     actorClerkUserId: actor.clerkUserId
   }, invoices, customers, events, stock);
   response.status(201).json({ data: invoice });
@@ -135,13 +147,8 @@ billingRouter.patch('/:invoiceId', async (request, response) => {
     eventId: input.eventId,
     taxRateBps: input.taxRateBps,
     ...(input.invoiceDiscountMinor !== undefined ? { invoiceDiscountMinor: input.invoiceDiscountMinor } : {}),
-    lines: input.lines.map((line) => ({
-      description: line.description,
-      quantity: line.quantity,
-      unitRateMinor: line.unitRateMinor,
-      discountRateBps: line.discountRateBps,
-      ...(line.shortageSource ? { shortageSource: line.shortageSource } : {})
-    })),
+    ...(input.invoiceDiscountRateBps !== undefined ? { invoiceDiscountRateBps: input.invoiceDiscountRateBps } : {}),
+    lines: input.lines.map(toInvoiceLineRequest),
     actorClerkUserId: actor.clerkUserId
   }, invoices, customers, events, stock);
   response.status(200).json({ data: invoice });
