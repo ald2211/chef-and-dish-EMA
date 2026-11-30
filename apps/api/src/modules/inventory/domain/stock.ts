@@ -21,13 +21,14 @@ export interface StockAdjustment {
 
 export interface StockMovement extends StockAdjustment {
   id: string;
-  operation: 'ADJUSTMENT' | 'RESERVE' | 'RELEASE' | 'LOAD' | 'UNLOAD' | 'RECONCILIATION' | 'RETURN_RELEASE';
+  operation: 'ADJUSTMENT' | 'RESERVE' | 'RELEASE' | 'LOAD' | 'UNLOAD' | 'RECONCILIATION' | 'RETURN_RELEASE' | 'RESTORE';
   availableBefore: number;
   availableAfter: number;
   reservedDelta?: number;
   outOnEventDelta?: number;
   createdAt: string;
   eventId?: string;
+  eventName?: string;
   tripId?: string;
   outstandingBefore?: number;
   outstandingAfter?: number;
@@ -119,6 +120,11 @@ export interface ReconciliationRequest {
 
 export interface StockBalancePage {
   balances: StockBalance[];
+  nextCursor: string | null;
+}
+
+export interface RecoverableStockPage {
+  sources: { eventId: string; quantity: number }[];
   nextCursor: string | null;
 }
 

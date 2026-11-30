@@ -10,6 +10,7 @@ import type {
   OutstandingStock,
   OutstandingStockProgress,
   ReconciliationLine,
+  RecoverableStockPage,
   StockReconciliation,
   ItemStockTotals
 } from '../domain/stock.js';
@@ -49,6 +50,8 @@ export interface StockTransaction {
   finalizeOutstanding(eventId: string, line: ReconciliationLine): Promise<StockBalance>;
   listReturnsAwaitingClose(eventId: string): Promise<OutstandingStock[]>;
   releaseReturnAtClose(eventId: string, line: OutstandingStock): Promise<StockBalance>;
+  countRestoredMissing(eventId: string, itemId: string, locationId: string): Promise<number>;
+  restoreMissing(itemId: string, locationId: string, quantity: number): Promise<StockBalance>;
   findReconciliation(idempotencyKey: string): Promise<StockReconciliation | null>;
   findReconciliationByEvent(eventId: string): Promise<StockReconciliation | null>;
   insertReconciliation(reconciliation: Omit<StockReconciliation, 'id' | 'createdAt'>): Promise<StockReconciliation>;
@@ -68,6 +71,7 @@ export interface StockUnitOfWork {
   findReconciliation(idempotencyKey: string): Promise<StockReconciliation | null>;
   findReconciliationByEvent(eventId: string): Promise<StockReconciliation | null>;
   listOutstandingForEvent(eventId: string): Promise<OutstandingStockProgress[]>;
+  listRecoverableMissing(itemId: string, locationId: string, limit: number, after?: string): Promise<RecoverableStockPage>;
   listReservationsForEvent(eventId: string, limit: number, after?: string): Promise<{ reservations: EventReservation[]; nextCursor: string | null }>;
   listBalances(locationId: string | undefined, limit: number, after?: string, itemId?: string): Promise<StockBalancePage>;
   listMovements(

@@ -252,6 +252,8 @@ input::placeholder { color: #abb4ac; }
 .location-directory-row small { color: #869188; font-size: 10px; }
 .stock-update-form, .stock-add-form { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: end; gap: 12px; }
 .stock-update-form .stock-reason { grid-column: span 2; }
+.stock-restore-source { min-width: 0; }
+.stock-restore-source select, .stock-restore-source .text-button { min-height: 44px; }
 .stock-add-form > button { justify-self: start; }
 .stock-update-form small, .stock-add-form small { display: block; margin-top: 5px; color: #849087; font-size: 9px; line-height: 1.4; }
 .stock-list-heading { align-items: flex-end; }
@@ -277,6 +279,7 @@ input::placeholder { color: #abb4ac; }
 .stock-history-main > strong { font: 800 15px Manrope, sans-serif; font-variant-numeric: tabular-nums; }
 .stock-history-main h3 { margin: 0 0 3px; color: #405346; font-size: 11px; }
 .stock-history-main p { margin: 0; color: #738077; font-size: 10px; }
+.stock-history-main .stock-history-event { margin-bottom: 3px; font-weight: 700; overflow-wrap: anywhere; }
 .stock-history-main time { color: #87928a; font-size: 9px; white-space: nowrap; }
 .stock-history-row > small { padding-left: 87px; color: #89948c; font-size: 9px; }
 .quantity-positive { color: #3d7a4e; }

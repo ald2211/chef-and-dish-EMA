@@ -12,7 +12,7 @@ interface StockBalanceDocument {
 }
 
 interface StockMovementDocument {
-  operation: 'ADJUSTMENT' | 'RESERVE' | 'RELEASE' | 'LOAD' | 'UNLOAD' | 'RECONCILIATION' | 'RETURN_RELEASE';
+  operation: 'ADJUSTMENT' | 'RESERVE' | 'RELEASE' | 'LOAD' | 'UNLOAD' | 'RECONCILIATION' | 'RETURN_RELEASE' | 'RESTORE';
   idempotencyKey: string;
   itemId: Types.ObjectId;
   locationId: Types.ObjectId;
@@ -24,6 +24,7 @@ interface StockMovementDocument {
   reservedDelta?: number;
   outOnEventDelta?: number;
   eventId?: Types.ObjectId;
+  eventName?: string;
   tripId?: Types.ObjectId;
   outstandingBefore?: number;
   outstandingAfter?: number;
@@ -117,7 +118,7 @@ const stockMovementSchema = new Schema<StockMovementDocument>(
   {
     operation: {
       type: String,
-      enum: ['ADJUSTMENT', 'RESERVE', 'RELEASE', 'LOAD', 'UNLOAD', 'RECONCILIATION', 'RETURN_RELEASE'],
+      enum: ['ADJUSTMENT', 'RESERVE', 'RELEASE', 'LOAD', 'UNLOAD', 'RECONCILIATION', 'RETURN_RELEASE', 'RESTORE'],
       required: true,
       immutable: true
     },
@@ -137,6 +138,7 @@ const stockMovementSchema = new Schema<StockMovementDocument>(
     reservedDelta: { type: Number, immutable: true, validate: Number.isSafeInteger },
     outOnEventDelta: { type: Number, immutable: true, validate: Number.isSafeInteger },
     eventId: { type: Schema.Types.ObjectId, immutable: true },
+    eventName: { type: String, maxlength: 160, immutable: true },
     tripId: { type: Schema.Types.ObjectId, immutable: true },
     outstandingBefore: { type: Number, immutable: true, min: 0 },
     outstandingAfter: { type: Number, immutable: true, min: 0 },
@@ -151,6 +153,7 @@ stockMovementSchema.index({ locationId: 1, _id: 1 });
 stockMovementSchema.index({ locationId: 1, itemId: 1, _id: 1 });
 stockMovementSchema.index({ itemId: 1, _id: 1 });
 stockMovementSchema.index({ eventId: 1, _id: 1 });
+stockMovementSchema.index({ eventId: 1, itemId: 1, locationId: 1, operation: 1 }, { partialFilterExpression: { operation: 'RESTORE' } });
 
 const stockTripSchema = new Schema<StockTripDocument>(
   {
@@ -246,6 +249,7 @@ const stockReconciliationSchema = new Schema<StockReconciliationDocument>(
 );
 stockReconciliationSchema.index({ eventId: 1 }, { unique: true });
 stockReconciliationSchema.index({ idempotencyKey: 1 }, { unique: true });
+stockReconciliationSchema.index({ 'lines.itemId': 1, _id: 1 });
 
 export const StockBalanceModel = model<StockBalanceDocument>('StockBalance', stockBalanceSchema);
 export const StockMovementModel = model<StockMovementDocument>(

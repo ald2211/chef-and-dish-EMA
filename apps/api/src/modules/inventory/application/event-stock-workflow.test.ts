@@ -7,13 +7,14 @@ import { correctStockTrip } from './correct-stock-trip.js';
 import { changeEventReservation } from './change-event-reservation.js';
 import { AppError } from '../../../shared/errors/app-error.js';
 import { releaseEventReturns } from './release-event-returns.js';
+import { restoreMissingStock } from './restore-missing-stock.js';
 
 const itemId = '64b000000000000000000001';
 const locationId = '64b000000000000000000002';
 const eventId = '64b000000000000000000003';
 const returnLocationId = '64b000000000000000000004';
 
-function makeUnitOfWork(available = 10) {
+function makeUnitOfWork(available = 10, reconciliation?: StockReconciliation) {
   const balance: StockBalance = { itemId, locationId, available, reserved: 0, outOnEvent: 0, damaged: 0, missing: 0 };
   const destinationBalance: StockBalance = { ...balance, locationId: returnLocationId, available: 0 };
   let reservation = 0;
@@ -115,7 +116,16 @@ function makeUnitOfWork(available = 10) {
       return { ...balance };
     },
     findReconciliation: async (): Promise<StockReconciliation | null> => null,
-    findReconciliationByEvent: async (): Promise<StockReconciliation | null> => null,
+    findReconciliationByEvent: async (requestedEvent) => reconciliation?.eventId === requestedEvent ? reconciliation : null,
+    countRestoredMissing: async (requestedEvent, requestedItem, requestedLocation) => movements
+      .filter((move) => move.operation === 'RESTORE' && move.eventId === requestedEvent && move.itemId === requestedItem && move.locationId === requestedLocation)
+      .reduce((total, move) => total + move.quantityDelta, 0),
+    restoreMissing: async (_itemId, _locationId, quantity) => {
+      if (balance.missing < quantity) throw new AppError(422, 'INSUFFICIENT_MISSING_STOCK', 'Insufficient missing stock.');
+      balance.available += quantity;
+      balance.missing -= quantity;
+      return { ...balance };
+    },
     insertReconciliation: async () => { throw new Error('Unexpected call'); },
     insertMovement: async (input) => {
       const movement: StockMovement = { ...input, operation: input.operation ?? 'ADJUSTMENT', id: `movement-${movements.length + 1}`, createdAt: '2026-01-01T00:00:00.000Z' };
@@ -153,6 +163,7 @@ function makeUnitOfWork(available = 10) {
     findTripById: transaction.findTripById,
     findReconciliation: transaction.findReconciliation,
     findReconciliationByEvent: transaction.findReconciliationByEvent,
+    listRecoverableMissing: async () => ({ sources: [], nextCursor: null }),
     listOutstandingForEvent: async () => outstanding || awaitingCloseQuantity ? [{ itemId, locationId, quantity: outstanding, remainingToReturnQuantity: outstanding - reportedMissing - reportedDamaged, reportedMissingQuantity: reportedMissing, reportedDamagedQuantity: reportedDamaged, awaitingCloseQuantity }] : [],
     listReservationsForEvent: async () => ({ reservations: reservation + loadedQuantity > 0 ? [{ itemId, locationId, quantity: reservation, loadedQuantity }] : [], nextCursor: null }),
     listBalances: async () => ({ balances: [{ ...balance }], nextCursor: null }),
@@ -171,6 +182,28 @@ async function allocate(unitOfWork: StockUnitOfWork, quantity: number) {
 }
 
 describe('event stock workflow', () => {
+  it('restores confirmed missing stock once and limits concurrent restores to the selected event', async () => {
+    const { unitOfWork, balance, movements } = makeUnitOfWork(10, {
+      id: 'reconciliation', eventId, idempotencyKey: 'reconcile-stock', actorClerkUserId: 'user_admin',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      lines: [{ itemId, locationId, quantity: 3, damagedQuantity: 0, missingQuantity: 3 }]
+    });
+    balance.missing = 7;
+    const input = { eventId, eventName: 'Riverside reception', itemId, locationId, quantity: 2, reason: 'Found at warehouse', actorClerkUserId: 'user_admin', idempotencyKey: 'restore-first' };
+
+    const first = restoreMissingStock(input, unitOfWork);
+    const second = restoreMissingStock({ ...input, idempotencyKey: 'restore-second' }, unitOfWork);
+    await expect(second).rejects.toMatchObject({ code: 'RESTORE_EXCEEDS_EVENT_SHORTAGE' });
+    const result = await first;
+    expect(result.replayed).toBe(false);
+    expect(result.movement).toMatchObject({ operation: 'RESTORE', eventId, eventName: input.eventName, reason: input.reason, quantityDelta: 2, missingDelta: -2, availableBefore: 10, availableAfter: 12 });
+    await expect(restoreMissingStock({ ...input, eventName: 'Renamed event' }, unitOfWork)).resolves.toEqual({ movement: result.movement, replayed: true });
+    await expect(restoreMissingStock({ ...input, quantity: 1 }, unitOfWork)).rejects.toMatchObject({ code: 'IDEMPOTENCY_KEY_REUSED' });
+    await expect(restoreMissingStock({ ...input, eventId: returnLocationId, idempotencyKey: 'restore-unconfirmed' }, unitOfWork)).rejects.toMatchObject({ code: 'NO_CONFIRMED_MISSING_STOCK' });
+    expect(balance).toMatchObject({ available: 12, missing: 5 });
+    expect(movements).toHaveLength(1);
+  });
+
   it('holds intact returns through reconciliation, credits them once at close, and keeps missing separate', async () => {
     const { unitOfWork, balance, movements } = makeUnitOfWork();
     await allocate(unitOfWork, 10);

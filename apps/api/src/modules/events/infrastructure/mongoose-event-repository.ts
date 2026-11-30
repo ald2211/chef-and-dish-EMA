@@ -70,6 +70,12 @@ export class MongooseEventRepository implements EventRepository {
     return row ? toRecord(row) : null;
   }
 
+  async listByIds(ids: string[]): Promise<EventRecord[]> {
+    if (!ids.length) return [];
+    const rows = await EventModel.find({ _id: { $in: ids.map((id) => new Types.ObjectId(id)) } }).lean<EventRow[]>().exec();
+    return rows.map(toRecord);
+  }
+
   async update(id: string, event: NewEvent, expectedStatus: EventRecord['status']): Promise<EventRecord | null> {
     const statusFilter = expectedStatus === 'UPCOMING'
       ? { $or: [{ status: 'UPCOMING' as const }, { status: { $exists: false } }] }

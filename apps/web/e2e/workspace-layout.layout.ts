@@ -164,6 +164,60 @@ test('admin adjusts stock without choosing a warehouse', async ({ page }) => {
   await assertNoPageOverflow(page);
 });
 
+test('admin restores missing stock and sees the event name in item history', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mockWorkspace(page, 'ADMIN', { missingStock: 3 });
+  const reason = 'Found during warehouse count';
+  const movement = {
+    id: 'restore-movement', operation: 'RESTORE', idempotencyKey: 'restore-request',
+    itemId, locationId, eventId, eventName: event.name, quantityDelta: 2, missingDelta: -2,
+    availableBefore: 42, availableAfter: 44, reason, actorClerkUserId: 'layout-user',
+    createdAt: '2026-11-30T12:00:00Z'
+  };
+  let restored = false;
+  await page.route('**/inventory/stock-restorations/sources?*', (route) => route.fulfill({ json: {
+    data: [{ eventId, eventName: event.name, startsAt: event.startsAt, quantity: restored ? 1 : 3 }], pagination
+  } }));
+  await page.route('**/inventory/stock-restorations', (route) => {
+    restored = true;
+    return route.fulfill({ status: 201, json: { data: movement } });
+  });
+  await page.route('**/inventory/movements?*', (route) => route.fulfill({ json: { data: restored ? [movement] : [], pagination } }));
+  await page.route('**/inventory/items/stock-summary?*', (route) => route.fulfill({ json: {
+    data: [{ ...item, ...stockBalance(itemId), available: restored ? 44 : 42, current: restored ? 50 : 48, missing: restored ? 1 : 3, total: 51 }], pagination
+  } }));
+  await page.route('**/inventory/balances?*', (route) => route.fulfill({ json: {
+    data: [{ ...stockBalance(itemId), available: restored ? 44 : 42, missing: restored ? 1 : 3 }], pagination
+  } }));
+
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Open navigation' }).click();
+  await page.getByRole('button', { name: 'Stock management', exact: true }).click();
+  await page.getByRole('combobox', { name: 'Item', exact: true }).selectOption(itemId);
+  await page.getByRole('combobox', { name: 'Update type', exact: true }).selectOption('RESTORE');
+  await page.getByRole('combobox', { name: 'Event', exact: true }).selectOption(eventId);
+  await expect(page.getByText('3 still missing from this event.')).toBeVisible();
+  const quantity = page.getByRole('spinbutton', { name: /Quantity/ });
+  await expect(quantity).toHaveAttribute('max', '3');
+  await quantity.fill('2');
+  await page.getByLabel('Reason').fill(reason);
+  await assertNoPageOverflow(page);
+  const submission = page.waitForRequest('**/inventory/stock-restorations');
+  await page.getByRole('button', { name: 'Restore stock', exact: true }).click();
+  const request = await submission;
+  expect(request.postDataJSON()).toEqual({ itemId, eventId, quantity: 2, reason });
+  expect(request.headers()['idempotency-key']).toMatch(/^[0-9a-f-]{36}$/);
+  await expect(page.getByRole('status')).toContainText(`2 restored from ${event.name}.`);
+  const itemRow = page.getByRole('row', { name: new RegExp(item.name) });
+  await expect(itemRow.getByRole('cell').last()).toHaveText('1');
+  await itemRow.getByRole('button', { name: new RegExp(item.name) }).click();
+  const historyEntry = page.getByRole('article').filter({ hasText: 'Missing stock restored' });
+  await expect(historyEntry).toContainText(`Event: ${event.name}`);
+  await expect(historyEntry).toContainText('+2');
+  await expect(historyEntry).toContainText(reason);
+  await assertNoPageOverflow(page);
+});
+
 test('admin allocates stock and releases unused quantities from event details', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await mockWorkspace(page, 'ADMIN');

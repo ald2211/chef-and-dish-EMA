@@ -54,6 +54,8 @@ function makeUnitOfWork(outstanding: OutstandingStock[], reservations: Outstandi
     releaseReturnAtClose: async () => { throw new Error('Reconciliation must keep returns held.'); },
     findReconciliation: async (key) => reconciliation?.idempotencyKey === key ? reconciliation : null,
     findReconciliationByEvent: async (requestedEventId) => reconciliation?.eventId === requestedEventId ? reconciliation : null,
+    countRestoredMissing: async () => { throw new Error('Unexpected restore count'); },
+    restoreMissing: async () => { throw new Error('Unexpected restore'); },
     insertReconciliation: async (input) => {
       insertedReconciliations += 1;
       reconciliation = { ...input, id: '64b000000000000000000006', createdAt: '2026-01-01T00:00:00.000Z' };
@@ -80,6 +82,7 @@ function makeUnitOfWork(outstanding: OutstandingStock[], reservations: Outstandi
     findReconciliation: async (key) => reconciliation?.idempotencyKey === key ? reconciliation : null,
     findReconciliationByEvent: async (requestedEventId) => reconciliation?.eventId === requestedEventId ? reconciliation : null,
     listOutstandingForEvent: async () => outstanding.map((line) => ({ ...line, remainingToReturnQuantity: line.quantity, reportedMissingQuantity: 0, reportedDamagedQuantity: 0, awaitingCloseQuantity: 0 })),
+    listRecoverableMissing: async () => ({ sources: [], nextCursor: null }),
     listReservationsForEvent: async () => ({ reservations: [], nextCursor: null }),
     listBalances: async () => ({ balances: [], nextCursor: null }),
     listMovements: async () => ({ movements: [], nextCursor: null }),

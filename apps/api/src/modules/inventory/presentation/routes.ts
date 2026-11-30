@@ -10,6 +10,7 @@ import { MongooseUserRepository } from '../../identity/infrastructure/mongoose-u
 import { createItem } from '../application/create-item.js';
 import { listItems } from '../application/list-items.js';
 import { adjustStock } from '../application/adjust-stock.js';
+import { restoreMissingStock } from '../application/restore-missing-stock.js';
 import { recordLoadTrip } from '../application/record-load-trip.js';
 import { recordUnloadTrip } from '../application/record-unload-trip.js';
 import { correctStockTrip } from '../application/correct-stock-trip.js';
@@ -146,6 +147,14 @@ const reconciliationSchema = z.object({
   })
 }).strict();
 const eventIdSchema = z.string().regex(/^[0-9a-fA-F]{24}$/);
+const restorationIdSchema = eventIdSchema.toLowerCase();
+const restoreStockSchema = z.object({
+  itemId: restorationIdSchema,
+  eventId: restorationIdSchema,
+  quantity: z.number().int().min(1).max(MAX_TRACKED_UNITS_PER_ITEM_LOCATION),
+  reason: z.string().trim().min(1).max(240)
+}).strict();
+const restorationSourcesQuery = listItemsQuery.extend({ itemId: restorationIdSchema });
 
 async function authenticatedUser(request: Request): Promise<IdentityUser> {
   if (!env.clerkConfigured)
@@ -198,6 +207,32 @@ inventoryRouter.post('/items', async (request, response) => {
   const input = createItemSchema.parse(request.body);
   const item = await createItem(input, items);
   response.status(201).json({ data: item });
+});
+
+inventoryRouter.get('/stock-restorations/sources', async (request, response) => {
+  const actor = await authenticatedUser(request);
+  requireAdmin(actor);
+  const { itemId, limit, after } = restorationSourcesQuery.parse(request.query);
+  const page = await stockUnitOfWork.listRecoverableMissing(itemId, await getStockWarehouseId(), limit, after);
+  const sourceEvents = await events.listByIds(page.sources.map((source) => source.eventId));
+  const sourceById = new Map(sourceEvents.map((event) => [event.id, event]));
+  const data = page.sources.flatMap((source) => {
+    const event = sourceById.get(source.eventId);
+    return event ? [{ ...source, eventName: event.name, startsAt: event.startsAt }] : [];
+  });
+  response.status(200).json({ data, pagination: { nextCursor: page.nextCursor } });
+});
+
+inventoryRouter.post('/stock-restorations', async (request, response) => {
+  const actor = await authenticatedUser(request);
+  requireAdmin(actor);
+  const input = restoreStockSchema.parse(request.body);
+  const idempotencyKey = idempotencyKeySchema.parse(request.get('Idempotency-Key'));
+  const event = await getEvent(input.eventId, actor.role, actor.clerkUserId, events);
+  const result = await restoreMissingStock({
+    ...input, idempotencyKey, eventName: event.name, locationId: await getStockWarehouseId(), actorClerkUserId: actor.clerkUserId
+  }, stockUnitOfWork);
+  response.status(result.replayed ? 200 : 201).json({ data: result.movement });
 });
 
 inventoryRouter.post('/stock-adjustments', async (request, response) => {

@@ -375,3 +375,10 @@ Immediate next slice: continue Phase 20 with isolated API persistence and browse
 - Stock Management shows confirmed missing quantities in the item list and details. Removed damage totals and columns from both views. Item selection shows names and sends the item ID.
 - The display uses existing stock responses. Historical movements and stock accounting require no API change or migration.
 - Web typecheck, lint, unit tests, and two targeted Chromium tests passed. The stock check covers a nonzero missing count, name-only options, and mobile layout.
+
+## Restore missing event stock (2026-11-30)
+
+- Admins can select an item, event, recovered quantity, and reason in Update stock. Eligible quantities come from finalized reconciliation minus prior restores for that item and event.
+- A restoration moves units from Missing to Available and records the event name, reason, quantity, and admin in immutable stock history. The balance and movement commit together with idempotency protection. Reconciliations and invoices retain their original records.
+- OpenAPI covers the new restoration and source-list endpoints. Existing records require no migration. The stock models declare indexes for event recovery lookups.
+- Workspace lint, typecheck, unit tests, build, and OpenAPI validation passed. Two Chromium tests covered regular adjustments and mobile restoration with event history. An isolated MongoDB replica-set check verified source pagination, concurrent restores, idempotency, balances, and stored event names.

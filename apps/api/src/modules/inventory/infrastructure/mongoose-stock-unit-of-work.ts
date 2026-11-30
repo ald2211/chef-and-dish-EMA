@@ -11,6 +11,7 @@ import type {
   StockTripPage,
   StockBalanceSummary,
   OutstandingStockProgress,
+  RecoverableStockPage,
   EventReservation,
   ItemStockTotals
 } from '../domain/stock.js';
@@ -57,6 +58,7 @@ interface MovementRow {
   reservedDelta?: number;
   outOnEventDelta?: number;
   eventId?: Types.ObjectId;
+  eventName?: string;
   tripId?: Types.ObjectId;
   outstandingBefore?: number;
   outstandingAfter?: number;
@@ -136,6 +138,7 @@ function toMovement(row: MovementRow): StockMovement {
     ...(row.reservedDelta !== undefined ? { reservedDelta: row.reservedDelta } : {}),
     ...(row.outOnEventDelta !== undefined ? { outOnEventDelta: row.outOnEventDelta } : {}),
     ...(row.eventId ? { eventId: row.eventId.toHexString() } : {}),
+    ...(row.eventName ? { eventName: row.eventName } : {}),
     ...(row.tripId ? { tripId: row.tripId.toHexString() } : {}),
     ...(row.outstandingBefore !== undefined ? { outstandingBefore: row.outstandingBefore } : {}),
     ...(row.outstandingAfter !== undefined ? { outstandingAfter: row.outstandingAfter } : {}),
@@ -188,6 +191,17 @@ function toReconciliation(row: ReconciliationRow): StockReconciliation {
 
 function isDuplicateKeyError(error: unknown): error is { code: number } {
   return typeof error === 'object' && error !== null && 'code' in error && error.code === 11000;
+}
+
+async function countRestoredByEvent(eventIds: Types.ObjectId[], itemId: Types.ObjectId, locationId: Types.ObjectId, session?: ClientSession) {
+  if (eventIds.length === 0) return new Map<string, number>();
+  const query = StockMovementModel.aggregate<{ _id: Types.ObjectId; total: number }>([
+    { $match: { operation: 'RESTORE', eventId: { $in: eventIds }, itemId, locationId } },
+    { $group: { _id: '$eventId', total: { $sum: '$quantityDelta' } } }
+  ]);
+  if (session) query.session(session);
+  const rows = await query.exec();
+  return new Map(rows.map((row) => [row._id.toHexString(), row.total]));
 }
 
 export class MongooseStockUnitOfWork implements StockUnitOfWork {
@@ -604,6 +618,20 @@ export class MongooseStockUnitOfWork implements StockUnitOfWork {
               if (!balance) throw new Error('Returned stock balance could not be released.');
               return toBalance(balance);
             },
+            countRestoredMissing: async (eventId, itemId, locationId) => {
+              const totals = await countRestoredByEvent([new Types.ObjectId(eventId)], new Types.ObjectId(itemId), new Types.ObjectId(locationId), session);
+              return totals.get(eventId) ?? 0;
+            },
+            restoreMissing: async (itemId, locationId, quantity) => {
+              // Restores for this item and warehouse contend on the same balance in the transaction.
+              const balance = await StockBalanceModel.findOneAndUpdate(
+                { itemId: new Types.ObjectId(itemId), locationId: new Types.ObjectId(locationId), missing: { $gte: quantity } },
+                { $inc: { missing: -quantity, available: quantity } },
+                { session, returnDocument: 'after' }
+              ).lean<BalanceRow>().exec();
+              if (!balance) throw new AppError(422, 'INSUFFICIENT_MISSING_STOCK', 'The quantity exceeds the current missing stock balance.');
+              return toBalance(balance);
+            },
             findReconciliation: async (idempotencyKey) => {
               const row = await StockReconciliationModel.findOne({ idempotencyKey })
                 .session(session)
@@ -664,6 +692,7 @@ export class MongooseStockUnitOfWork implements StockUnitOfWork {
                 ...(row.reservedDelta !== undefined ? { reservedDelta: row.reservedDelta } : {}),
                 ...(row.outOnEventDelta !== undefined ? { outOnEventDelta: row.outOnEventDelta } : {}),
                 ...(row.eventId ? { eventId: row.eventId } : {}),
+                ...(row.eventName ? { eventName: row.eventName } : {}),
                 ...(row.tripId ? { tripId: row.tripId } : {}),
                 ...(row.outstandingBefore !== undefined
                   ? { outstandingBefore: row.outstandingBefore }
@@ -797,6 +826,24 @@ export class MongooseStockUnitOfWork implements StockUnitOfWork {
     return { balances, nextCursor: hasMore ? (rows[limit - 1]?._id.toHexString() ?? null) : null };
   }
 
+  async listRecoverableMissing(itemId: string, locationId: string, limit: number, after?: string): Promise<RecoverableStockPage> {
+    const item = new Types.ObjectId(itemId);
+    const location = new Types.ObjectId(locationId);
+    const rows = await StockReconciliationModel.find({
+      lines: { $elemMatch: { itemId: item, locationId: location, missingQuantity: { $gt: 0 } } },
+      ...(after ? { _id: { $lt: new Types.ObjectId(after) } } : {})
+    }).sort({ _id: -1 }).limit(limit + 1).select('_id eventId lines').lean<ReconciliationRow[]>().exec();
+    const page = rows.slice(0, limit);
+    const restored = await countRestoredByEvent(page.map((row) => row.eventId), item, location);
+    const sources = page.flatMap((row) => {
+      const line = row.lines.find((entry) => entry.itemId.equals(item) && entry.locationId.equals(location));
+      const eventId = row.eventId.toHexString();
+      const quantity = (line?.missingQuantity ?? 0) - (restored.get(eventId) ?? 0);
+      return quantity > 0 ? [{ eventId, quantity }] : [];
+    });
+    return { sources, nextCursor: rows.length > limit ? page.at(-1)?._id.toHexString() ?? null : null };
+  }
+
   async listMovements(
     locationId: string | undefined,
     itemId: string | undefined,
@@ -804,7 +851,7 @@ export class MongooseStockUnitOfWork implements StockUnitOfWork {
     after?: string
   ): Promise<StockMovementPage> {
     const filter = {
-      operation: { $in: ['ADJUSTMENT', 'RESERVE', 'RELEASE', 'LOAD', 'UNLOAD', 'RECONCILIATION', 'RETURN_RELEASE'] as const },
+      operation: { $in: ['ADJUSTMENT', 'RESERVE', 'RELEASE', 'LOAD', 'UNLOAD', 'RECONCILIATION', 'RETURN_RELEASE', 'RESTORE'] as const },
       ...(locationId ? { locationId: new Types.ObjectId(locationId) } : {}),
       ...(itemId ? { itemId: new Types.ObjectId(itemId) } : {}),
       ...(after ? { _id: { $gt: new Types.ObjectId(after) } } : {})

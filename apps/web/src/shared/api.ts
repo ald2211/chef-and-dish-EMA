@@ -95,10 +95,10 @@ export const stockBalancePageSchema = z.object({
 
 export const stockMovementPageSchema = z.object({
   data: z.array(z.object({
-    id: z.string(), operation: z.enum(['ADJUSTMENT', 'RESERVE', 'RELEASE', 'LOAD', 'UNLOAD', 'RECONCILIATION', 'RETURN_RELEASE']),
+    id: z.string(), operation: z.enum(['ADJUSTMENT', 'RESERVE', 'RELEASE', 'LOAD', 'UNLOAD', 'RECONCILIATION', 'RETURN_RELEASE', 'RESTORE']),
     idempotencyKey: z.string(), itemId: z.string(), locationId: z.string(), quantityDelta: z.number().int(),
     reason: z.string(), actorClerkUserId: z.string(), availableBefore: z.number().int(), availableAfter: z.number().int(),
-    reservedDelta: z.number().int().optional(), outOnEventDelta: z.number().int().optional(), eventId: z.string().optional(),
+    reservedDelta: z.number().int().optional(), outOnEventDelta: z.number().int().optional(), eventId: z.string().optional(), eventName: z.string().optional(),
     tripId: z.string().optional(), outstandingBefore: z.number().int().optional(), outstandingAfter: z.number().int().optional(),
     damagedDelta: z.number().int().optional(), missingDelta: z.number().int().optional(), createdAt: z.string()
   })),
