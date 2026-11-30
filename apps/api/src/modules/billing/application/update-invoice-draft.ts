@@ -10,6 +10,7 @@ export interface UpdateInvoiceDraftRequest {
   eventId: string | null;
   lines: InvoiceLineRequest[];
   taxRateBps: number;
+  invoiceDiscountMinor?: number;
   actorClerkUserId: string;
 }
 
@@ -29,6 +30,7 @@ export async function updateInvoiceDraft(
     ...(request.eventId ? { eventId: request.eventId } : {}),
     lines: request.lines,
     taxRateBps: request.taxRateBps,
+    invoiceDiscountMinor: request.invoiceDiscountMinor ?? current.discountMinor - current.lines.reduce((sum, line) => sum + line.discountMinor, 0),
     actorClerkUserId: request.actorClerkUserId
   }, customers, events, stock);
   return invoices.updateDraft(invoiceId, calculated, request.actorClerkUserId, current.updatedAt);

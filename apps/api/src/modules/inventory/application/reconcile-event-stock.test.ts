@@ -83,6 +83,7 @@ function makeUnitOfWork(outstanding: OutstandingStock[], reservations: Outstandi
     findReconciliationByEvent: async (requestedEventId) => reconciliation?.eventId === requestedEventId ? reconciliation : null,
     listOutstandingForEvent: async () => outstanding.map((line) => ({ ...line, remainingToReturnQuantity: line.quantity, reportedMissingQuantity: 0, reportedDamagedQuantity: 0, awaitingCloseQuantity: 0 })),
     listRecoverableMissing: async () => ({ sources: [], nextCursor: null }),
+    listLoadedItemsForEvent: async () => ({ items: [], nextCursor: null }),
     listReservationsForEvent: async () => ({ reservations: [], nextCursor: null }),
     listBalances: async () => ({ balances: [], nextCursor: null }),
     listMovements: async () => ({ movements: [], nextCursor: null }),

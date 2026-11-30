@@ -844,6 +844,19 @@ export class MongooseStockUnitOfWork implements StockUnitOfWork {
     return { sources, nextCursor: rows.length > limit ? page.at(-1)?._id.toHexString() ?? null : null };
   }
 
+  async listLoadedItemsForEvent(eventId: string, limit: number, after?: string) {
+    const rows = await StockMovementModel.aggregate<{ _id: Types.ObjectId; quantity: number }>([
+      { $match: { eventId: new Types.ObjectId(eventId), operation: 'LOAD', ...(after ? { itemId: { $gt: new Types.ObjectId(after) } } : {}) } },
+      // Load correction movements subtract the original quantity and add its replacement.
+      { $group: { _id: '$itemId', quantity: { $sum: { $ifNull: ['$outOnEventDelta', { $multiply: ['$quantityDelta', -1] }] } } } },
+      { $match: { quantity: { $gt: 0 } } },
+      { $sort: { _id: 1 } },
+      { $limit: limit + 1 }
+    ]).exec();
+    const items = rows.slice(0, limit).map((row) => ({ itemId: row._id.toHexString(), quantity: row.quantity }));
+    return { items, nextCursor: rows.length > limit ? items.at(-1)?.itemId ?? null : null };
+  }
+
   async listMovements(
     locationId: string | undefined,
     itemId: string | undefined,

@@ -153,6 +153,7 @@ stockMovementSchema.index({ locationId: 1, _id: 1 });
 stockMovementSchema.index({ locationId: 1, itemId: 1, _id: 1 });
 stockMovementSchema.index({ itemId: 1, _id: 1 });
 stockMovementSchema.index({ eventId: 1, _id: 1 });
+stockMovementSchema.index({ eventId: 1, itemId: 1 }, { partialFilterExpression: { operation: 'LOAD' } });
 stockMovementSchema.index({ eventId: 1, itemId: 1, locationId: 1, operation: 1 }, { partialFilterExpression: { operation: 'RESTORE' } });
 
 const stockTripSchema = new Schema<StockTripDocument>(

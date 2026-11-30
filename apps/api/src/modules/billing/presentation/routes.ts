@@ -25,10 +25,12 @@ const invoices = new MongooseInvoiceRepository();
 const stock = container.resolve<StockUnitOfWork>('stockUnitOfWork');
 const objectIdSchema = z.string().regex(/^[0-9a-fA-F]{24}$/).transform((id) => id.toLowerCase());
 const rateBps = z.number().int().safe().min(0).max(10000);
+const invoiceDiscountSchema = z.number().int().safe().nonnegative().optional();
 const invoiceRequestSchema = z.object({
   customerId: objectIdSchema,
   eventId: objectIdSchema.optional(),
   taxRateBps: rateBps,
+  invoiceDiscountMinor: invoiceDiscountSchema,
   lines: z.array(z.object({
     description: z.string().trim().min(1).max(240),
     quantity: z.number().int().safe().positive(),
@@ -51,6 +53,7 @@ const invoiceIdempotencyKeySchema = z.string().min(8).max(128).regex(/^[\x21-\x7
 const invoiceDraftUpdateSchema = z.object({
   eventId: z.union([objectIdSchema, z.null()]),
   taxRateBps: rateBps,
+  invoiceDiscountMinor: invoiceDiscountSchema,
   lines: invoiceRequestSchema.shape.lines
 }).strict();
 const paymentSchema = z.object({
@@ -101,6 +104,7 @@ billingRouter.post('/', async (request, response) => {
     customerId: input.customerId,
     ...(input.eventId ? { eventId: input.eventId } : {}),
     taxRateBps: input.taxRateBps,
+    ...(input.invoiceDiscountMinor !== undefined ? { invoiceDiscountMinor: input.invoiceDiscountMinor } : {}),
     lines: input.lines.map((line) => ({
       description: line.description,
       quantity: line.quantity,
@@ -130,6 +134,7 @@ billingRouter.patch('/:invoiceId', async (request, response) => {
   const invoice = await updateInvoiceDraft(invoiceId, {
     eventId: input.eventId,
     taxRateBps: input.taxRateBps,
+    ...(input.invoiceDiscountMinor !== undefined ? { invoiceDiscountMinor: input.invoiceDiscountMinor } : {}),
     lines: input.lines.map((line) => ({
       description: line.description,
       quantity: line.quantity,

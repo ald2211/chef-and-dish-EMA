@@ -146,7 +146,7 @@ export const openApiDocument = {
       '401': { description: 'Authentication is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
       '403': { description: 'Administrator access is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
       '404': { description: 'Customer or event not found', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
-      '422': { description: 'Invoice amount or confirmed shortage quantity is invalid', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+      '422': { description: 'Invoice amount or confirmed shortage quantity is invalid, or INVOICE_DISCOUNT_EXCEEDS_SUBTOTAL', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
       '503': { description: 'Authentication is not configured', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
       } }
     },
@@ -164,7 +164,7 @@ export const openApiDocument = {
       '403': { description: 'Administrator access is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
       '404': { description: 'Invoice, event, or customer not found', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
       '409': { description: 'Invoice is no longer a draft', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
-      '422': { description: 'Invoice amount or shortage quantity is invalid', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
+      '422': { description: 'Invoice amount or shortage quantity is invalid, or INVOICE_DISCOUNT_EXCEEDS_SUBTOTAL', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
     } } },
     '/invoices/{invoiceId}/issue': { post: { summary: 'Issue an invoice draft (admin only; idempotency required)', security: [{ bearerAuth: [] }], parameters: [
       { name: 'invoiceId', in: 'path', required: true, schema: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' } },
@@ -490,6 +490,27 @@ export const openApiDocument = {
       '404': { description: 'Event or supplied warehouse not found', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
       '503': { description: 'Authentication or WH-ARK is not configured', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
     } } },
+    '/inventory/events/{eventId}/loaded-items': {
+      get: { summary: 'List actual loaded quantities by item after load corrections (admin only)', security: [{ bearerAuth: [] }], parameters: [
+        { name: 'eventId', in: 'path', required: true, schema: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' } },
+        { name: 'limit', in: 'query', required: false, schema: { type: 'integer', minimum: 1, maximum: 100, default: 50 } },
+        { name: 'after', in: 'query', required: false, schema: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' } }
+      ], responses: {
+        '200': { description: 'Catalog names and loaded quantities, paginated by item ID', content: { 'application/json': { schema: {
+          type: 'object', required: ['data', 'pagination'], properties: {
+            data: { type: 'array', items: { type: 'object', required: ['itemId', 'name', 'quantity'], properties: {
+              itemId: { type: 'string' }, name: { type: 'string' }, quantity: { type: 'integer', minimum: 1 }
+            } } },
+            pagination: { type: 'object', required: ['nextCursor'], properties: { nextCursor: { type: ['string', 'null'] } } }
+          }
+        } } } },
+        '400': { description: 'Request validation failed', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+        '401': { description: 'Authentication is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+        '403': { description: 'Administrator access is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+        '404': { description: 'Event not found', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+        '503': { description: 'Authentication or the database is unavailable', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
+      } }
+    },
     '/inventory/events/{eventId}/reservations': {
       get: { summary: 'List the shared event load checklist for assigned drivers and admins', security: [{ bearerAuth: [] }], parameters: [
         { name: 'eventId', in: 'path', required: true, schema: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' } },
@@ -602,6 +623,7 @@ export const openApiDocument = {
           customerId: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' },
           eventId: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' },
           taxRateBps: { type: 'integer', minimum: 0, maximum: 10000 },
+          invoiceDiscountMinor: { $ref: '#/components/schemas/InvoiceDiscountAmount' },
           lines: { type: 'array', minItems: 1, maxItems: 100, items: {
             type: 'object', additionalProperties: false, required: ['description', 'quantity', 'unitRateMinor'],
             properties: {
@@ -617,7 +639,8 @@ export const openApiDocument = {
           } }
         }
       },
-      UpdateInvoiceDraftRequest: { type: 'object', additionalProperties: false, required: ['eventId', 'taxRateBps', 'lines'], properties: { eventId: { anyOf: [{ type: 'string', pattern: '^[0-9a-fA-F]{24}$' }, { type: 'null' }] }, taxRateBps: { type: 'integer', minimum: 0, maximum: 10000 }, lines: { type: 'array', minItems: 1, maxItems: 100, items: { $ref: '#/components/schemas/CreateInvoiceRequest/properties/lines/items' } } } },
+      InvoiceDiscountAmount: { type: 'integer', minimum: 0, maximum: Number.MAX_SAFE_INTEGER, description: 'Invoice-wide discount in paise, applied after any legacy line discounts and before tax. Defaults to zero on create. Omission on update keeps the existing invoice-wide discount.' },
+      UpdateInvoiceDraftRequest: { type: 'object', additionalProperties: false, required: ['eventId', 'taxRateBps', 'lines'], properties: { eventId: { anyOf: [{ type: 'string', pattern: '^[0-9a-fA-F]{24}$' }, { type: 'null' }] }, taxRateBps: { type: 'integer', minimum: 0, maximum: 10000 }, invoiceDiscountMinor: { $ref: '#/components/schemas/InvoiceDiscountAmount' }, lines: { type: 'array', minItems: 1, maxItems: 100, items: { $ref: '#/components/schemas/CreateInvoiceRequest/properties/lines/items' } } } },
       Invoice: {
         type: 'object',
         required: ['id', 'customerId', 'currency', 'status', 'lines', 'subtotalMinor', 'discountMinor', 'taxRateBps', 'taxMinor', 'totalMinor', 'paidMinor', 'creditedMinor', 'dueMinor', 'paymentStatus', 'createdByClerkUserId', 'createdAt'],
@@ -629,7 +652,7 @@ export const openApiDocument = {
             discountRateBps: { type: 'integer' }, lineSubtotalMinor: { type: 'integer' }, discountMinor: { type: 'integer' },
             shortageSource: { type: 'object', required: ['itemId', 'locationId'], properties: { itemId: { type: 'string' }, locationId: { type: 'string' } } }
           } } },
-          subtotalMinor: { type: 'integer', minimum: 0 }, discountMinor: { type: 'integer', minimum: 0 },
+          subtotalMinor: { type: 'integer', minimum: 0, description: 'Subtotal after legacy line discounts and before the invoice-wide discount.' }, discountMinor: { type: 'integer', minimum: 0, description: 'Combined discount across the invoice and any legacy line discounts.' },
           taxRateBps: { type: 'integer', minimum: 0, maximum: 10000 }, taxMinor: { type: 'integer', minimum: 0 },
           totalMinor: { type: 'integer', minimum: 0 }, paidMinor: { type: 'integer', minimum: 0 }, creditedMinor: { type: 'integer', minimum: 0 }, dueMinor: { type: 'integer', minimum: 0 },
           paymentStatus: { type: 'string', enum: ['NOT_PAYABLE', 'UNPAID', 'PARTIALLY_PAID', 'PAID', 'CREDITED'] },

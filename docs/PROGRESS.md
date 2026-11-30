@@ -382,3 +382,10 @@ Immediate next slice: continue Phase 20 with isolated API persistence and browse
 - A restoration moves units from Missing to Available and records the event name, reason, quantity, and admin in immutable stock history. The balance and movement commit together with idempotency protection. Reconciliations and invoices retain their original records.
 - OpenAPI covers the new restoration and source-list endpoints. Existing records require no migration. The stock models declare indexes for event recovery lookups.
 - Workspace lint, typecheck, unit tests, build, and OpenAPI validation passed. Two Chromium tests covered regular adjustments and mobile restoration with event history. An isolated MongoDB replica-set check verified source pagination, concurrent restores, idempotency, balances, and stored event names.
+
+## Invoice draft event items and total discount (2026-11-30)
+
+- Admins can load dispatched items into a draft for the selected event. Each item gets its catalog name and total loaded quantity across all drivers, including load corrections. Rates are entered manually, and confirmed shortage charges remain a separate option.
+- Drafts use a single INR discount before tax. The print and PDF totals show the combined discount. Editing an older draft carries its existing discount amount into the new field. Issued invoice records retain their stored amounts.
+- OpenAPI documents the loaded-item endpoint and invoice discount. Existing invoice records require no migration. The movement model declares an index for event load lookups.
+- Workspace lint, typecheck, tests, build, and OpenAPI validation passed. Chromium verified import, discount validation, save and reopen across responsive widths. An isolated MongoDB check verified load corrections, pagination, and discount persistence.

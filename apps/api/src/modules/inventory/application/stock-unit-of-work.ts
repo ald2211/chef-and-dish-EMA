@@ -72,6 +72,7 @@ export interface StockUnitOfWork {
   findReconciliationByEvent(eventId: string): Promise<StockReconciliation | null>;
   listOutstandingForEvent(eventId: string): Promise<OutstandingStockProgress[]>;
   listRecoverableMissing(itemId: string, locationId: string, limit: number, after?: string): Promise<RecoverableStockPage>;
+  listLoadedItemsForEvent(eventId: string, limit: number, after?: string): Promise<{ items: { itemId: string; quantity: number }[]; nextCursor: string | null }>;
   listReservationsForEvent(eventId: string, limit: number, after?: string): Promise<{ reservations: EventReservation[]; nextCursor: string | null }>;
   listBalances(locationId: string | undefined, limit: number, after?: string, itemId?: string): Promise<StockBalancePage>;
   listMovements(

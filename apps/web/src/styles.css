@@ -445,14 +445,21 @@ input::placeholder { color: #abb4ac; }
 .empty-reconciliation { margin-top: 14px; }
 .customer-form { grid-template-columns: repeat(2, minmax(0, 1fr)) auto; }
 .customer-form > button { justify-self: start; }
-.invoice-form { display: grid; gap: 18px; }
+.invoice-form { display: grid; min-width: 0; gap: 18px; margin: 0; padding: 0; border: 0; }
 .invoice-form-actions, .invoice-action-row { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
 .credit-note-form { display: grid; grid-template-columns: minmax(180px, 1fr) 1fr 1.5fr auto; align-items: end; gap: 10px; margin-top: 15px; padding: 13px; border: 1px solid #e7ece5; border-radius: 9px; background: #f9fbf8; }
 .credit-note-form h4 { margin: 0 0 4px; color: #435b48; font-size: 11px; }
 .credit-note-form .muted { margin: 0; font-size: 10px; }
-.invoice-lines-heading { display: flex; align-items: center; justify-content: space-between; margin-bottom: -8px; }
+.invoice-lines-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: -8px; }
 .invoice-lines-heading h3 { margin: 0; }
-.invoice-line { display: grid; grid-template-columns: minmax(180px, 2fr) 90px minmax(110px, 1fr) 100px auto; align-items: end; gap: 10px; padding: 12px; border: 1px solid #edf0ec; border-radius: 8px; background: #fcfdfb; }
+.invoice-line-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.invoice-line-actions .button { min-height: 44px; }
+.invoice-line { display: grid; grid-template-columns: minmax(0, 2fr) minmax(60px, 90px) minmax(90px, 1fr) auto; align-items: end; gap: 10px; padding: 12px; border: 1px solid #edf0ec; border-radius: 8px; background: #fcfdfb; }
+.invoice-line input[type="number"], .invoice-draft-totals input { text-align: right; font-variant-numeric: tabular-nums; }
+.invoice-draft-totals { display: grid; gap: 8px; width: min(100%, 330px); justify-self: end; padding-top: 12px; border-top: 1px solid #edf0ec; }
+.invoice-draft-totals p, .invoice-draft-totals label { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: center; gap: 8px; margin: 0; }
+.invoice-draft-totals strong { text-align: right; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.invoice-draft-totals input { min-width: 0; min-height: 44px; }
 .shortage-picker { display: grid; gap: 8px; border-top: 1px solid #edf0ec; padding-top: 15px; }
 .shortage-picker h3 { margin: 0 0 5px; }
 .shortage-picker p { margin-bottom: 0; }

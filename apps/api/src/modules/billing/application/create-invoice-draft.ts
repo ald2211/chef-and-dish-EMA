@@ -10,6 +10,7 @@ export interface CreateInvoiceRequest {
   eventId?: string;
   lines: InvoiceLineRequest[];
   taxRateBps: number;
+  invoiceDiscountMinor?: number;
   actorClerkUserId: string;
 }
 
@@ -28,9 +29,9 @@ function calculateRateAmount(amount: number, rateBps: number): number {
 
 export async function buildInvoiceDraft(
   request: CreateInvoiceRequest,
-  customers: CustomerRepository,
-  events: EventRepository,
-  stock: StockUnitOfWork
+  customers: Pick<CustomerRepository, 'find'>,
+  events: Pick<EventRepository, 'findAccessibleById'>,
+  stock: Pick<StockUnitOfWork, 'findReconciliationByEvent'>
 ): Promise<NewInvoice> {
   if (!(await customers.find(request.customerId))) {
     throw new AppError(404, 'CUSTOMER_NOT_FOUND', 'Customer not found.');
@@ -68,16 +69,21 @@ export async function buildInvoiceDraft(
     discountMinor = assertSafeAmount(discountMinor + discount);
     lines.push({ ...line, lineSubtotalMinor: net, discountMinor: discount });
   }
-  const taxMinor = calculateRateAmount(subtotalMinor, request.taxRateBps);
+  const invoiceDiscountMinor = assertSafeAmount(request.invoiceDiscountMinor ?? 0);
+  if (invoiceDiscountMinor > subtotalMinor) {
+    throw new AppError(422, 'INVOICE_DISCOUNT_EXCEEDS_SUBTOTAL', 'The total discount cannot exceed the invoice subtotal.');
+  }
+  const taxableMinor = subtotalMinor - invoiceDiscountMinor;
+  const taxMinor = calculateRateAmount(taxableMinor, request.taxRateBps);
   const invoice: NewInvoice = {
     customerId: request.customerId,
     ...(request.eventId ? { eventId: request.eventId } : {}),
     lines,
     subtotalMinor,
-    discountMinor,
+    discountMinor: assertSafeAmount(discountMinor + invoiceDiscountMinor),
     taxRateBps: request.taxRateBps,
     taxMinor,
-    totalMinor: assertSafeAmount(subtotalMinor + taxMinor),
+    totalMinor: assertSafeAmount(taxableMinor + taxMinor),
     createdByClerkUserId: request.actorClerkUserId
   };
   return invoice;

@@ -287,6 +287,19 @@ const eventReservationSchema = z.object({
   reason: z.string().trim().min(1).max(240)
 }).strict();
 
+inventoryRouter.get('/events/:eventId/loaded-items', async (request, response) => {
+  const actor = await authenticatedUser(request);
+  requireAdmin(actor);
+  const eventId = eventIdSchema.parse(request.params.eventId);
+  const query = listItemsQuery.parse(request.query);
+  await getEvent(eventId, actor.role, actor.clerkUserId, events);
+  const page = await stockUnitOfWork.listLoadedItemsForEvent(eventId, query.limit, query.after);
+  const catalog = await items.listByIds(page.items.map((row) => row.itemId));
+  const names = new Map(catalog.map((item) => [item.id, item.name]));
+  const data = page.items.map((row) => ({ ...row, name: names.get(row.itemId) ?? `Inventory item ${row.itemId}` }));
+  response.status(200).json({ data, pagination: { nextCursor: page.nextCursor } });
+});
+
 inventoryRouter.get('/events/:eventId/reservations', async (request, response) => {
   const actor = await authenticatedUser(request);
   const eventId = eventIdSchema.parse(request.params.eventId);

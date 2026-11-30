@@ -4,7 +4,7 @@ interface InvoiceDocument {
   customerName: string;
   customerDetails: string[];
   eventName: string;
-  lines: { description: string; quantity: string; rate: string; discount: string; amount: string }[];
+  lines: { description: string; quantity: string; rate: string; amount: string }[];
   totals: { label: string; amount: string; kind?: 'total' | 'due' }[];
 }
 
@@ -107,8 +107,7 @@ function renderPages(invoice: InvoiceDocument): Uint8Array<ArrayBuffer>[] {
     context.font = 'bold 10px Arial, sans-serif';
     text('Description', margin + 7, y + 7, 202);
     text('Qty', 291, y + 7, 38, 'right');
-    text('Rate', 372, y + 7, 74, 'right');
-    text('Discount', 453, y + 7, 74, 'right');
+    text('Rate', 453, y + 7, 120, 'right');
     text('Amount', right - 7, y + 7, 83, 'right');
     y += 24;
   }
@@ -146,8 +145,7 @@ function renderPages(invoice: InvoiceDocument): Uint8Array<ArrayBuffer>[] {
       context.font = '11px Arial, sans-serif';
       description.forEach((value, index) => text(value, margin + 7, y + 6 + index * 14, 202));
       text(line.quantity, 291, y + 6, 38, 'right');
-      text(line.rate, 372, y + 6, 74, 'right');
-      text(line.discount, 453, y + 6, 74, 'right');
+      text(line.rate, 453, y + 6, 120, 'right');
       text(line.amount, right - 7, y + 6, 83, 'right');
       y += height;
       rule(y);

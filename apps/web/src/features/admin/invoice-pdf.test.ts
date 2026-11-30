@@ -25,7 +25,7 @@ it('writes a PDF with linked pages, every invoice line, and the final amount due
     customerDetails: ['Bengaluru'],
     eventName: 'Wedding',
     lines: Array.from({ length: 100 }, (_, index) => ({
-      description: `Meal service ${index + 1}`, quantity: '2', rate: '₹50.00', discount: '₹0.00', amount: '₹100.00'
+      description: `Meal service ${index + 1}`, quantity: '2', rate: '₹50.00', amount: '₹100.00'
     })),
     totals: [
       { label: 'Paid', amount: '₹1,500.00' },

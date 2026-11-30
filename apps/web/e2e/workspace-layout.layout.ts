@@ -218,6 +218,66 @@ test('admin restores missing stock and sees the event name in item history', asy
   await assertNoPageOverflow(page);
 });
 
+test('admin loads event items into an invoice draft and enters one total discount', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mockWorkspace(page, 'ADMIN');
+  const customerId = '64b000000000000000000009';
+  const invoice = {
+    id: '64b000000000000000000008', customerId, eventId, currency: 'INR', status: 'DRAFT',
+    lines: [{ description: item.name, quantity: 100, unitRateMinor: 500, discountRateBps: 0, lineSubtotalMinor: 50000, discountMinor: 0 }],
+    subtotalMinor: 50000, discountMinor: 2500, taxRateBps: 1800, taxMinor: 8550, totalMinor: 56050,
+    paidMinor: 0, creditedMinor: 0, dueMinor: 0, paymentStatus: 'NOT_PAYABLE', createdAt: '2026-11-30T12:00:00Z'
+  };
+  let saved = false;
+  await page.route('**/customers?*', (route) => route.fulfill({ json: { data: [{ id: customerId, name: 'Riverside' }], pagination } }));
+  await page.route('**/invoices?*', (route) => route.fulfill({ json: { data: saved ? [invoice] : [], pagination } }));
+  await page.route('**/invoices', (route) => {
+    saved = true;
+    return route.fulfill({ status: 201, json: { data: invoice } });
+  });
+  await page.route('**/loaded-items?*', (route) => route.fulfill({ json: {
+    data: [{ itemId, name: item.name, quantity: 100 }], pagination
+  } }));
+
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Open navigation' }).click();
+  await page.getByRole('button', { name: 'Customers & billing' }).click();
+  const form = page.getByRole('group', { name: 'Invoice draft' });
+  await form.getByRole('combobox', { name: 'Customer', exact: true }).selectOption(customerId);
+  await form.getByRole('combobox', { name: 'Event (optional)', exact: true }).selectOption(eventId);
+  const load = form.getByRole('button', { name: 'Load event items' });
+  await load.click();
+  await expect(form.getByRole('textbox', { name: 'Description' })).toHaveValue(item.name);
+  await expect(form.getByRole('spinbutton', { name: 'Qty' })).toHaveValue('100');
+  await expect(form.getByRole('spinbutton', { name: 'Rate (INR)' })).toHaveValue('');
+  await expect(load).toBeDisabled();
+  await expect(form.getByLabel('Discount (%)', { exact: true })).toHaveCount(0);
+  await form.getByRole('spinbutton', { name: 'Rate (INR)' }).fill('5');
+  await form.getByRole('spinbutton', { name: 'Tax rate (%)' }).fill('18');
+  const discount = form.getByRole('textbox', { name: 'Total discount (INR)' });
+  const save = form.getByRole('button', { name: 'Save invoice draft' });
+  await discount.fill('501');
+  await save.click();
+  await expect(form.getByText('The total discount cannot exceed the invoice subtotal.')).toBeVisible();
+  await discount.fill('25');
+  await expect(form.getByText('₹560.50')).toBeVisible();
+  for (const width of widths) {
+    await page.setViewportSize({ width, height: 900 });
+    await assertNoPageOverflow(page);
+  }
+  const submission = page.waitForRequest('**/invoices');
+  await save.click();
+  expect((await submission).postDataJSON()).toEqual({
+    customerId, eventId, taxRateBps: 1800, invoiceDiscountMinor: 2500,
+    lines: [{ description: item.name, quantity: 100, unitRateMinor: 500 }]
+  });
+  await expect(form.getByText('Invoice draft saved.', { exact: false })).toBeVisible();
+  await page.getByRole('button', { name: 'Edit draft' }).click();
+  await expect(discount).toHaveValue('25.00');
+  await expect(form.getByRole('textbox', { name: 'Description' })).toHaveValue(item.name);
+  await expect(load).toBeDisabled();
+});
+
 test('admin allocates stock and releases unused quantities from event details', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await mockWorkspace(page, 'ADMIN');

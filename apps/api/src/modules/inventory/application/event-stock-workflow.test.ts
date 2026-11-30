@@ -164,6 +164,7 @@ function makeUnitOfWork(available = 10, reconciliation?: StockReconciliation) {
     findReconciliation: transaction.findReconciliation,
     findReconciliationByEvent: transaction.findReconciliationByEvent,
     listRecoverableMissing: async () => ({ sources: [], nextCursor: null }),
+    listLoadedItemsForEvent: async () => ({ items: [], nextCursor: null }),
     listOutstandingForEvent: async () => outstanding || awaitingCloseQuantity ? [{ itemId, locationId, quantity: outstanding, remainingToReturnQuantity: outstanding - reportedMissing - reportedDamaged, reportedMissingQuantity: reportedMissing, reportedDamagedQuantity: reportedDamaged, awaitingCloseQuantity }] : [],
     listReservationsForEvent: async () => ({ reservations: reservation + loadedQuantity > 0 ? [{ itemId, locationId, quantity: reservation, loadedQuantity }] : [], nextCursor: null }),
     listBalances: async () => ({ balances: [{ ...balance }], nextCursor: null }),
