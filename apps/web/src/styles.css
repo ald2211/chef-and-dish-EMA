@@ -443,8 +443,18 @@ input::placeholder { color: #abb4ac; }
 .reconciliation-row input { height: 35px; }
 .reconciliation-empty { margin: 10px 0; }
 .empty-reconciliation { margin-top: 14px; }
-.customer-form { grid-template-columns: repeat(2, minmax(0, 1fr)) auto; }
+.customer-form { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .customer-form > button { justify-self: start; }
+.customer-phone-field { position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: end; gap: 8px; min-width: 0; }
+.customer-country-code { display: grid; gap: 7px; color: #526057; font-size: 11px; font-weight: 600; }
+.customer-country-trigger { display: flex; min-height: 44px; align-items: center; justify-content: space-between; gap: 6px; padding: 0 9px; border: 1px solid #dde6dc; border-radius: 8px; background: #fff; color: #263f30; font: inherit; }
+.customer-phone-field input { width: 100%; min-width: 0; min-height: 44px; }
+.customer-country-popup { position: absolute; z-index: 4; inset: calc(100% + 5px) 0 auto; min-width: 0; padding: 9px; border: 1px solid #dde6dc; border-radius: 9px; background: #fff; box-shadow: 0 8px 20px rgba(20, 34, 24, .12); }
+.customer-country-popup ul { max-height: min(230px, 35vh); margin: 5px 0 0; padding: 0; overflow-y: auto; list-style: none; }
+.customer-country-popup li button { display: flex; width: 100%; min-height: 44px; align-items: center; justify-content: space-between; gap: 8px; padding: 6px; border: 0; border-radius: 5px; background: #fff; text-align: left; }
+.customer-country-popup li button:is(:hover, [aria-pressed="true"]) { background: #e3eee5; }
+.customer-country-popup li button span:first-child { overflow-wrap: anywhere; }
+.customer-country-popup li button span:last-child { white-space: nowrap; }
 .invoice-form { display: grid; min-width: 0; gap: 18px; margin: 0; padding: 0; border: 0; }
 .invoice-form-actions, .invoice-action-row { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
 .credit-note-form { display: grid; grid-template-columns: minmax(180px, 1fr) 1fr 1.5fr auto; align-items: end; gap: 10px; margin-top: 15px; padding: 13px; border: 1px solid #e7ece5; border-radius: 9px; background: #f9fbf8; }

@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { apiRequest, eventAuditResponseSchema, type EventSummary } from '../../shared/api.js';
 import { saveInvoicePdf, type InvoiceDocument } from './invoice-pdf.js';
 import { InvoiceWhatsAppShare } from './invoice-whatsapp-share.js';
+import { CustomerPhoneField, defaultCustomerPhoneCountry, normalizeCustomerPhone } from './customer-phone-field.js';
 
 function requireToken(token: string | null): string {
   if (!token) throw new Error('Your session expired. Please sign in again.');
@@ -114,6 +115,7 @@ export function AdminBilling({ events }: { events: EventSummary[] }) {
   const [customerName, setCustomerName] = useState('');
   const [billingEmail, setBillingEmail] = useState('');
   const [phone, setPhone] = useState('');
+  const [phoneCountry, setPhoneCountry] = useState(defaultCustomerPhoneCountry);
   const [billingAddress, setBillingAddress] = useState('');
   const [customerFeedback, setCustomerFeedback] = useState<string | null>(null);
   const [customerError, setCustomerError] = useState<string | null>(null);
@@ -193,7 +195,7 @@ export function AdminBilling({ events }: { events: EventSummary[] }) {
     mutationFn: async (body: z.infer<typeof customerSchema>) => apiRequest('/customers', requireToken(await getToken()), z.object({ data: z.object({ id: z.string(), name: z.string() }) }), { method: 'POST', body: JSON.stringify(body) }),
     onSuccess: async (result) => {
       setCustomerFeedback('Customer created.'); setCustomerError(null); setCustomerFormKey((value) => value + 1); setRecentCustomer(result.data);
-      setCustomerName(''); setBillingEmail(''); setPhone(''); setBillingAddress(''); setCustomerId(result.data.id);
+      setCustomerName(''); setBillingEmail(''); setPhone(''); setPhoneCountry(defaultCustomerPhoneCountry); setBillingAddress(''); setCustomerId(result.data.id);
       await queryClient.invalidateQueries({ queryKey: ['customers'] });
     }
   });
@@ -251,7 +253,12 @@ export function AdminBilling({ events }: { events: EventSummary[] }) {
 
   function submitCustomer(formEvent: FormEvent<HTMLFormElement>) {
     formEvent.preventDefault(); setCustomerError(null); setCustomerFeedback(null);
-    const parsed = customerSchema.safeParse({ name: customerName, ...(billingEmail.trim() ? { billingEmail } : {}), ...(phone.trim() ? { phone } : {}), ...(billingAddress.trim() ? { billingAddress } : {}) });
+    const internationalPhone = phone.trim() ? normalizeCustomerPhone(phone, phoneCountry) : undefined;
+    if (internationalPhone === null) {
+      setCustomerError('Enter a phone number that matches the selected country code.');
+      return;
+    }
+    const parsed = customerSchema.safeParse({ name: customerName, ...(billingEmail.trim() ? { billingEmail } : {}), ...(internationalPhone ? { phone: internationalPhone } : {}), ...(billingAddress.trim() ? { billingAddress } : {}) });
     if (!parsed.success) { setCustomerError(parsed.error.issues[0]?.message ?? 'Check customer details.'); return; }
     createCustomer.mutate(parsed.data);
   }
@@ -312,7 +319,7 @@ export function AdminBilling({ events }: { events: EventSummary[] }) {
       <form className="form-grid customer-form" onSubmit={submitCustomer} key={customerFormKey}>
         <label>Name<input value={customerName} onChange={(event) => setCustomerName(event.target.value)} maxLength={160} required /></label>
         <label>Billing email<input type="email" value={billingEmail} onChange={(event) => setBillingEmail(event.target.value)} maxLength={254} /></label>
-        <label>Phone<input value={phone} onChange={(event) => setPhone(event.target.value)} maxLength={40} /></label>
+        <CustomerPhoneField country={phoneCountry} phone={phone} onCountryChange={setPhoneCountry} onPhoneChange={setPhone} />
         <label>Billing address<input value={billingAddress} onChange={(event) => setBillingAddress(event.target.value)} maxLength={500} /></label>
         <button className="button" disabled={createCustomer.isPending}>{createCustomer.isPending ? 'Saving...' : 'Add customer'}</button>
       </form>

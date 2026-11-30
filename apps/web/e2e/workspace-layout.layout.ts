@@ -334,6 +334,51 @@ test('admin adds a named missing item to an invoice draft', async ({ page }) => 
   await expect(form.getByText('Invoice draft saved.', { exact: false })).toBeVisible();
 });
 
+test('admin searches country codes and saves a customer phone in international format', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mockWorkspace(page, 'ADMIN');
+  const customerId = '64b000000000000000000009';
+  await page.route('**/customers?*', (route) => route.fulfill({ json: { data: [], pagination } }));
+  await page.route('**/invoices?*', (route) => route.fulfill({ json: { data: [], pagination } }));
+  await page.route('**/customers', (route) => route.fulfill({ status: 201, json: { data: { id: customerId, name: 'Riverside' } } }));
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Open navigation' }).click();
+  await page.getByRole('button', { name: 'Customers & billing' }).click();
+
+  const defaultCode = page.getByRole('button', { name: 'Country code +91, India' });
+  await defaultCode.click();
+  const search = page.getByRole('searchbox', { name: 'Search countries or codes' });
+  await expect(search).toBeFocused();
+  await search.fill('no matching country');
+  await expect(page.getByText('No countries match your search.')).toBeVisible();
+  await search.press('Escape');
+  await expect(defaultCode).toBeFocused();
+
+  await defaultCode.click();
+  await search.fill('UK');
+  await expect(page.getByRole('button', { name: 'United Kingdom +44' })).toBeVisible();
+  await search.fill('+44');
+  for (const width of widths) {
+    await page.setViewportSize({ width, height: 900 });
+    await assertNoPageOverflow(page);
+  }
+  await page.getByRole('button', { name: 'United Kingdom +44' }).click();
+  const phone = page.getByRole('textbox', { name: 'Phone', exact: true });
+  await expect(phone).toBeFocused();
+  await expect(page.getByRole('button', { name: 'Country code +44, United Kingdom' })).toBeVisible();
+  await page.getByRole('textbox', { name: 'Name', exact: true }).fill('Riverside');
+  await phone.fill('+91 98765 43210');
+  const save = page.getByRole('button', { name: 'Add customer', exact: true });
+  await save.click();
+  await expect(page.getByText('Enter a phone number that matches the selected country code.')).toBeVisible();
+  await phone.fill('020 7946 0958');
+  const submission = page.waitForRequest('**/customers');
+  await save.click();
+  expect((await submission).postDataJSON()).toEqual({ name: 'Riverside', phone: '+442079460958' });
+  await expect(page.getByText('Customer created.')).toBeVisible();
+  await expect(defaultCode).toBeVisible();
+});
+
 test('admin shares an issued invoice through WhatsApp', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await mockWorkspace(page, 'ADMIN');

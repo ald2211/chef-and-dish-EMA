@@ -412,3 +412,9 @@ Immediate next slice: continue Phase 20 with isolated API persistence and browse
 - Issued invoices in Billing and event details offer Share on WhatsApp. The dialog uses the saved customer phone when available, displays the country code, and lets the admin confirm or edit the recipient number for that share.
 - The browser generates the invoice PDF locally. Admins can choose WhatsApp in a supported device share menu or open the customer’s chat and attach the downloaded PDF. The admin sends the message in WhatsApp. No API changes or migration are required.
 - Chromium verified the action appears after issue, phone validation, responsive layout, PDF download and chat link, and file handoff to a simulated device share menu.
+
+## Customer phone country codes (2026-12-01)
+
+- Add customer defaults to India (+91) and offers a searchable country calling code picker. Search supports country names, common abbreviations, and calling codes.
+- The optional phone field saves new numbers in international format using the pinned libphonenumber-js package. The existing WhatsApp action uses the saved number. No API schema or data migration is required.
+- Web lint, typecheck, and tests passed. Chromium verified search, keyboard focus, rejecting mismatched codes, saving international numbers, responsive layout, and the existing WhatsApp flow.
