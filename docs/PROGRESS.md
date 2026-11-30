@@ -418,3 +418,9 @@ Immediate next slice: continue Phase 20 with isolated API persistence and browse
 - Add customer defaults to India (+91) and offers a searchable country calling code picker. Search supports country names, common abbreviations, and calling codes.
 - The optional phone field saves new numbers in international format using the pinned libphonenumber-js package. The existing WhatsApp action uses the saved number. No API schema or data migration is required.
 - Web lint, typecheck, and tests passed. Chromium verified search, keyboard focus, rejecting mismatched codes, saving international numbers, responsive layout, and the existing WhatsApp flow.
+
+## Share event stock allocations (2026-12-01)
+
+- Event Details → Stock allocation offers Share on WhatsApp. The message starts with the event name in bold and its date in India time, followed by each item with its total allocated quantity. The admin chooses the recipient in WhatsApp.
+- The share option appears when the checklist contains items and all pages are loaded. No API changes or migration are required.
+- Chromium verified allocation and release updates, full checklist pagination, mobile layout, and the prefilled WhatsApp link using a test fixture.

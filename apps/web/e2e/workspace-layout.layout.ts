@@ -451,6 +451,9 @@ test('admin allocates stock and releases unused quantities from event details', 
   await page.getByRole('button', { name: 'Events', exact: true }).click();
   await page.getByRole('button', { name: 'Open event' }).click();
   await page.getByRole('button', { name: 'Stock allocation' }).click();
+  const share = page.getByRole('link', { name: 'Share on WhatsApp' });
+  await expect(page.getByText('No stock has been allocated to this event.', { exact: false })).toBeVisible();
+  await expect(share).toHaveCount(0);
   await page.getByRole('combobox', { name: 'Item', exact: true }).selectOption(itemId);
   await page.getByRole('spinbutton', { name: 'Quantity' }).fill('25');
   const allocation = page.waitForRequest((request) => request.url().includes('/reservations') && request.method() === 'POST');
@@ -462,12 +465,59 @@ test('admin allocates stock and releases unused quantities from event details', 
   await page.getByRole('spinbutton', { name: 'Quantity' }).fill('5');
   await page.getByRole('button', { name: 'Release stock', exact: true }).click();
   await expect(page.getByRole('list', { name: 'Allocated items' })).toContainText('0 loaded · 20 remaining');
+  await expect(share).toBeVisible();
+  const shareUrl = new URL((await share.getAttribute('href')) ?? '');
+  expect(shareUrl.origin).toBe('https://wa.me');
+  expect(shareUrl.searchParams.get('text')).toBe(
+    `*${event.name}*\n26 Nov 2026\n\n${item.name}: 20`
+  );
   await assertNoPageOverflow(page);
   await page.screenshot({ path: testInfo.outputPath('allocation.png'), fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 });
+  await expect(share).toBeVisible();
   await expect(page.getByRole('list', { name: 'Allocated items' })).toContainText('20 remaining');
   await assertNoPageOverflow(page);
   await page.screenshot({ path: testInfo.outputPath('allocation-mobile.png'), fullPage: true });
+});
+
+test('WhatsApp stock allocation sharing formats quantities from every checklist page', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mockWorkspace(page, 'ADMIN');
+  await page.route('**/events/manage?*', (route) => route.fulfill({ json: {
+    data: [{ ...event, startsAt: '2026-11-26T20:00:00Z' }], pagination
+  } }));
+  await page.route('**/reservations?*', (route) => {
+    const next = new URL(route.request().url()).searchParams.has('after');
+    return route.fulfill({ json: next ? {
+      data: [{ itemId: secondItemId, locationId, quantity: 0, loadedQuantity: 4, item: secondItem }], pagination
+    } : {
+      data: [{ itemId, locationId, quantity: 25, loadedQuantity: 25, item }], pagination: { nextCursor: itemId }
+    } });
+  });
+  await page.context().route('https://wa.me/**', (route) => route.fulfill({ body: 'WhatsApp checklist test fixture' }));
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Open navigation' }).click();
+  await page.getByRole('button', { name: 'Events', exact: true }).click();
+  await page.getByRole('button', { name: 'Open event' }).click();
+  await page.getByRole('button', { name: 'Stock allocation' }).click();
+  const share = page.getByRole('link', { name: 'Share on WhatsApp' });
+  await expect(page.getByRole('list', { name: 'Allocated items' })).toContainText('25 loaded · 25 remaining');
+  await expect(share).toHaveCount(0);
+  await page.getByRole('button', { name: 'Show more allocations' }).click();
+  await expect(share).toBeVisible();
+  const [popup] = await Promise.all([page.waitForEvent('popup'), share.click()]);
+  await expect(popup.getByText('WhatsApp checklist test fixture')).toBeVisible();
+  const url = new URL(popup.url());
+  expect(url.origin + url.pathname).toBe('https://wa.me/');
+  expect(url.searchParams.get('text')).toBe([
+    `*${event.name}*`,
+    '27 Nov 2026',
+    '',
+    `${item.name}: 50`,
+    `${secondItem.name}: 4`
+  ].join('\n'));
+  await popup.close();
+  await assertNoPageOverflow(page);
 });
 
 test('driver records partial and completed checklist loads and reports missing items', async ({ page }) => {

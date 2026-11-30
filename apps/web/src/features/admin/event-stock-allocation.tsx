@@ -9,8 +9,9 @@ const responseSchema = z.object({ data: z.object({ id: z.string() }) });
 const stockPageSchema = itemPageSchema.extend({
   data: z.array(itemPageSchema.shape.data.element.extend({ available: z.number().int().nonnegative() }))
 });
+const eventDateFormat = new Intl.DateTimeFormat('en-IN', { dateStyle: 'medium', timeZone: 'Asia/Kolkata' });
 
-export function AdminEventStockAllocation({ eventId, readOnly }: { eventId: string; readOnly: boolean }) {
+export function AdminEventStockAllocation({ eventId, eventName, eventStartsAt, readOnly }: { eventId: string; eventName: string; eventStartsAt: string; readOnly: boolean }) {
   const { getToken } = useAuth();
   const client = useQueryClient();
   const allocations = useEventAllocations(eventId, readOnly ? false : 15_000);
@@ -85,8 +86,21 @@ export function AdminEventStockAllocation({ eventId, readOnly }: { eventId: stri
     save.mutate({ amount, requestedItem: itemId, requestedAction: action, key: requestKey });
   }
 
+  const canShare = rows.length > 0 && allocations.isSuccess && !allocations.hasNextPage && !save.isPending;
+  const shareUrl = canShare ? `https://wa.me/?${new URLSearchParams({
+    text: [
+      `*${eventName}*`,
+      eventDateFormat.format(new Date(eventStartsAt)),
+      '',
+      ...rows.map((row) => `${row.item?.name ?? 'Inventory item'}: ${row.loadedQuantity + row.quantity}`)
+    ].join('\n')
+  })}` : null;
+
   return <section className="panel">
-    <div className="panel-heading"><div><h2>Stock allocation</h2><p className="muted">Assigned drivers share this checklist. Saved loads update the remaining quantities for everyone.</p></div></div>
+    <div className="panel-heading event-allocation-heading">
+      <div><h2>Stock allocation</h2><p className="muted">Assigned drivers share this checklist. Saved loads update the remaining quantities for everyone.</p></div>
+      {shareUrl && <a className="button button-secondary event-allocation-share" href={shareUrl} target="_blank" rel="noopener noreferrer">Share on WhatsApp</a>}
+    </div>
     {!readOnly && <form className="stock-update-form" onSubmit={submit}>
       <label>Action<select disabled={save.isPending} value={action} onChange={(event) => changeForm(() => {
         setAction(event.target.value === 'RELEASE' ? 'RELEASE' : 'RESERVE');
@@ -113,6 +127,9 @@ export function AdminEventStockAllocation({ eventId, readOnly }: { eventId: stri
         <strong>{row.item?.name ?? row.itemId}</strong>
         <span>{row.loadedQuantity} loaded · {row.quantity} remaining</span>
       </li>)}</ul>}
-    {allocations.hasNextPage && <button className="text-button" type="button" disabled={allocations.isFetchingNextPage} onClick={() => void allocations.fetchNextPage()}>Show more allocations</button>}
+    {allocations.hasNextPage && <div>
+      <button className="text-button" type="button" disabled={allocations.isFetching} onClick={() => void allocations.fetchNextPage()}>Show more allocations</button>
+      {!allocations.isError && <p className="muted">Show all allocations to share the full list on WhatsApp.</p>}
+    </div>}
   </section>;
 }
