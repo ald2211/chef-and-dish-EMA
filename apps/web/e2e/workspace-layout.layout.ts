@@ -334,6 +334,71 @@ test('admin adds a named missing item to an invoice draft', async ({ page }) => 
   await expect(form.getByText('Invoice draft saved.', { exact: false })).toBeVisible();
 });
 
+test('admin shares an issued invoice through WhatsApp', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mockWorkspace(page, 'ADMIN');
+  const customerId = '64b000000000000000000009';
+  const invoice = {
+    id: '64b000000000000000000008', customerId, currency: 'INR', status: 'ISSUED', invoiceNumber: 'INV-2026-001',
+    lines: [{ description: item.name, quantity: 100, lineSubtotalMinor: 50000, discountMinor: 0 }],
+    subtotalMinor: 50000, discountMinor: 0, taxRateBps: 0, taxMinor: 0, totalMinor: 50000,
+    paidMinor: 0, creditedMinor: 0, dueMinor: 50000, paymentStatus: 'UNPAID', createdAt: event.startsAt, issuedAt: event.startsAt
+  };
+  let issued = false;
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'canShare', { value: ({ files }: ShareData) => files?.[0]?.type === 'application/pdf' });
+    Object.defineProperty(navigator, 'share', { value: async ({ files }: ShareData) => {
+      const file = files?.[0];
+      if (!file || !await file.slice(0, 8).text().then((header) => header.startsWith('%PDF'))) throw new Error('Expected an invoice PDF');
+      document.documentElement.dataset.sharedInvoice = file.name;
+    } });
+  });
+  await page.route('**/customers?*', (route) => route.fulfill({ json: { data: [{ id: customerId, name: 'Riverside', phone: '98765 43210' }], pagination } }));
+  await page.route('**/invoices?*', (route) => route.fulfill({ json: { data: [issued ? invoice : {
+    ...invoice, status: 'DRAFT', paymentStatus: 'NOT_PAYABLE'
+  }], pagination } }));
+  await page.route('**/invoices/*/issue', (route) => {
+    issued = true;
+    return route.fulfill({ status: 201, json: { data: invoice } });
+  });
+  await page.route('**/invoices/*/payments?*', (route) => route.fulfill({ json: { data: [], pagination } }));
+  await page.route('**/invoices/*/credit-notes?*', (route) => route.fulfill({ json: { data: [], pagination } }));
+  await page.context().route('https://wa.me/**', (route) => route.fulfill({ body: 'WhatsApp test fixture' }));
+
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Open navigation' }).click();
+  await page.getByRole('button', { name: 'Customers & billing' }).click();
+  const share = page.getByRole('button', { name: 'Share on WhatsApp' });
+  await expect(share).toHaveCount(0);
+  await page.getByRole('button', { name: 'Issue invoice' }).click();
+  await share.click();
+  const dialog = page.getByRole('dialog', { name: 'Share invoice on WhatsApp' });
+  const number = dialog.getByRole('textbox', { name: 'Customer WhatsApp number' });
+  await expect(number).toHaveValue('+919876543210');
+  await number.fill('123');
+  await expect(dialog.getByRole('button', { name: 'Open WhatsApp and download PDF' })).toBeDisabled();
+  await number.fill('+91 (98765) 43210');
+  const chat = dialog.getByRole('link', { name: 'Open WhatsApp and download PDF' });
+  const url = new URL((await chat.getAttribute('href')) ?? '');
+  expect(url.origin + url.pathname).toBe('https://wa.me/919876543210');
+  expect(url.searchParams.get('text')).toContain(invoice.invoiceNumber);
+  for (const width of widths) {
+    await page.setViewportSize({ width, height: 900 });
+    await assertNoPageOverflow(page);
+    await expect(chat).toBeInViewport();
+  }
+  const [download, popup] = await Promise.all([
+    page.waitForEvent('download'), page.waitForEvent('popup'), chat.click()
+  ]);
+  expect(download.suggestedFilename()).toBe('INV-2026-001.pdf');
+  await expect(popup.getByText('WhatsApp test fixture')).toBeVisible();
+  await popup.close();
+
+  await dialog.getByRole('button', { name: 'Share PDF', exact: true }).click();
+  await expect(page.locator('html')).toHaveAttribute('data-shared-invoice', 'INV-2026-001.pdf');
+  await expect(dialog).toHaveCount(0);
+});
+
 test('admin allocates stock and releases unused quantities from event details', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await mockWorkspace(page, 'ADMIN');

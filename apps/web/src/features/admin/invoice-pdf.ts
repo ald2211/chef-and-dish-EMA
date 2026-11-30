@@ -213,11 +213,15 @@ export function createInvoicePdf(invoice: InvoiceDocument): Blob {
   return new Blob(chunks, { type: 'application/pdf' });
 }
 
+export function invoicePdfFileName(fileName: string): string {
+  return `${fileName.replace(/[^a-zA-Z0-9_-]/g, '-')}.pdf`;
+}
+
 export function saveInvoicePdf(invoice: InvoiceDocument, fileName: string) {
   const url = URL.createObjectURL(createInvoicePdf(invoice));
   const download = document.createElement('a');
   download.href = url;
-  download.download = `${fileName.replace(/[^a-zA-Z0-9_-]/g, '-')}.pdf`;
+  download.download = invoicePdfFileName(fileName);
   document.body.append(download);
   try {
     download.click();

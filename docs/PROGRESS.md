@@ -406,3 +406,9 @@ Immediate next slice: continue Phase 20 with isolated API persistence and browse
 - The draft totals offer Amount (₹) and Percentage (%) modes. Percentage discounts apply to the subtotal before tax, round to the nearest paise, and display the calculated amount in the preview.
 - Drafts reopen in their saved mode. Existing fixed discounts retain their amounts. OpenAPI documents the two mutually exclusive inputs. No migration is required.
 - Workspace lint, typecheck, tests, and OpenAPI validation passed. Chromium verified switching modes, validation, and reopening a percentage draft on responsive layouts. An isolated MongoDB check verified rate persistence, recalculation, and switching to a fixed amount.
+
+## Share issued invoices on WhatsApp (2026-12-01)
+
+- Issued invoices in Billing and event details offer Share on WhatsApp. The dialog uses the saved customer phone when available, displays the country code, and lets the admin confirm or edit the recipient number for that share.
+- The browser generates the invoice PDF locally. Admins can choose WhatsApp in a supported device share menu or open the customer’s chat and attach the downloaded PDF. The admin sends the message in WhatsApp. No API changes or migration are required.
+- Chromium verified the action appears after issue, phone validation, responsive layout, PDF download and chat link, and file handoff to a simulated device share menu.

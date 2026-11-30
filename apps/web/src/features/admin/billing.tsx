@@ -5,6 +5,7 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tansta
 import { z } from 'zod';
 import { apiRequest, eventAuditResponseSchema, type EventSummary } from '../../shared/api.js';
 import { saveInvoicePdf, type InvoiceDocument } from './invoice-pdf.js';
+import { InvoiceWhatsAppShare } from './invoice-whatsapp-share.js';
 
 function requireToken(token: string | null): string {
   if (!token) throw new Error('Your session expired. Please sign in again.');
@@ -437,6 +438,7 @@ function InvoiceCard({ invoice, customerName, customerDetails, eventName, onEdit
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [printDocument, setPrintDocument] = useState<InvoiceDocument | null>(null);
   const [pdfError, setPdfError] = useState<string | null>(null);
+  const [whatsAppOpen, setWhatsAppOpen] = useState(false);
 
   useEffect(() => {
     if (!printDocument) return;
@@ -517,6 +519,12 @@ function InvoiceCard({ invoice, customerName, customerDetails, eventName, onEdit
   const documentActions = <div className="invoice-card-tools">
     <button className="button button-secondary button-small" type="button" onClick={() => setPrintDocument(prepareDocument())}>Print</button>
     <button className="button button-secondary button-small" type="button" onClick={savePdf}>Save to PDF</button>
+    <button className="button button-secondary button-small" type="button" aria-haspopup="dialog" onClick={() => {
+      setPdfError(null);
+      if (!customerDetails) { setPdfError('Load the customer’s billing details before sharing this invoice.'); return; }
+      setWhatsAppOpen(true);
+    }}>Share on WhatsApp</button>
+    {whatsAppOpen && <InvoiceWhatsAppShare invoice={prepareDocument()} fileName={invoice.invoiceNumber ?? `invoice-${invoice.id}`} phone={customerDetails?.phone ?? ''} onClose={() => setWhatsAppOpen(false)} />}
     {pdfError && <p className="error-message" role="alert">{pdfError}</p>}
   </div>;
   const printSheet = printDocument && createPortal(<InvoicePrintSheet document={printDocument} />, document.body);

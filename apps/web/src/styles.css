@@ -477,6 +477,12 @@ input::placeholder { color: #abb4ac; }
 .invoice-card { padding: 16px; border: 1px solid #e9eee8; border-radius: 10px; background: #fcfdfb; }
 .invoice-card-tools { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin: 0 0 8px; }
 .invoice-card-tools > .error-message { flex-basis: 100%; margin: 0; text-align: right; }
+.invoice-whatsapp-dialog { max-width: calc(100% - 24px); max-height: calc(100% - 24px); overflow-y: auto; }
+.invoice-whatsapp-dialog::backdrop { background: rgba(20, 34, 24, .52); }
+.invoice-whatsapp-dialog label { margin-top: 16px; }
+.invoice-whatsapp-dialog input, .invoice-whatsapp-dialog .button, .invoice-whatsapp-dialog .icon-button { min-height: 44px; }
+.invoice-whatsapp-dialog .icon-button { min-width: 44px; }
+.invoice-whatsapp-dialog a.button { display: inline-flex; align-items: center; text-decoration: none; }
 @media (pointer: coarse) { .invoice-card-tools > button { min-height: 44px; } }
 .event-invoice-card { display: grid; gap: 8px; }
 .invoice-card-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 15px; }
