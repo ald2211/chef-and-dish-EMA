@@ -11,6 +11,7 @@ export default async function startLayoutServer() {
     server: { host: '127.0.0.1', port: 5180, strictPort: true },
     define: {
       'import.meta.env.VITE_API_BASE_URL': JSON.stringify('/api/v1'),
+      'import.meta.env.VITE_PUBLIC_WORKSPACE_URL': JSON.stringify('https://workspace.example.com/'),
       'import.meta.env.VITE_CLERK_PUBLISHABLE_KEY': JSON.stringify('layout-test-only'),
       'import.meta.env.VITE_SENTRY_DSN': JSON.stringify('')
     },

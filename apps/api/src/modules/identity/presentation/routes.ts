@@ -11,7 +11,8 @@ import { MongooseUserRepository } from '../infrastructure/mongoose-user-reposito
 export const identityRouter = Router();
 
 const users = new MongooseUserRepository();
-const inviteDriverRequest = z.object({
+const invitationPaths = ['/users/invitations', '/drivers/invitations'];
+const inviteUserRequest = z.object({
   displayName: z.string().trim().min(1).max(160),
   emailAddress: z.string().trim().email().max(254)
 }).strict();
@@ -30,13 +31,15 @@ const changeUserAccessRequest = z.object({
 }).strict().refine((change) =>
   change.role !== undefined || change.verified !== undefined || change.active !== undefined || change.blocked !== undefined
 );
-const driverInvitationMetadataSchema = z.object({
-  chefAndDishDriver: z.object({
-    role: z.literal('DRIVER').optional(),
-    displayName: z.string().trim().min(1).max(160),
-    emailAddress: z.string().trim().email().max(254)
-  }).strict()
+const invitationMetadataSchema = z.object({
+  chefAndDishInvitation: inviteUserRequest.optional(),
+  chefAndDishDriver: inviteUserRequest.extend({ role: z.literal('DRIVER').optional() }).optional()
 }).passthrough();
+
+function invitationProfile(metadata: unknown) {
+  const parsed = invitationMetadataSchema.safeParse(metadata);
+  return parsed.data?.chefAndDishInvitation ?? parsed.data?.chefAndDishDriver;
+}
 
 type ClerkAccount = Awaited<ReturnType<typeof clerkClient.users.getUser>>;
 
@@ -168,7 +171,7 @@ identityRouter.patch('/users/:clerkUserId', async (request, response, next) => {
   } });
 });
 
-identityRouter.post('/drivers/invitations', async (request, response, next) => {
+identityRouter.post(invitationPaths, async (request, response, next) => {
   if (!env.clerkConfigured) {
     next(new AppError(503, 'AUTH_NOT_CONFIGURED', 'Authentication is not configured.'));
     return;
@@ -185,9 +188,9 @@ identityRouter.post('/drivers/invitations', async (request, response, next) => {
     return;
   }
 
-  const parsedBody = inviteDriverRequest.safeParse(request.body);
+  const parsedBody = inviteUserRequest.safeParse(request.body);
   if (!parsedBody.success) {
-    next(new AppError(400, 'VALIDATION_ERROR', 'Enter a driver name and valid email address.'));
+    next(new AppError(400, 'VALIDATION_ERROR', 'Enter a name and valid email address.'));
     return;
   }
   const emailAddress = parsedBody.data.emailAddress.toLowerCase();
@@ -205,12 +208,12 @@ identityRouter.post('/drivers/invitations', async (request, response, next) => {
     emailAddress,
     ignoreExisting: false,
     notify: true,
-    publicMetadata: { chefAndDishDriver: { displayName: parsedBody.data.displayName, emailAddress } }
+    publicMetadata: { chefAndDishInvitation: { displayName: parsedBody.data.displayName, emailAddress } }
   });
   response.status(201).json({ data: { id: invitation.id, emailAddress: invitation.emailAddress, status: invitation.status } });
 });
 
-identityRouter.get('/drivers/invitations', async (request, response, next) => {
+identityRouter.get(invitationPaths, async (request, response, next) => {
   if (!env.clerkConfigured) {
     next(new AppError(503, 'AUTH_NOT_CONFIGURED', 'Authentication is not configured.'));
     return;
@@ -228,19 +231,19 @@ identityRouter.get('/drivers/invitations', async (request, response, next) => {
 
   const result = await clerkClient.invitations.getInvitationList({ status: 'pending', limit: 100 });
   const invitations = result.data.flatMap((invitation) => {
-    const metadata = driverInvitationMetadataSchema.safeParse(invitation.publicMetadata);
-    if (!metadata.success) return [];
+    const profile = invitationProfile(invitation.publicMetadata);
+    if (!profile || invitation.status !== 'pending') return [];
     return [{
       id: invitation.id,
       emailAddress: invitation.emailAddress,
-      displayName: metadata.data.chefAndDishDriver.displayName,
+      displayName: profile.displayName,
       status: invitation.status
     }];
   });
   response.status(200).json({ data: invitations });
 });
 
-identityRouter.post('/drivers/invitations/:invitationId/revoke', async (request, response, next) => {
+identityRouter.post(invitationPaths.map((path) => `${path}/:invitationId/revoke`), async (request, response, next) => {
   if (!env.clerkConfigured) {
     next(new AppError(503, 'AUTH_NOT_CONFIGURED', 'Authentication is not configured.'));
     return;
@@ -262,9 +265,8 @@ identityRouter.post('/drivers/invitations/:invitationId/revoke', async (request,
   }
   const matches = await clerkClient.invitations.getInvitationList({ query: invitationId.data, limit: 20 });
   const invitation = matches.data.find((candidate) => candidate.id === invitationId.data);
-  const metadata = driverInvitationMetadataSchema.safeParse(invitation?.publicMetadata);
-  if (!invitation || !metadata.success || invitation.status !== 'pending') {
-    next(new AppError(404, 'DRIVER_INVITATION_NOT_FOUND', 'Pending driver invitation not found.'));
+  if (!invitation || invitation.status !== 'pending' || !invitationProfile(invitation.publicMetadata)) {
+    next(new AppError(404, 'DRIVER_INVITATION_NOT_FOUND', 'Pending invitation not found.'));
     return;
   }
   await clerkClient.invitations.revokeInvitation(invitation.id);

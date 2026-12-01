@@ -1,6 +1,30 @@
 const nullableUserRole = { type: ['string', 'null'], enum: ['ADMIN', 'DRIVER', null] };
 const legacyWarehouseId = { type: 'string', pattern: '^[0-9a-fA-F]{24}$', deprecated: true, description: 'Defaults to WH-ARK. If supplied, it must identify WH-ARK.' };
 
+const invitationOperations = { post: { summary: 'Invite a user by email (admin only)', description: 'The recipient must sign in and be verified by an administrator before they receive a workspace role.', security: [{ bearerAuth: [] }], requestBody: { required: true, content: { 'application/json': { schema: { $ref: '#/components/schemas/InviteUserRequest' } } } }, responses: {
+      '201': { description: 'Workspace invitation sent', content: { 'application/json': { schema: { $ref: '#/components/schemas/UserInvitationResponse' } } } },
+      '400': { description: 'Name or email is invalid', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+      '401': { description: 'Authentication is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+      '403': { description: 'Administrator access is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+      '409': { description: 'Email already has an account or pending invitation', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+      '503': { description: 'Authentication is not configured', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
+    } } , get: { summary: 'List pending workspace email invitations (admin only)', security: [{ bearerAuth: [] }], responses: {
+      '200': { description: 'Pending email invitations', content: { 'application/json': { schema: { $ref: '#/components/schemas/UserInvitationListResponse' } } } },
+      '401': { description: 'Authentication is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+      '403': { description: 'Administrator access is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+      '503': { description: 'Authentication is not configured', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
+    } } };
+const revokeInvitationOperations = { post: { summary: 'Revoke a pending email invitation (admin only)', security: [{ bearerAuth: [] }], parameters: [
+      { name: 'invitationId', in: 'path', required: true, schema: { type: 'string', pattern: '^inv_[A-Za-z0-9]+$' } }
+    ], responses: {
+      '204': { description: 'Invitation revoked' },
+      '400': { description: 'Invitation ID is invalid', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+      '401': { description: 'Authentication is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+      '403': { description: 'Administrator access is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+      '404': { description: 'Pending email invitation not found', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+      '503': { description: 'Authentication is not configured', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
+    } } };
+
 export const openApiDocument = {
   openapi: '3.1.0',
   info: { title: 'Chef & Dish API', version: '0.1.0', description: 'Protected event operations API for inventory, billing, and reporting. Data endpoints return 503 DATABASE_UNAVAILABLE while the database is unreachable.' },
@@ -47,29 +71,10 @@ export const openApiDocument = {
         '503': { description: 'Authentication is not configured', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
       } }
     },
-    '/drivers/invitations': { post: { summary: 'Invite a new driver by email (admin only)', security: [{ bearerAuth: [] }], requestBody: { required: true, content: { 'application/json': { schema: { $ref: '#/components/schemas/InviteDriverRequest' } } } }, responses: {
-      '201': { description: 'Driver invitation sent', content: { 'application/json': { schema: { $ref: '#/components/schemas/DriverInvitationResponse' } } } },
-      '400': { description: 'Driver name or email is invalid', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
-      '401': { description: 'Authentication is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
-      '403': { description: 'Administrator access is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
-      '409': { description: 'Email already has an account or pending invitation', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
-      '503': { description: 'Authentication is not configured', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
-    } } , get: { summary: 'List pending driver invitations (admin only)', security: [{ bearerAuth: [] }], responses: {
-      '200': { description: 'Pending driver invitations', content: { 'application/json': { schema: { $ref: '#/components/schemas/DriverInvitationListResponse' } } } },
-      '401': { description: 'Authentication is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
-      '403': { description: 'Administrator access is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
-      '503': { description: 'Authentication is not configured', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
-    } } },
-    '/drivers/invitations/{invitationId}/revoke': { post: { summary: 'Revoke a pending driver invitation (admin only)', security: [{ bearerAuth: [] }], parameters: [
-      { name: 'invitationId', in: 'path', required: true, schema: { type: 'string', pattern: '^inv_[A-Za-z0-9]+$' } }
-    ], responses: {
-      '204': { description: 'Invitation revoked' },
-      '400': { description: 'Invitation ID is invalid', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
-      '401': { description: 'Authentication is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
-      '403': { description: 'Administrator access is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
-      '404': { description: 'Pending driver invitation not found', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
-      '503': { description: 'Authentication is not configured', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
-    } } },
+    '/users/invitations': invitationOperations,
+    '/users/invitations/{invitationId}/revoke': revokeInvitationOperations,
+    '/drivers/invitations': { post: { ...invitationOperations.post, deprecated: true }, get: { ...invitationOperations.get, deprecated: true } },
+    '/drivers/invitations/{invitationId}/revoke': { post: { ...revokeInvitationOperations.post, deprecated: true } },
     '/events': {
       get: { summary: 'List events accessible to the authenticated user', security: [{ bearerAuth: [] }], responses: {
         '200': { description: 'Accessible events', content: { 'application/json': { schema: { type: 'object', required: ['data'], properties: { data: { type: 'array', items: { $ref: '#/components/schemas/Event' } } } } } } },
@@ -506,9 +511,9 @@ export const openApiDocument = {
     schemas: {
       IdentityResponse: { type: 'object', required: ['data'], properties: { data: { type: 'object', required: ['clerkUserId', 'role'], properties: { clerkUserId: { type: 'string' }, role: { type: 'string', enum: ['ADMIN', 'DRIVER'] } } } } },
       ProvisionDriverRequest: { type: 'object', additionalProperties: false, required: ['clerkUserId'], properties: { clerkUserId: { type: 'string', pattern: '^user_[A-Za-z0-9]+$' } } },
-      InviteDriverRequest: { type: 'object', additionalProperties: false, required: ['displayName', 'emailAddress'], properties: { displayName: { type: 'string', minLength: 1, maxLength: 160 }, emailAddress: { type: 'string', format: 'email', maxLength: 254 } } },
-      DriverInvitationResponse: { type: 'object', required: ['data'], properties: { data: { type: 'object', required: ['id', 'emailAddress', 'status'], properties: { id: { type: 'string' }, emailAddress: { type: 'string', format: 'email' }, status: { type: 'string', const: 'pending' } } } } },
-      DriverInvitationListResponse: { type: 'object', required: ['data'], properties: { data: { type: 'array', items: { type: 'object', required: ['id', 'emailAddress', 'displayName', 'status'], properties: { id: { type: 'string' }, emailAddress: { type: 'string', format: 'email' }, displayName: { type: 'string' }, status: { type: 'string', const: 'pending' } } } } } },
+      InviteUserRequest: { type: 'object', additionalProperties: false, required: ['displayName', 'emailAddress'], properties: { displayName: { type: 'string', minLength: 1, maxLength: 160 }, emailAddress: { type: 'string', format: 'email', maxLength: 254 } } },
+      UserInvitationResponse: { type: 'object', required: ['data'], properties: { data: { type: 'object', required: ['id', 'emailAddress', 'status'], properties: { id: { type: 'string' }, emailAddress: { type: 'string', format: 'email' }, status: { type: 'string', const: 'pending' } } } } },
+      UserInvitationListResponse: { type: 'object', required: ['data'], properties: { data: { type: 'array', items: { type: 'object', required: ['id', 'emailAddress', 'displayName', 'status'], properties: { id: { type: 'string' }, emailAddress: { type: 'string', format: 'email' }, displayName: { type: 'string' }, status: { type: 'string', const: 'pending' } } } } } },
       DriverAccount: { type: 'object', required: ['clerkUserId', 'displayName', 'emailAddress'], properties: { clerkUserId: { type: 'string' }, displayName: { type: 'string' }, emailAddress: { type: ['string', 'null'], format: 'email' } } },
       DriverAccountsResponse: { type: 'object', required: ['data'], properties: { data: { type: 'array', items: { $ref: '#/components/schemas/DriverAccount' } } } },
       UserAccess: { type: 'object', required: ['clerkUserId', 'role', 'verified', 'active', 'blocked'], properties: { clerkUserId: { type: 'string' }, role: nullableUserRole, verified: { type: 'boolean' }, active: { type: 'boolean' }, blocked: { type: 'boolean' } } },

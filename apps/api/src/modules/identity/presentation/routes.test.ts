@@ -9,6 +9,9 @@ const mocks = vi.hoisted(() => ({
   getAuth: vi.fn(),
   getUser: vi.fn(),
   getUserList: vi.fn(),
+  getInvitationList: vi.fn(),
+  createInvitation: vi.fn(),
+  revokeInvitation: vi.fn(),
   findById: vi.fn(),
   findByIds: vi.fn(),
   register: vi.fn(),
@@ -17,7 +20,14 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('@clerk/express', () => ({
   getAuth: mocks.getAuth,
-  clerkClient: { users: { getUser: mocks.getUser, getUserList: mocks.getUserList } }
+  clerkClient: {
+    users: { getUser: mocks.getUser, getUserList: mocks.getUserList },
+    invitations: {
+      getInvitationList: mocks.getInvitationList,
+      createInvitation: mocks.createInvitation,
+      revokeInvitation: mocks.revokeInvitation
+    }
+  }
 }));
 vi.mock('../../../shared/config/env.js', () => ({ env: { clerkConfigured: true, initialAdminClerkUserIds: new Set() } }));
 vi.mock('../infrastructure/mongoose-user-repository.js', () => ({
@@ -125,5 +135,55 @@ describe('sign-in and user management', () => {
     expect(response.status).toBe(403);
     expect(await response.json()).toMatchObject({ error: { code: 'ADMIN_REQUIRED' } });
     expect(mocks.getUserList).not.toHaveBeenCalled();
+  });
+});
+
+describe('workspace email invitations', () => {
+  const profile = { displayName: 'Taylor Shah', emailAddress: 'taylor@example.test' };
+  const legacy = { id: 'inv_legacy', emailAddress: profile.emailAddress, status: 'pending', publicMetadata: { chefAndDishDriver: { ...profile, role: 'DRIVER' } } };
+  const workspace = { ...legacy, id: 'inv_workspace', publicMetadata: { chefAndDishInvitation: profile } };
+  const send = (input: object) => fetch(baseUrl + '/users/invitations', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input)
+  });
+
+  it('creates a role-free invitation and asks Clerk to email it', async () => {
+    mocks.getUserList.mockResolvedValue({ data: [] });
+    mocks.getInvitationList.mockResolvedValue({ data: [] });
+    mocks.createInvitation.mockResolvedValue(workspace);
+
+    const response = await send({ ...profile, emailAddress: 'Taylor@example.test' });
+    expect(response.status).toBe(201);
+    expect(await response.json()).toEqual({ data: { id: workspace.id, emailAddress: profile.emailAddress, status: 'pending' } });
+    expect(mocks.createInvitation).toHaveBeenCalledWith({
+      emailAddress: profile.emailAddress, notify: true, ignoreExisting: false,
+      publicMetadata: { chefAndDishInvitation: profile }
+    });
+    expect(mocks.register).not.toHaveBeenCalled();
+  });
+
+  it('lists and revokes earlier driver invites from the new location', async () => {
+    mocks.getInvitationList.mockResolvedValue({ data: [workspace, legacy, { ...legacy, id: 'inv_other', publicMetadata: {} }] });
+    const response = await fetch(baseUrl + '/users/invitations');
+    expect(await response.json()).toEqual({ data: [workspace, legacy].map(({ id, emailAddress, status }) => ({
+      id, emailAddress, status, displayName: profile.displayName
+    })) });
+    const revoked = await fetch(baseUrl + '/users/invitations/inv_legacy/revoke', { method: 'POST' });
+    expect(revoked.status).toBe(204);
+    expect(mocks.revokeInvitation).toHaveBeenCalledWith('inv_legacy');
+  });
+
+  it('keeps the previous email invitation endpoint usable', async () => {
+    mocks.getInvitationList.mockResolvedValue({ data: [workspace] });
+    const response = await fetch(baseUrl + '/drivers/invitations');
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ data: [{ id: workspace.id }] });
+  });
+
+  it('rejects a client-specified role and denies invitation actions to drivers', async () => {
+    expect((await send({ ...profile, role: 'DRIVER' })).status).toBe(400);
+    mocks.getAuth.mockReturnValue({ userId: pending.clerkUserId });
+    mocks.findById.mockResolvedValue({ ...pending, role: 'DRIVER', verified: true });
+    expect((await send(profile)).status).toBe(403);
+    expect(mocks.createInvitation).not.toHaveBeenCalled();
   });
 });

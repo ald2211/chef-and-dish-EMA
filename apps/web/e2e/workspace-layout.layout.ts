@@ -866,6 +866,88 @@ for (const width of widths) {
   });
 }
 
+for (const width of widths) {
+  test(`User Management supports selectable email and WhatsApp invitations at ${width}px`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width, height: 880 });
+    if (width === 1440) await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await mockWorkspace(page, 'ADMIN');
+    const invitation = { id: 'inv_layout', displayName: 'Taylor Shah', emailAddress: 'taylor@example.test', status: 'pending' };
+    let pending = false;
+    let sends = 0;
+    let revocations = 0;
+    await page.route('**/api/v1/users/invitations', async (route) => {
+      if (route.request().method() === 'POST') {
+        expect(route.request().postDataJSON()).toEqual({ displayName: invitation.displayName, emailAddress: invitation.emailAddress });
+        sends += 1;
+        pending = true;
+        return route.fulfill({ status: 201, json: { data: invitation } });
+      }
+      return route.fulfill({ json: { data: pending ? [invitation] : [] } });
+    });
+    await page.route('**/api/v1/users/invitations/inv_layout/revoke', async (route) => {
+      expect(route.request().method()).toBe('POST');
+      revocations += 1;
+      pending = false;
+      await route.fulfill({ status: 204 });
+    });
+    await page.goto('/');
+    if (width < 1024) await page.getByRole('button', { name: 'Open navigation' }).click();
+    const navigation = page.getByRole('navigation', { name: 'Workspace navigation' });
+    await expect(navigation.getByRole('button', { name: 'Drivers', exact: true })).toHaveCount(0);
+    await navigation.getByRole('button', { name: 'User management', exact: true }).click();
+    await page.getByRole('tab', { name: 'Users', exact: true }).press('ArrowRight');
+    const inviteTab = page.getByRole('tab', { name: 'Invite users' });
+    const panel = page.getByRole('tabpanel', { name: 'Invite users' });
+    await expect(inviteTab).toBeFocused();
+    await expect(inviteTab).toHaveAttribute('aria-selected', 'true');
+    const emailOption = panel.getByRole('radio', { name: 'Email', exact: true });
+    await expect(emailOption).toBeChecked();
+    await expect(panel.locator('.invitation-toggle')).toHaveText('');
+    await expect(panel.locator('.invitation-toggle')).toHaveCSS('height', '32px');
+    await expect(panel.locator('.invitation-toggle-indicator')).toHaveCSS('transition-duration', width === 1440 ? '0.18s' : '0s');
+
+    await panel.getByLabel('Name', { exact: true }).fill(invitation.displayName);
+    await panel.getByLabel('Email address', { exact: true }).fill(invitation.emailAddress);
+    await panel.getByRole('button', { name: 'Send email invitation' }).click();
+    const pendingList = panel.getByRole('region', { name: 'Pending email invitations' });
+    await expect(pendingList.getByText(invitation.emailAddress)).toBeVisible();
+    expect(sends).toBe(1);
+    await pendingList.getByRole('button', { name: 'Revoke invitation for Taylor Shah' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Revoke email invitation?' });
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    expect(revocations).toBe(0);
+    await pendingList.getByRole('button', { name: 'Revoke invitation for Taylor Shah' }).click();
+    await dialog.getByRole('button', { name: 'Revoke invitation', exact: true }).click();
+    await expect(pendingList.getByText(invitation.emailAddress)).toHaveCount(0);
+    expect(revocations).toBe(1);
+    await assertNoPageOverflow(page);
+
+    await emailOption.press('ArrowRight');
+    await expect(panel.getByRole('radio', { name: 'WhatsApp' })).toBeChecked();
+    await expect(panel.getByLabel('Email address', { exact: true })).toHaveCount(0);
+    const mobile = panel.getByRole('textbox', { name: 'Mobile number' });
+    await mobile.fill('1234');
+    await expect(panel.getByRole('button', { name: 'Open WhatsApp' })).toBeDisabled();
+    await panel.getByRole('button', { name: /Country code/ }).click();
+    await panel.getByRole('searchbox', { name: 'Search countries or codes' }).fill('United Kingdom');
+    await panel.getByRole('button', { name: 'United Kingdom +44', exact: true }).click();
+    await mobile.fill('7700 900123');
+    await expect(panel.getByRole('textbox', { name: 'Workspace address' })).toHaveCount(0);
+    const chat = panel.getByRole('link', { name: 'Open WhatsApp' });
+    await expect(chat).toBeVisible();
+    const url = new URL((await chat.getAttribute('href')) ?? '');
+    expect(url.origin).toBe('https://wa.me');
+    expect(url.pathname).toBe('/447700900123');
+    expect(url.searchParams.get('text')?.split('\n')).toContain('https://workspace.example.com/');
+    expect(url.searchParams.get('text')).toContain('An administrator will verify your workspace access');
+    expect(sends).toBe(1);
+    await assertNoPageOverflow(page);
+    if (width === 390 || width === 1440) await page.screenshot({ path: testInfo.outputPath('user-invitations.png') });
+    await inviteTab.press('ArrowLeft');
+    await expect(page.getByRole('tabpanel', { name: 'Users', exact: true })).toBeVisible();
+  });
+}
+
 test('admin navigation animates in both directions when motion is enabled', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await page.setViewportSize({ width: 1440, height: 880 });
@@ -907,6 +989,7 @@ for (const width of [1024, 1440]) {
   test(`desktop sidebar stays in view and scrolls independently at ${width}px`, async ({ page }, testInfo) => {
     const height = 360;
     await page.setViewportSize({ width, height });
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
     await mockWorkspace(page, 'ADMIN');
     await page.goto('/');
     const sidebar = page.getByRole('complementary', { name: 'Admin sidebar' });
@@ -928,6 +1011,11 @@ for (const width of [1024, 1440]) {
     const sidebarWidth = (await sidebar.boundingBox())?.width ?? 0;
     await collapse.click();
     expect((await sidebar.boundingBox())?.width).toBeLessThan(sidebarWidth);
+    const copy = sidebar.getByRole('button', { name: 'Copy site URL' });
+    await expect(copy).toBeInViewport();
+    await copy.click();
+    await expect(sidebar.getByRole('status')).toHaveText('Link copied');
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('https://workspace.example.com/');
     await expect(nav.getByRole('button', { name: 'Operations overview' })).toHaveAttribute('aria-current', 'page');
     await nav.getByRole('button', { name: 'Events', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Events', exact: true })).toBeVisible();
@@ -943,6 +1031,7 @@ for (const width of [360, 390, 768]) {
     test.use({ viewport: { width, height: 360 }, isMobile: true, hasTouch: true });
 
     test('mobile navigation drawer opens and scrolls', async ({ page }, testInfo) => {
+      await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
       await mockWorkspace(page, 'ADMIN');
       await page.goto('/');
       await expect(page.getByRole('complementary', { name: 'Admin sidebar' })).toHaveCount(0);
@@ -956,6 +1045,11 @@ for (const width of [360, 390, 768]) {
       await page.mouse.wheel(0, 500);
       await expect.poll(() => nav.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
       await expect(nav.getByRole('button', { name: 'User management' })).toBeInViewport();
+      const copy = drawer.getByRole('button', { name: 'Copy site URL' });
+      await expect(copy).toBeInViewport();
+      await copy.tap();
+      await expect(drawer.getByRole('status')).toHaveText('Link copied');
+      await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('https://workspace.example.com/');
       await assertNoPageOverflow(page);
       if (width === 390) await page.screenshot({ path: testInfo.outputPath('mobile-drawer.png') });
 

@@ -24,6 +24,7 @@ Configure the Pages project with the repository root as its root directory so th
 - Build output directory: `apps/web/dist`
 - Required build variables: `VITE_CLERK_PUBLISHABLE_KEY` and `VITE_API_BASE_URL`, set to the production Clerk publishable key and `https://<api-host>/api/v1` respectively.
 - Optional build variable: `VITE_SENTRY_DSN` for frontend error reporting.
+- Set `VITE_PUBLIC_WORKSPACE_URL` to the public HTTPS web app address when sharing links from a local environment or using a canonical domain. The app uses this address for WhatsApp invitations and the sidebar copy action. If the variable is empty, a public HTTPS page uses its current origin. Vite loads this value at startup or build time. [Vite environment variables](https://vite.dev/guide/env-and-mode)
 - Use Node.js 24 and the repository's pinned pnpm version (`pnpm@10.27.0`).
 
 The static build includes `apps/web/public/_headers` for basic browser security headers. A Content Security Policy is intentionally not included yet: the exact Clerk Frontend API hostname and API origin are not known, and an incomplete policy can break authentication or API calls. Before launch, create a production CSP for the actual Clerk instance and API origin. Clerk's current requirements include Clerk's Frontend API and protection hosts in the relevant script, connect, and frame directives, Clerk's image host, workers, and inline styles. See [Clerk CSP guidance](https://clerk.com/docs/guides/secure/best-practices/csp-headers).

@@ -5,6 +5,7 @@ import { Ellipsis, RefreshCw, Search } from 'lucide-react';
 import { z } from 'zod';
 import { apiRequest } from '../../shared/api.js';
 import { EmptyState, ErrorState, LoadingState } from '../../shared/components/data-state.js';
+import { UserInvitations } from './user-invitations.js';
 
 function requireToken(token: string | null): string {
   if (!token) throw new Error('Your session expired. Please sign in again.');
@@ -61,6 +62,7 @@ function AccountBadge({ user }: { user: Account }) {
 export function AdminUserAccess() {
   const { getToken, userId } = useAuth();
   const queryClient = useQueryClient();
+  const [tab, setTab] = useState<'users' | 'invite'>('users');
   const [search, setSearch] = useState('');
   const [query, setQuery] = useState('');
   const [showAudit, setShowAudit] = useState(false);
@@ -119,63 +121,80 @@ export function AdminUserAccess() {
 
   return <div className="dashboard-grid account-page">
     <section className="section-heading account-page-heading">
-      <div><h1>User Management</h1><p className="muted">Verify sign-ins and manage workspace access.</p></div>
-      <button className="button button-secondary" type="button" disabled={usersQuery.isFetching} onClick={() => void usersQuery.refetch()}>
+      <div><h1>User Management</h1><p className="muted">Invite users, verify sign-ins, and manage workspace access.</p></div>
+      {tab === 'users' && <button className="button button-secondary" type="button" disabled={usersQuery.isFetching} onClick={() => void usersQuery.refetch()}>
         <RefreshCw size={15} aria-hidden="true" /> Refresh
-      </button>
+      </button>}
     </section>
-    {message && <p className="success-message" role="status">{message}</p>}
-    <section className="panel account-directory" aria-label="User directory">
-      <form className="account-toolbar" onSubmit={(event) => { event.preventDefault(); setQuery(search.trim()); }}>
-        <label className="account-search">
-          <span className="sr-only">Search users</span>
-          <Search size={16} aria-hidden="true" />
-          <input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search name or email" maxLength={100} />
-        </label>
-        <button className="button button-secondary" type="submit">Search</button>
-        {query && <button className="text-button" type="button" onClick={clearSearch}>Clear search</button>}
-      </form>
-      {usersQuery.isPending ? <LoadingState label="Loading user directory" />
-        : usersQuery.isError && !usersQuery.data ? <ErrorState title="Could not load users" message={usersQuery.error.message} onRetry={() => void usersQuery.refetch()} />
-        : users.length ? <>
-          <table className="account-table">
-            <caption className="sr-only">Application user accounts</caption>
-            <thead><tr><th scope="col">User</th><th scope="col">Role</th><th scope="col">Status</th><th scope="col">Last sign-in</th><th scope="col"><span className="sr-only">Actions</span></th></tr></thead>
-            <tbody>{users.map((user) => <tr key={user.clerkUserId}>
-              <th scope="row"><AccountName user={user} self={user.clerkUserId === userId} /></th>
-              <td>{roleLabel(user.role)}</td>
-              <td><AccountBadge user={user} /></td>
-              <td className="account-date">{user.lastSignedInAt ? dateTime.format(new Date(user.lastSignedInAt)) : 'Unavailable'}</td>
-              <td className="account-actions-cell"><AccountActions user={user} self={user.clerkUserId === userId} onSelect={(action) => select(user, action)} /></td>
-            </tr>)}</tbody>
-          </table>
-          <ul className="account-mobile-list" aria-label="Application user accounts">
-            {users.map((user) => <li key={user.clerkUserId}>
-              <AccountName user={user} self={user.clerkUserId === userId} />
-              <AccountActions user={user} self={user.clerkUserId === userId} onSelect={(action) => select(user, action)} />
-              <div className="account-mobile-meta"><span>{roleLabel(user.role)}</span><AccountBadge user={user} /></div>
-            </li>)}
-          </ul>
-        </> : <EmptyState title={usersQuery.hasNextPage ? 'No signed-in accounts on this page' : query ? 'No matching accounts' : 'No signed-in accounts yet'}
-          message={usersQuery.hasNextPage ? 'Load more users to continue.' : query ? 'Try another name or email address.' : 'Accounts appear after signing in.'} />}
-      {usersQuery.isFetchNextPageError && <p className="error-message" role="alert">{usersQuery.error.message}</p>}
-      {usersQuery.hasNextPage && <div className="account-page-footer"><button className="button button-secondary" type="button" disabled={usersQuery.isFetching} onClick={() => void usersQuery.fetchNextPage()}>
-        {usersQuery.isFetchingNextPage ? 'Loading…' : 'Load more users'}
-      </button></div>}
-    </section>
-    <details className="panel account-audit" onToggle={(event) => setShowAudit(event.currentTarget.open)}>
-      <summary>Recent access changes</summary>
-      {showAudit && (auditQuery.isPending ? <LoadingState label="Loading access history" />
-        : auditQuery.isError ? <ErrorState title="Could not load access history" message={auditQuery.error.message} onRetry={() => void auditQuery.refetch()} />
-        : auditQuery.data.data.length ? <ul className="account-audit-list">{auditQuery.data.data.map((entry) => {
-          const previous = accountStatus({ role: entry.previousRole, verified: entry.previousVerified, active: entry.previousActive, blocked: entry.previousBlocked });
-          const next = accountStatus({ role: entry.newRole, verified: entry.newVerified, active: entry.newActive, blocked: entry.newBlocked });
-          return <li key={entry.id}>
-            <div><strong>{names.get(entry.targetClerkUserId) ?? entry.targetClerkUserId}</strong><span>{roleLabel(entry.previousRole)} · {statusLabels[previous]} → {roleLabel(entry.newRole)} · {statusLabels[next]}</span><span>By {names.get(entry.actorClerkUserId) ?? entry.actorClerkUserId} · {dateTime.format(new Date(entry.createdAt))}</span></div>
-            <p>{entry.reason}</p>
-          </li>;
-        })}</ul> : <p className="muted">No access changes recorded yet.</p>)}
-    </details>
+    <div className="stock-subtabs" role="tablist" aria-label="User Management views" onKeyDown={(event) => {
+      if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+      event.preventDefault();
+      const next = event.key === 'Home' ? 'users' : event.key === 'End' || tab === 'users' ? 'invite' : 'users';
+      setTab(next);
+      event.currentTarget.querySelector<HTMLButtonElement>('#account-tab-' + next)?.focus();
+    }}>
+      <button type="button" role="tab" id="account-tab-users" aria-controls="account-view-users" aria-selected={tab === 'users'} tabIndex={tab === 'users' ? 0 : -1}
+        className={tab === 'users' ? 'stock-subtab active' : 'stock-subtab'} onClick={() => setTab('users')}>Users</button>
+      <button type="button" role="tab" id="account-tab-invite" aria-controls="account-view-invite" aria-selected={tab === 'invite'} tabIndex={tab === 'invite' ? 0 : -1}
+        className={tab === 'invite' ? 'stock-subtab active' : 'stock-subtab'} onClick={() => setTab('invite')}>Invite users</button>
+    </div>
+    <div className="dashboard-grid account-tab-panel" role="tabpanel" id="account-view-users" aria-labelledby="account-tab-users" hidden={tab !== 'users'}>
+      {message && <p className="success-message" role="status">{message}</p>}
+      <section className="panel account-directory" aria-label="User directory">
+        <form className="account-toolbar" onSubmit={(event) => { event.preventDefault(); setQuery(search.trim()); }}>
+          <label className="account-search">
+            <span className="sr-only">Search users</span>
+            <Search size={16} aria-hidden="true" />
+            <input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search name or email" maxLength={100} />
+          </label>
+          <button className="button button-secondary" type="submit">Search</button>
+          {query && <button className="text-button" type="button" onClick={clearSearch}>Clear search</button>}
+        </form>
+        {usersQuery.isPending ? <LoadingState label="Loading user directory" />
+          : usersQuery.isError && !usersQuery.data ? <ErrorState title="Could not load users" message={usersQuery.error.message} onRetry={() => void usersQuery.refetch()} />
+          : users.length ? <>
+            <table className="account-table">
+              <caption className="sr-only">Application user accounts</caption>
+              <thead><tr><th scope="col">User</th><th scope="col">Role</th><th scope="col">Status</th><th scope="col">Last sign-in</th><th scope="col"><span className="sr-only">Actions</span></th></tr></thead>
+              <tbody>{users.map((user) => <tr key={user.clerkUserId}>
+                <th scope="row"><AccountName user={user} self={user.clerkUserId === userId} /></th>
+                <td>{roleLabel(user.role)}</td>
+                <td><AccountBadge user={user} /></td>
+                <td className="account-date">{user.lastSignedInAt ? dateTime.format(new Date(user.lastSignedInAt)) : 'Unavailable'}</td>
+                <td className="account-actions-cell"><AccountActions user={user} self={user.clerkUserId === userId} onSelect={(action) => select(user, action)} /></td>
+              </tr>)}</tbody>
+            </table>
+            <ul className="account-mobile-list" aria-label="Application user accounts">
+              {users.map((user) => <li key={user.clerkUserId}>
+                <AccountName user={user} self={user.clerkUserId === userId} />
+                <AccountActions user={user} self={user.clerkUserId === userId} onSelect={(action) => select(user, action)} />
+                <div className="account-mobile-meta"><span>{roleLabel(user.role)}</span><AccountBadge user={user} /></div>
+              </li>)}
+            </ul>
+          </> : <EmptyState title={usersQuery.hasNextPage ? 'No signed-in accounts on this page' : query ? 'No matching accounts' : 'No signed-in accounts yet'}
+            message={usersQuery.hasNextPage ? 'Load more users to continue.' : query ? 'Try another name or email address.' : 'Accounts appear after signing in.'} />}
+        {usersQuery.isFetchNextPageError && <p className="error-message" role="alert">{usersQuery.error.message}</p>}
+        {usersQuery.hasNextPage && <div className="account-page-footer"><button className="button button-secondary" type="button" disabled={usersQuery.isFetching} onClick={() => void usersQuery.fetchNextPage()}>
+          {usersQuery.isFetchingNextPage ? 'Loading…' : 'Load more users'}
+        </button></div>}
+      </section>
+      <details className="panel account-audit" onToggle={(event) => setShowAudit(event.currentTarget.open)}>
+        <summary>Recent access changes</summary>
+        {showAudit && (auditQuery.isPending ? <LoadingState label="Loading access history" />
+          : auditQuery.isError ? <ErrorState title="Could not load access history" message={auditQuery.error.message} onRetry={() => void auditQuery.refetch()} />
+          : auditQuery.data.data.length ? <ul className="account-audit-list">{auditQuery.data.data.map((entry) => {
+            const previous = accountStatus({ role: entry.previousRole, verified: entry.previousVerified, active: entry.previousActive, blocked: entry.previousBlocked });
+            const next = accountStatus({ role: entry.newRole, verified: entry.newVerified, active: entry.newActive, blocked: entry.newBlocked });
+            return <li key={entry.id}>
+              <div><strong>{names.get(entry.targetClerkUserId) ?? entry.targetClerkUserId}</strong><span>{roleLabel(entry.previousRole)} · {statusLabels[previous]} → {roleLabel(entry.newRole)} · {statusLabels[next]}</span><span>By {names.get(entry.actorClerkUserId) ?? entry.actorClerkUserId} · {dateTime.format(new Date(entry.createdAt))}</span></div>
+              <p>{entry.reason}</p>
+            </li>;
+          })}</ul> : <p className="muted">No access changes recorded yet.</p>)}
+      </details>
+    </div>
+    <div className="dashboard-grid account-tab-panel" role="tabpanel" id="account-view-invite" aria-labelledby="account-tab-invite" hidden={tab !== 'invite'}>
+      <UserInvitations active={tab === 'invite'} />
+    </div>
     {selection && <AccountDialog
       key={selection.user.clerkUserId + selection.action}
       {...selection}

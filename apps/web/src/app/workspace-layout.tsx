@@ -1,16 +1,16 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
-  CalendarDays, ClipboardList, LayoutDashboard, Menu, Package,
-  PanelLeftClose, PanelLeftOpen, ReceiptText, ShieldCheck, Truck, X
+  CalendarDays, Check, ClipboardList, LayoutDashboard, Link2, Menu, Package,
+  PanelLeftClose, PanelLeftOpen, ReceiptText, ShieldCheck, X, type LucideIcon
 } from 'lucide-react';
 import type { AdminSection } from '../features/admin/dashboard.js';
+import { getPublicWorkspaceUrl } from '../shared/workspace-url.js';
 
-const navigation: { label: string; pages: { id: AdminSection; label: string; icon: typeof Truck }[] }[] = [
+const navigation: { label: string; pages: { id: AdminSection; label: string; icon: LucideIcon }[] }[] = [
   { label: 'Operations', pages: [
     { id: 'overview', label: 'Operations overview', icon: LayoutDashboard },
     { id: 'events', label: 'Events', icon: CalendarDays },
-    { id: 'stock-management', label: 'Stock management', icon: Package },
-    { id: 'drivers', label: 'Drivers', icon: Truck }
+    { id: 'stock-management', label: 'Stock management', icon: Package }
   ] },
   { label: 'Business', pages: [
     { id: 'billing', label: 'Customers & billing', icon: ReceiptText },
@@ -36,6 +36,42 @@ function AdminNavigation({ id, active, compact = false, onSelect }: { id?: strin
       ><Icon aria-hidden="true" size={19} strokeWidth={1.8} /><span className="workspace-nav-link-label">{label}</span></button>)}
     </div>)}
   </nav>;
+}
+
+const copyLabels = { idle: 'Copy site URL', copied: 'Link copied', failed: 'Couldn’t copy', unavailable: 'Link unavailable' };
+
+function CopyWorkspaceLink() {
+  const [status, setStatus] = useState<keyof typeof copyLabels>('idle');
+  const url = getPublicWorkspaceUrl(window.location.origin);
+  const Icon = status === 'copied' ? Check : Link2;
+
+  useEffect(() => {
+    if (status !== 'copied') return;
+    const timeout = window.setTimeout(() => setStatus('idle'), 2500);
+    return () => window.clearTimeout(timeout);
+  }, [status]);
+
+  async function copy() {
+    if (!url) {
+      setStatus('unavailable');
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(url);
+      setStatus('copied');
+    } catch {
+      setStatus('failed');
+    }
+  }
+
+  return <div className="workspace-copy">
+    <button type="button" className="workspace-copy-button" aria-label="Copy site URL" title={copyLabels[status]} onClick={() => void copy()}>
+      <Icon size={18} aria-hidden="true" />
+      <span className="workspace-copy-label">{copyLabels[status]}</span>
+    </button>
+    <span className="sr-only" role="status">{status !== 'idle' && copyLabels[status]}</span>
+    {status === 'failed' && url && <a className="workspace-copy-fallback" href={url} target="_blank" rel="noopener noreferrer">Open workspace link</a>}
+  </div>;
 }
 
 export function AdminLayout({ active, onSelect, account, children }: { active: AdminSection; onSelect: (section: AdminSection) => void; account: ReactNode; children: ReactNode }) {
@@ -86,6 +122,7 @@ export function AdminLayout({ active, onSelect, account, children }: { active: A
         >{compact ? <PanelLeftOpen aria-hidden="true" size={19} /> : <PanelLeftClose aria-hidden="true" size={19} />}</button>
       </div>
       <AdminNavigation id="admin-sidebar-nav" active={active} compact={compact} onSelect={onSelect} />
+      <CopyWorkspaceLink />
     </aside>
     <div className="main-column">
       <header className="topbar workspace-topbar">
@@ -117,6 +154,7 @@ export function AdminLayout({ active, onSelect, account, children }: { active: A
           <button ref={closeButtonRef} type="button" className="workspace-icon-button" aria-label="Close" onClick={() => void closeDrawer()}><X aria-hidden="true" size={20} /></button>
         </div>
         <AdminNavigation active={active} onSelect={(section) => { onSelect(section); void closeDrawer(); }} />
+        <CopyWorkspaceLink />
       </div>
     </dialog>
   </div>;

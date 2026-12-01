@@ -473,3 +473,24 @@ Immediate next slice: continue Phase 20 with isolated API persistence and browse
 - Unknown URLs show a branded 404 with a page title, heading focus, and a keyboard-accessible link back to the workspace. The page stays visible until the user follows the link or changes the address. [TanStack Router not-found handling](https://tanstack.com/router/latest/docs/guide/not-found-errors)
 - Direct links use the existing Cloudflare Pages SPA fallback. [Cloudflare Pages serving behavior](https://developers.cloudflare.com/pages/configuration/serving-pages/)
 - Web lint, typecheck, unit tests, and production build passed. Chromium verified direct links, reloads, and keyboard recovery without horizontal overflow at five viewport widths.
+
+## Workspace invitations in User Management (2026-12-01)
+
+- Removed the standalone admin Drivers page. User Management now has Users and Invite users tabs. The event assignment picker continues to use the active driver roster.
+- Email uses a Clerk invitation with no workspace role. Existing pending driver invitations remain visible and revocable, and the old invitation API paths remain as deprecated aliases. [Clerk invitations API](https://clerk.com/docs/reference/backend/invitations/create-invitation)
+- WhatsApp accepts a mobile number and country code and opens a draft containing the current workspace address. The admin sends the message in WhatsApp. Recipients sign in and go through the same verification and role assignment as other users.
+- OpenAPI documents the workspace invitation endpoints. No data migration is required.
+- Workspace lint, typecheck, tests, and OpenAPI validation passed. Chromium passed 26 targeted checks, including invitation channel selection, email revocation, WhatsApp draft validation at five widths, and the existing driver assignment and customer phone flows.
+
+## Invitation toggle and WhatsApp workspace link (2026-12-01)
+
+- Email is selected by default on the icon-only delivery toggle. The two radio options retain accessible names and keyboard controls. The selected indicator slides between options and respects reduced motion.
+- WhatsApp drafts place the workspace HTTPS URL on its own line.
+- Web lint, typecheck, tests, and production build passed. Chromium verified the icon toggle, keyboard selection, reduced motion, and the generated HTTPS link at five viewport widths.
+
+## Configured workspace URL and copy action (2026-12-01)
+
+- Set `VITE_PUBLIC_WORKSPACE_URL` in the web environment to share a canonical public HTTPS address. A public HTTPS origin is used when the setting is blank. The WhatsApp form no longer asks for a workspace address. No API changes or data migration are required.
+- The animated invitation toggle is 32px tall and defaults to email. The admin sidebar and mobile navigation drawer include Copy site URL with clipboard confirmation.
+- Web lint, typecheck and 12 unit tests passed. Chromium passed 11 checks covering invitation delivery, the configured WhatsApp link, and clipboard behavior in the collapsed sidebar and mobile drawer.
+- Set the deployment environment variable before rebuilding if the workspace uses a separate canonical domain.

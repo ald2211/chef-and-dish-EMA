@@ -3,7 +3,6 @@ import { useAuth } from '@clerk/react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiRequest, eventAuditResponseSchema, eventsResponseSchema, itemPageSchema, overviewResponseSchema } from '../../shared/api.js';
 import { AdminBilling } from './billing.js';
-import { AdminDrivers } from './drivers.js';
 import { AdminUserAccess } from './user-access.js';
 
 function requireToken(token: string | null): string {
@@ -20,7 +19,7 @@ function dateTime(value: string): string {
   return new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value));
 }
 
-export type AdminSection = 'overview' | 'events' | 'stock-management' | 'drivers' | 'user-access' | 'billing';
+export type AdminSection = 'overview' | 'events' | 'stock-management' | 'user-access' | 'billing';
 
 export function AdminDashboard({ section }: { section: AdminSection }) {
   const { getToken } = useAuth();
@@ -92,7 +91,6 @@ export function AdminDashboard({ section }: { section: AdminSection }) {
       </div>}
     </section>
     </>}
-    {section === 'drivers' && <AdminDrivers />}
     {section === 'user-access' && <AdminUserAccess />}
     {section === 'billing' && <AdminBilling events={events} />}
   </div>;

@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import parsePhoneNumber, { getCountries, getCountryCallingCode, type CountryCode } from 'libphonenumber-js/min';
 
-export const defaultCustomerPhoneCountry: CountryCode = 'IN';
+export const defaultPhoneCountry: CountryCode = 'IN';
 
 const regionNames = new Intl.DisplayNames(['en'], { type: 'region' });
 const aliases: Partial<Record<CountryCode, string>> = { GB: 'UK', US: 'USA', AE: 'UAE' };
@@ -15,16 +15,17 @@ const countries = getCountries().map((code) => {
   return { code, name, callingCode: getCountryCallingCode(code), search: searchText(`${name} ${code} ${aliases[code] ?? ''}`) };
 }).sort((first, second) => first.name.localeCompare(second.name, 'en'));
 
-export function normalizeCustomerPhone(value: string, country: CountryCode): string | null {
+export function normalizePhone(value: string, country: CountryCode): string | null {
   const phone = parsePhoneNumber(value.trim(), { defaultCountry: country, extract: false });
   return phone?.isPossible() && !phone.ext && phone.countryCallingCode === getCountryCallingCode(country) ? phone.number : null;
 }
 
-export function CustomerPhoneField({ country, phone, onCountryChange, onPhoneChange }: {
+export function PhoneField({ country, phone, onCountryChange, onPhoneChange, label = 'Phone' }: {
   country: CountryCode;
   phone: string;
   onCountryChange: (country: CountryCode) => void;
   onPhoneChange: (phone: string) => void;
+  label?: string;
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -66,7 +67,7 @@ export function CustomerPhoneField({ country, phone, onCountryChange, onPhoneCha
         <span>{prefix}</span><span aria-hidden="true">▾</span>
       </button>
     </div>
-    <label>Phone<input ref={phoneInput} type="tel" autoComplete="tel-national" value={phone} maxLength={40} onChange={(event) => onPhoneChange(event.target.value)} /></label>
+    <label>{label}<input ref={phoneInput} type="tel" autoComplete="tel-national" value={phone} maxLength={40} onChange={(event) => onPhoneChange(event.target.value)} /></label>
     {open && <div className="customer-country-popup" id={pickerId} role="group" aria-label="Choose a calling code">
       <label>Search countries or codes
         <input ref={search} type="search" value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={(event) => {
