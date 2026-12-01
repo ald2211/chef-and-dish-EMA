@@ -7,7 +7,7 @@ import { container } from '../../../container/register.js';
 import { env } from '../../../shared/config/env.js';
 import { AppError } from '../../../shared/errors/app-error.js';
 import { resolveIdentity } from '../../identity/application/resolve-identity.js';
-import type { IdentityUser } from '../../identity/domain/user.js';
+import type { AuthorizedIdentityUser } from '../../identity/domain/user.js';
 import { MongooseUserRepository } from '../../identity/infrastructure/mongoose-user-repository.js';
 import type { StockUnitOfWork } from '../../inventory/application/stock-unit-of-work.js';
 import { createInvoiceDraft } from '../application/create-invoice-draft.js';
@@ -90,14 +90,14 @@ const paymentListQuerySchema = z.object({
   balance: z.enum(['PENDING', 'SETTLED', 'DRAFT']).optional()
 }).strict();
 
-async function authenticatedUser(request: Request): Promise<IdentityUser> {
+async function authenticatedUser(request: Request): Promise<AuthorizedIdentityUser> {
   if (!env.clerkConfigured) throw new AppError(503, 'AUTH_NOT_CONFIGURED', 'Authentication is not configured.');
   const { userId } = getAuth(request);
   if (!userId) throw new AppError(401, 'UNAUTHENTICATED', 'Authentication is required.');
   return resolveIdentity(userId, env.initialAdminClerkUserIds, users);
 }
 
-function requireAdmin(user: IdentityUser): void {
+function requireAdmin(user: AuthorizedIdentityUser): void {
   if (user.role !== 'ADMIN') throw new AppError(403, 'ADMIN_REQUIRED', 'Administrator access is required.');
 }
 

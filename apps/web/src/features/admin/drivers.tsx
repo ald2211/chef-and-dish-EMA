@@ -11,7 +11,6 @@ function requireToken(token: string | null): string {
 
 const driverAccountSchema = z.object({ clerkUserId: z.string(), displayName: z.string(), emailAddress: z.string().nullable() });
 const driverListSchema = z.object({ data: z.array(driverAccountSchema) });
-const driverSearchSchema = driverListSchema;
 const invitationListSchema = z.object({ data: z.array(z.object({
   id: z.string(), emailAddress: z.string(), displayName: z.string(), status: z.literal('pending')
 })) });
@@ -22,7 +21,6 @@ export function AdminDrivers() {
   const queryClient = useQueryClient();
   const [inviteName, setInviteName] = useState('');
   const [inviteEmail, setInviteEmail] = useState('');
-  const [searchText, setSearchText] = useState('');
   const [message, setMessage] = useState('');
 
   const driversQuery = useQuery({
@@ -32,14 +30,6 @@ export function AdminDrivers() {
   const invitationsQuery = useQuery({
     queryKey: ['driver-invitations'],
     queryFn: async () => apiRequest('/drivers/invitations', requireToken(await getToken()), invitationListSchema)
-  });
-  const searchQuery = useQuery({
-    queryKey: ['driver-search', searchText.trim()],
-    enabled: searchText.trim().length >= 2,
-    queryFn: async () => {
-      const params = new URLSearchParams({ query: searchText.trim() });
-      return apiRequest(`/drivers/search?${params}`, requireToken(await getToken()), driverSearchSchema);
-    }
   });
 
   const inviteMutation = useMutation({
@@ -51,23 +41,8 @@ export function AdminDrivers() {
     onSuccess: async (result) => {
       setInviteName('');
       setInviteEmail('');
-      setMessage(`Invitation sent to ${result.data.emailAddress}. They become available after accepting and signing in.`);
+      setMessage(`Invitation sent to ${result.data.emailAddress}. After they sign in, verify them and assign the Driver role in User Management.`);
       await queryClient.invalidateQueries({ queryKey: ['driver-invitations'] });
-    }
-  });
-  const addExistingMutation = useMutation({
-    mutationFn: async (clerkUserId: string) => apiRequest(
-      '/drivers', requireToken(await getToken()),
-      z.object({ data: driverAccountSchema.extend({ role: z.literal('DRIVER') }) }),
-      { method: 'POST', body: JSON.stringify({ clerkUserId }) }
-    ),
-    onSuccess: async (result) => {
-      setSearchText('');
-      setMessage(`${result.data.displayName} added to the driver roster.`);
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ['drivers'] }),
-        queryClient.invalidateQueries({ queryKey: ['driver-search'] })
-      ]);
     }
   });
   const revokeMutation = useMutation({
@@ -101,7 +76,7 @@ export function AdminDrivers() {
     </section>
 
     <section className="panel">
-      <div className="panel-heading"><div><p className="eyebrow">NEW DRIVER</p><h2>Invite by email</h2><p className="muted">The driver creates their own Clerk sign-in from the invitation email.</p></div></div>
+      <div className="panel-heading"><div><p className="eyebrow">NEW DRIVER</p><h2>Invite by email</h2><p className="muted">After the recipient signs in, verify their account and assign the Driver role in User Management.</p></div></div>
       <form className="form-grid driver-invite-form" onSubmit={submitInvitation}>
         <label>Driver name<input value={inviteName} onChange={(event) => setInviteName(event.target.value)} maxLength={160} required placeholder="Driver name" /></label>
         <label>Email address<input type="email" value={inviteEmail} onChange={(event) => setInviteEmail(event.target.value)} maxLength={254} required placeholder="driver@example.com" /></label>
@@ -132,19 +107,5 @@ export function AdminDrivers() {
       </ul> : <p className="muted">No drivers are registered yet.</p>}
     </section>
 
-    <section className="panel">
-      <div className="panel-heading"><div><p className="eyebrow">EXISTING CLERK USER</p><h2>Add an existing account</h2><p className="muted">Use this for someone who already has a Clerk sign-in.</p></div></div>
-      <label className="driver-search-label">Search Clerk users<input type="search" value={searchText} onChange={(event) => setSearchText(event.target.value)} placeholder="Name or email address" autoComplete="off" /></label>
-      {searchText.trim().length > 0 && searchText.trim().length < 2 && <p className="muted">Type at least two characters to search.</p>}
-      {searchQuery.isFetching && <p className="muted">Searching accounts...</p>}
-      {searchQuery.isError && <p className="error-message">{searchQuery.error.message}</p>}
-      {searchQuery.data && (searchQuery.data.data.length ? <ul className="driver-search-results">
-        {searchQuery.data.data.map((candidate) => <li key={candidate.clerkUserId}>
-          <span><strong>{candidate.displayName}</strong>{candidate.emailAddress && <small>{candidate.emailAddress}</small>}</span>
-          <button className="button button-small" type="button" disabled={addExistingMutation.isPending} onClick={() => addExistingMutation.mutate(candidate.clerkUserId)}>{addExistingMutation.isPending ? 'Adding...' : 'Add to roster'}</button>
-        </li>)}
-      </ul> : <p className="muted">No eligible Clerk accounts found.</p>)}
-      {addExistingMutation.isError && <p className="error-message">{addExistingMutation.error.message}</p>}
-    </section>
   </div>;
 }

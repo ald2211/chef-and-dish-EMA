@@ -5,7 +5,7 @@ import { env } from '../../../shared/config/env.js';
 import { container } from '../../../container/register.js';
 import { AppError } from '../../../shared/errors/app-error.js';
 import { resolveIdentity } from '../../identity/application/resolve-identity.js';
-import type { IdentityUser } from '../../identity/domain/user.js';
+import type { AuthorizedIdentityUser } from '../../identity/domain/user.js';
 import { MongooseUserRepository } from '../../identity/infrastructure/mongoose-user-repository.js';
 import { createItem } from '../application/create-item.js';
 import { listItems } from '../application/list-items.js';
@@ -156,7 +156,7 @@ const restoreStockSchema = z.object({
 }).strict();
 const restorationSourcesQuery = listItemsQuery.extend({ itemId: restorationIdSchema });
 
-async function authenticatedUser(request: Request): Promise<IdentityUser> {
+async function authenticatedUser(request: Request): Promise<AuthorizedIdentityUser> {
   if (!env.clerkConfigured)
     throw new AppError(503, 'AUTH_NOT_CONFIGURED', 'Authentication is not configured.');
   const { userId } = getAuth(request);
@@ -164,7 +164,7 @@ async function authenticatedUser(request: Request): Promise<IdentityUser> {
   return resolveIdentity(userId, env.initialAdminClerkUserIds, users);
 }
 
-function requireAdmin(user: IdentityUser): void {
+function requireAdmin(user: AuthorizedIdentityUser): void {
   if (user.role !== 'ADMIN')
     throw new AppError(403, 'ADMIN_REQUIRED', 'Administrator access is required.');
 }

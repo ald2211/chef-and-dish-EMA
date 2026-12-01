@@ -1,47 +1,101 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useAuth } from '@clerk/react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type InfiniteData } from '@tanstack/react-query';
+import { Ellipsis, RefreshCw, Search } from 'lucide-react';
 import { z } from 'zod';
 import { apiRequest } from '../../shared/api.js';
+import { EmptyState, ErrorState, LoadingState } from '../../shared/components/data-state.js';
 
 function requireToken(token: string | null): string {
   if (!token) throw new Error('Your session expired. Please sign in again.');
   return token;
 }
 
-const applicationUserSchema = z.object({
-  clerkUserId: z.string(), displayName: z.string(), emailAddress: z.string().nullable(),
-  role: z.enum(['ADMIN', 'DRIVER']), active: z.boolean()
+const roleSchema = z.enum(['ADMIN', 'DRIVER']).nullable();
+const accessSchema = z.object({ clerkUserId: z.string(), role: roleSchema, verified: z.boolean(), active: z.boolean(), blocked: z.boolean() });
+const applicationUserSchema = accessSchema.extend({
+  displayName: z.string(), emailAddress: z.string().nullable(), lastSignedInAt: z.string().nullable()
 });
-const usersResponseSchema = z.object({ data: z.array(applicationUserSchema) });
+const usersResponseSchema = z.object({
+  data: z.array(applicationUserSchema),
+  pagination: z.object({ nextOffset: z.number().int().nonnegative().nullable() })
+});
 const auditResponseSchema = z.object({ data: z.array(z.object({
   id: z.string(), actorClerkUserId: z.string(), targetClerkUserId: z.string(),
-  previousRole: z.enum(['ADMIN', 'DRIVER']), newRole: z.enum(['ADMIN', 'DRIVER']),
-  previousActive: z.boolean(), newActive: z.boolean(), reason: z.string(), createdAt: z.string()
+  previousRole: roleSchema, newRole: roleSchema, previousVerified: z.boolean(), newVerified: z.boolean(),
+  previousActive: z.boolean(), newActive: z.boolean(), previousBlocked: z.boolean(), newBlocked: z.boolean(),
+  reason: z.string(), createdAt: z.string()
 })) });
-const changeResponseSchema = z.object({ data: z.object({ clerkUserId: z.string(), role: z.enum(['ADMIN', 'DRIVER']), active: z.boolean() }) });
+
+type Account = z.infer<typeof applicationUserSchema>;
+type Access = z.infer<typeof accessSchema>;
+type AccessChange = { role?: Access['role']; verified?: true; active?: boolean; blocked?: boolean };
+type Action = 'details' | 'verify' | 'role' | 'block' | 'unblock' | 'activate' | 'deactivate';
+
+const actionLabels: Record<Action, string> = {
+  details: 'View details', verify: 'Verify account', role: 'Edit role',
+  block: 'Block', unblock: 'Unblock', activate: 'Activate', deactivate: 'Deactivate'
+};
+const statusLabels = {
+  pending: 'Under verification', verified: 'Verified', active: 'Active', inactive: 'Inactive', blocked: 'Blocked'
+};
+const roleLabels = { ADMIN: 'Administrator', DRIVER: 'Driver' };
+const dateTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+
+function accountStatus({ verified, active, blocked, role }: Omit<Access, 'clerkUserId'>): keyof typeof statusLabels {
+  if (blocked) return 'blocked';
+  if (!active) return 'inactive';
+  if (!verified) return 'pending';
+  return role ? 'active' : 'verified';
+}
+
+function roleLabel(role: Access['role']): string {
+  return role ? roleLabels[role] : 'Unassigned';
+}
+
+function AccountBadge({ user }: { user: Account }) {
+  const status = accountStatus(user);
+  return <span className={'account-status account-status--' + status}>{statusLabels[status]}</span>;
+}
 
 export function AdminUserAccess() {
   const { getToken, userId } = useAuth();
   const queryClient = useQueryClient();
+  const [search, setSearch] = useState('');
+  const [query, setQuery] = useState('');
+  const [showAudit, setShowAudit] = useState(false);
+  const [selection, setSelection] = useState<{ user: Account; action: Action } | null>(null);
   const [message, setMessage] = useState('');
-  const usersQuery = useQuery({
-    queryKey: ['application-users'],
-    queryFn: async () => apiRequest('/users', requireToken(await getToken()), usersResponseSchema)
+  const usersQuery = useInfiniteQuery({
+    queryKey: ['application-users', query],
+    initialPageParam: 0,
+    queryFn: async ({ pageParam }) => {
+      const params = new URLSearchParams({ limit: '25', offset: String(pageParam) });
+      if (query) params.set('query', query);
+      return apiRequest('/users?' + params, requireToken(await getToken()), usersResponseSchema);
+    },
+    getNextPageParam: (page) => page.pagination.nextOffset ?? undefined
   });
   const auditQuery = useQuery({
     queryKey: ['user-access-audit'],
+    enabled: showAudit,
     queryFn: async () => apiRequest('/users/access-audit', requireToken(await getToken()), auditResponseSchema)
   });
   const changeMutation = useMutation({
-    mutationFn: async (input: { clerkUserId: string; role: 'ADMIN' | 'DRIVER'; active: boolean; reason: string }) => apiRequest(
-      `/users/${input.clerkUserId}`, requireToken(await getToken()), changeResponseSchema,
-      { method: 'PATCH', body: JSON.stringify({ role: input.role, active: input.active, reason: input.reason }) }
+    mutationFn: async ({ user, change, reason }: { user: Account; change: AccessChange; reason: string }) => apiRequest(
+      '/users/' + encodeURIComponent(user.clerkUserId), requireToken(await getToken()), z.object({ data: accessSchema }),
+      { method: 'PATCH', body: JSON.stringify({ ...change, reason }) }
     ),
-    onSuccess: async (result) => {
-      setMessage(`User access updated to ${result.data.role}, ${result.data.active ? 'active' : 'blocked'}.`);
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ['application-users'] }),
+    onSuccess: ({ data }, { user }) => {
+      queryClient.setQueriesData<InfiniteData<z.infer<typeof usersResponseSchema>>>(
+        { queryKey: ['application-users'] },
+        (current) => current && { ...current, pages: current.pages.map((page) => ({
+          ...page, data: page.data.map((account) => account.clerkUserId === data.clerkUserId ? { ...account, ...data } : account)
+        })) }
+      );
+      setSelection(null);
+      setMessage(user.displayName + ' · ' + statusLabels[accountStatus(data)] + ' · ' + roleLabel(data.role));
+      void Promise.all([
         queryClient.invalidateQueries({ queryKey: ['user-access-audit'] }),
         queryClient.invalidateQueries({ queryKey: ['drivers'] }),
         queryClient.invalidateQueries({ queryKey: ['events'] })
@@ -49,64 +103,190 @@ export function AdminUserAccess() {
     }
   });
 
-  const users = usersQuery.data?.data ?? [];
-  return <div className="dashboard-grid">
-    <section className="section-heading">
-      <div><p className="eyebrow">ADMIN WORKSPACE</p><h1>User access</h1><p className="muted">Manage application roles and block or restore sign-in access for admins and drivers.</p></div>
-      <button className="button button-secondary" type="button" onClick={() => void queryClient.invalidateQueries({ queryKey: ['application-users'] })}>Refresh</button>
+  const users = [...new Map(usersQuery.data?.pages.flatMap((page) => page.data.map((user) => [user.clerkUserId, user]))).values()];
+  const names = new Map(users.map((user) => [user.clerkUserId, user.displayName]));
+
+  function select(user: Account, action: Action) {
+    changeMutation.reset();
+    setMessage('');
+    setSelection({ user, action });
+  }
+
+  function clearSearch() {
+    setSearch('');
+    setQuery('');
+  }
+
+  return <div className="dashboard-grid account-page">
+    <section className="section-heading account-page-heading">
+      <div><h1>User Management</h1><p className="muted">Verify sign-ins and manage workspace access.</p></div>
+      <button className="button button-secondary" type="button" disabled={usersQuery.isFetching} onClick={() => void usersQuery.refetch()}>
+        <RefreshCw size={15} aria-hidden="true" /> Refresh
+      </button>
     </section>
-    <section className="panel">
-      <p className="muted">Roles are stored in Chef &amp; Dish.</p>
-      {usersQuery.isPending ? <p className="muted">Loading users...</p> : usersQuery.isError ? <p className="error-message">{usersQuery.error.message}</p> : users.length ? <div className="user-access-list">
-        {users.map((user) => <UserAccessRow key={user.clerkUserId} user={user} currentUserId={userId ?? ''} pending={changeMutation.isPending} saving={changeMutation.variables?.clerkUserId === user.clerkUserId && changeMutation.isPending} onSave={(role, active, reason) => { setMessage(''); changeMutation.mutate({ clerkUserId: user.clerkUserId, role, active, reason }); }} />)}
-      </div> : <p className="muted">No application users found.</p>}
-      {changeMutation.isError && <p className="error-message">{changeMutation.error.message}</p>}
-      {message && <p className="success-message" role="status">{message}</p>}
+    {message && <p className="success-message" role="status">{message}</p>}
+    <section className="panel account-directory" aria-label="User directory">
+      <form className="account-toolbar" onSubmit={(event) => { event.preventDefault(); setQuery(search.trim()); }}>
+        <label className="account-search">
+          <span className="sr-only">Search users</span>
+          <Search size={16} aria-hidden="true" />
+          <input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search name or email" maxLength={100} />
+        </label>
+        <button className="button button-secondary" type="submit">Search</button>
+        {query && <button className="text-button" type="button" onClick={clearSearch}>Clear search</button>}
+      </form>
+      {usersQuery.isPending ? <LoadingState label="Loading user directory" />
+        : usersQuery.isError && !usersQuery.data ? <ErrorState title="Could not load users" message={usersQuery.error.message} onRetry={() => void usersQuery.refetch()} />
+        : users.length ? <>
+          <table className="account-table">
+            <caption className="sr-only">Application user accounts</caption>
+            <thead><tr><th scope="col">User</th><th scope="col">Role</th><th scope="col">Status</th><th scope="col">Last sign-in</th><th scope="col"><span className="sr-only">Actions</span></th></tr></thead>
+            <tbody>{users.map((user) => <tr key={user.clerkUserId}>
+              <th scope="row"><AccountName user={user} self={user.clerkUserId === userId} /></th>
+              <td>{roleLabel(user.role)}</td>
+              <td><AccountBadge user={user} /></td>
+              <td className="account-date">{user.lastSignedInAt ? dateTime.format(new Date(user.lastSignedInAt)) : 'Unavailable'}</td>
+              <td className="account-actions-cell"><AccountActions user={user} self={user.clerkUserId === userId} onSelect={(action) => select(user, action)} /></td>
+            </tr>)}</tbody>
+          </table>
+          <ul className="account-mobile-list" aria-label="Application user accounts">
+            {users.map((user) => <li key={user.clerkUserId}>
+              <AccountName user={user} self={user.clerkUserId === userId} />
+              <AccountActions user={user} self={user.clerkUserId === userId} onSelect={(action) => select(user, action)} />
+              <div className="account-mobile-meta"><span>{roleLabel(user.role)}</span><AccountBadge user={user} /></div>
+            </li>)}
+          </ul>
+        </> : <EmptyState title={usersQuery.hasNextPage ? 'No signed-in accounts on this page' : query ? 'No matching accounts' : 'No signed-in accounts yet'}
+          message={usersQuery.hasNextPage ? 'Load more users to continue.' : query ? 'Try another name or email address.' : 'Accounts appear after signing in.'} />}
+      {usersQuery.isFetchNextPageError && <p className="error-message" role="alert">{usersQuery.error.message}</p>}
+      {usersQuery.hasNextPage && <div className="account-page-footer"><button className="button button-secondary" type="button" disabled={usersQuery.isFetching} onClick={() => void usersQuery.fetchNextPage()}>
+        {usersQuery.isFetchingNextPage ? 'Loading…' : 'Load more users'}
+      </button></div>}
     </section>
-    <section className="panel">
-      <h2>Recent access changes</h2>
-      <p className="muted">Latest 100 changes. Only active administrators can view this history.</p>
-      {auditQuery.isPending ? <p className="muted">Loading access history...</p> : auditQuery.isError ? <p className="error-message">{auditQuery.error.message}</p> : auditQuery.data.data.length ? <div className="user-access-list">
-        {auditQuery.data.data.map((entry) => <article className="user-access-row" key={entry.id}>
-          <div className="user-access-identity"><strong>{entry.targetClerkUserId}</strong><span>Changed by {entry.actorClerkUserId} · {new Date(entry.createdAt).toLocaleString()}</span><small>{entry.previousRole} / {entry.previousActive ? 'Active' : 'Blocked'} → {entry.newRole} / {entry.newActive ? 'Active' : 'Blocked'}</small></div>
-          <span>{entry.reason}</span>
-        </article>)}
-      </div> : <p className="muted">No access changes recorded yet.</p>}
-    </section>
+    <details className="panel account-audit" onToggle={(event) => setShowAudit(event.currentTarget.open)}>
+      <summary>Recent access changes</summary>
+      {showAudit && (auditQuery.isPending ? <LoadingState label="Loading access history" />
+        : auditQuery.isError ? <ErrorState title="Could not load access history" message={auditQuery.error.message} onRetry={() => void auditQuery.refetch()} />
+        : auditQuery.data.data.length ? <ul className="account-audit-list">{auditQuery.data.data.map((entry) => {
+          const previous = accountStatus({ role: entry.previousRole, verified: entry.previousVerified, active: entry.previousActive, blocked: entry.previousBlocked });
+          const next = accountStatus({ role: entry.newRole, verified: entry.newVerified, active: entry.newActive, blocked: entry.newBlocked });
+          return <li key={entry.id}>
+            <div><strong>{names.get(entry.targetClerkUserId) ?? entry.targetClerkUserId}</strong><span>{roleLabel(entry.previousRole)} · {statusLabels[previous]} → {roleLabel(entry.newRole)} · {statusLabels[next]}</span><span>By {names.get(entry.actorClerkUserId) ?? entry.actorClerkUserId} · {dateTime.format(new Date(entry.createdAt))}</span></div>
+            <p>{entry.reason}</p>
+          </li>;
+        })}</ul> : <p className="muted">No access changes recorded yet.</p>)}
+    </details>
+    {selection && <AccountDialog
+      key={selection.user.clerkUserId + selection.action}
+      {...selection}
+      pending={changeMutation.isPending}
+      error={changeMutation.error?.message}
+      onClose={() => setSelection(null)}
+      onSave={(change, reason) => changeMutation.mutate({ user: selection.user, change, reason })}
+    />}
   </div>;
 }
 
-function UserAccessRow({
-  user,
-  currentUserId,
-  pending,
-  saving,
-  onSave
-}: {
-  user: z.infer<typeof applicationUserSchema>;
-  currentUserId: string;
-  pending: boolean;
-  saving: boolean;
-  onSave: (role: 'ADMIN' | 'DRIVER', active: boolean, reason: string) => void;
+function AccountName({ user, self }: { user: Account; self: boolean }) {
+  return <div className="account-name">
+    <strong title={user.displayName}>{user.displayName}{self && <span className="account-self"> (you)</span>}</strong>
+    <span title={user.emailAddress ?? undefined}>{user.emailAddress ?? 'Email unavailable'}</span>
+  </div>;
+}
+
+function AccountActions({ user, self, onSelect }: { user: Account; self: boolean; onSelect: (action: Action) => void }) {
+  const actions: Action[] = ['details'];
+  if (!self) {
+    actions.push(user.verified ? 'role' : 'verify', user.blocked ? 'unblock' : 'block', user.active ? 'deactivate' : 'activate');
+  }
+  return <details className="account-menu" onBlur={(event) => {
+    if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
+  }} onKeyDown={(event) => {
+    if (event.key === 'Escape') {
+      event.currentTarget.open = false;
+      event.currentTarget.querySelector('summary')?.focus();
+    }
+  }}>
+    <summary aria-label={'Actions for ' + user.displayName}><Ellipsis size={20} aria-hidden="true" /></summary>
+    <div className="account-menu-options">
+      {actions.map((action) => <button type="button" key={action} onClick={(event) => {
+        const menu = event.currentTarget.closest('details');
+        if (menu) {
+          menu.open = false;
+          menu.querySelector('summary')?.focus();
+        }
+        onSelect(action);
+      }}>{actionLabels[action]}</button>)}
+    </div>
+  </details>;
+}
+
+const actionChanges: Record<Exclude<Action, 'details' | 'role'>, AccessChange> = {
+  verify: { verified: true }, block: { blocked: true }, unblock: { blocked: false },
+  activate: { active: true }, deactivate: { active: false }
+};
+const actionDescriptions: Record<Exclude<Action, 'details' | 'role'>, string> = {
+  verify: 'Verification lets an administrator assign this user a workspace role.',
+  block: 'Blocking stops this user from accessing the workspace until an administrator unblocks them.',
+  unblock: 'Unblocking clears the block. Workspace access still requires an active, verified account with a role.',
+  activate: 'Activation clears the inactive state. Workspace access still requires verification, a role, and an unblocked account.',
+  deactivate: 'This user will lose workspace access until an administrator reactivates them.'
+};
+
+function AccountDialog({ user, action, pending, error, onClose, onSave }: {
+  user: Account; action: Action; pending: boolean; error: string | undefined;
+  onClose: () => void; onSave: (change: AccessChange, reason: string) => void;
 }) {
+  const dialog = useRef<HTMLDialogElement>(null);
   const [role, setRole] = useState(user.role);
-  const [active, setActive] = useState(user.active);
   const [reason, setReason] = useState('');
-  const isSelf = user.clerkUserId === currentUserId;
-  const hasChanges = role !== user.role || active !== user.active;
-
-  useEffect(() => {
-    setRole(user.role);
-    setActive(user.active);
-  }, [user.role, user.active]);
-
-  return <article className="user-access-row">
-    <div className="user-access-identity"><strong>{user.displayName}</strong><span>{user.emailAddress ?? user.clerkUserId}</span><small>{user.role} · {user.active ? 'Active' : 'Blocked'}</small></div>
-    <label>Application role<select value={role} disabled={isSelf || pending} onChange={(event) => { const parsed = z.enum(['ADMIN', 'DRIVER']).safeParse(event.target.value); if (parsed.success) setRole(parsed.data); }}>
-      <option value="ADMIN">Admin</option><option value="DRIVER">Driver</option>
-    </select></label>
-    <label className="access-toggle"><input type="checkbox" checked={active} disabled={isSelf || pending} onChange={(event) => setActive(event.target.checked)} /> Allow app access</label>
-    {!isSelf && hasChanges && <label>Reason for change<input value={reason} maxLength={500} onChange={(event) => setReason(event.target.value)} placeholder="For example: assigned admin responsibilities" /></label>}
-    {isSelf ? <span className="muted">Your own access is protected.</span> : <button className="button button-small" type="button" disabled={!hasChanges || reason.trim().length < 3 || pending} onClick={() => { onSave(role, active, reason.trim()); setReason(''); }}>{saving ? 'Saving...' : 'Save access'}</button>}
-  </article>;
+  const destructive = action === 'block' || action === 'deactivate' || (action === 'role' && role === null);
+  useEffect(() => { dialog.current?.showModal(); }, []);
+  function close() {
+    if (pending) return;
+    dialog.current?.close();
+    onClose();
+  }
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (pending || action === 'details') return;
+    if (action === 'role' && role === user.role) return;
+    const change = action === 'role' ? { role } : actionChanges[action];
+    onSave(change, reason.trim() || actionLabels[action]);
+  }
+  return <dialog ref={dialog} className="modal-card account-dialog" aria-labelledby="account-dialog-title" onCancel={(event) => { event.preventDefault(); close(); }}>
+    <div className="modal-heading"><h2 id="account-dialog-title">{actionLabels[action]}</h2></div>
+    <p className="account-dialog-user">{user.displayName}</p>
+    {action === 'details' ? <>
+      <dl className="account-details">
+        <dt>Email</dt><dd>{user.emailAddress ?? 'Unavailable'}</dd>
+        <dt>Account ID</dt><dd>{user.clerkUserId}</dd>
+        <dt>Last sign-in</dt><dd>{user.lastSignedInAt ? dateTime.format(new Date(user.lastSignedInAt)) : 'Unavailable'}</dd>
+        <dt>Role</dt><dd>{roleLabel(user.role)}</dd>
+        <dt>Verification</dt><dd>{user.verified ? 'Verified' : 'Under verification'}</dd>
+        <dt>Access</dt><dd>{user.active ? 'Active' : 'Inactive'} · {user.blocked ? 'Blocked' : 'Unblocked'}</dd>
+      </dl>
+      <div className="modal-actions"><button className="button button-secondary" type="button" onClick={close}>Close</button></div>
+    </> : <form className="account-dialog-form" onSubmit={submit}>
+      {action === 'role' ? <>
+        <label htmlFor="account-role">Workspace role</label>
+        <select id="account-role" value={role ?? ''} disabled={pending} onChange={(event) => {
+          const parsed = roleSchema.safeParse(event.target.value || null);
+          if (parsed.success) setRole(parsed.data);
+        }}>
+          <option value="">Unassigned</option><option value="ADMIN">Administrator</option><option value="DRIVER">Driver</option>
+        </select>
+        {role === null && user.role && <p className="muted">Removing the role stops workspace access until a role is assigned again.</p>}
+      </> : <p className="muted">{actionDescriptions[action]}</p>}
+      <label htmlFor="account-reason">Reason <span className="muted">(optional)</span></label>
+      <textarea id="account-reason" value={reason} maxLength={500} disabled={pending} onChange={(event) => setReason(event.target.value)} rows={2} />
+      {error && <p className="error-message" role="alert">{error}</p>}
+      <div className="modal-actions">
+        <button className="button button-secondary" type="button" disabled={pending} onClick={close}>Cancel</button>
+        <button className={destructive ? 'button button-danger' : 'button'} type="submit" disabled={pending || (action === 'role' && role === user.role) || (reason.trim().length > 0 && reason.trim().length < 3)}>
+          {pending ? 'Saving…' : action === 'role' ? 'Save role' : actionLabels[action]}
+        </button>
+      </div>
+    </form>}
+  </dialog>;
 }

@@ -748,6 +748,99 @@ test('event overview and reconciliation separate missing reports from returns', 
   await assertNoPageOverflow(page);
 });
 
+for (const width of widths) {
+  test(`user management verifies and manages account access at ${width}px`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width, height: 880 });
+    await mockWorkspace(page, 'ADMIN');
+    let account = {
+      clerkUserId: 'user_pending', displayName: 'Dev Rao', emailAddress: 'driver@example.test',
+      role: null as 'DRIVER' | null, verified: false, active: true, blocked: false,
+      lastSignedInAt: '2026-11-26T12:00:00Z'
+    };
+    await page.route('**/api/v1/users?*', async (route) => {
+      const query = new URL(route.request().url()).searchParams.get('query');
+      const matches = !query || account.emailAddress.includes(query);
+      await route.fulfill({ json: { data: matches ? [account] : [], pagination: { nextOffset: null } } });
+    });
+    const saved: unknown[] = [];
+    await page.route('**/api/v1/users/user_pending', async (route) => {
+      expect(route.request().method()).toBe('PATCH');
+      const body: unknown = route.request().postDataJSON();
+      if (!body || typeof body !== 'object') throw new Error('Expected a user access change.');
+      saved.push(body);
+      account = {
+        ...account,
+        role: 'role' in body && body.role === 'DRIVER' ? 'DRIVER' : account.role,
+        verified: 'verified' in body && body.verified === true ? true : account.verified,
+        active: 'active' in body && typeof body.active === 'boolean' ? body.active : account.active,
+        blocked: 'blocked' in body && typeof body.blocked === 'boolean' ? body.blocked : account.blocked
+      };
+      await route.fulfill({ json: { data: account } });
+    });
+    await page.goto('/');
+    if (width < 1024) await page.getByRole('button', { name: 'Open navigation' }).click();
+    await page.getByRole('button', { name: 'User management', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'User Management', exact: true })).toBeVisible();
+    const directory = page.getByRole('region', { name: 'User directory' });
+    const accounts = directory.getByRole(width < 768 ? 'list' : 'table', { name: 'Application user accounts' });
+    await expect(accounts.getByText('Under verification', { exact: true })).toBeVisible();
+    await expect(accounts.getByText('Unassigned', { exact: true })).toBeVisible();
+    await expect(accounts.getByText(account.emailAddress, { exact: true })).toBeVisible();
+    await expect(directory.getByRole(width < 768 ? 'table' : 'list', { name: 'Application user accounts' })).toHaveCount(0);
+    await assertNoPageOverflow(page);
+    if (width === 390 || width === 1440) await page.screenshot({ path: testInfo.outputPath('user-directory.png') });
+
+    const actions = accounts.getByLabel('Actions for Dev Rao');
+    const openAction = async (name: string) => {
+      await actions.click();
+      await accounts.getByRole('button', { name, exact: true }).click();
+      const dialog = page.getByRole('dialog', { name, exact: true });
+      await expect(dialog).toBeVisible();
+      return dialog;
+    };
+    const confirm = async (name: string) => {
+      const dialog = await openAction(name);
+      await dialog.getByRole('button', { name, exact: true }).click();
+      await expect(dialog).toHaveCount(0);
+    };
+    const detail = await openAction('View details');
+    await expect(detail.getByText('user_pending')).toBeVisible();
+    await detail.getByRole('button', { name: 'Close' }).click();
+    await actions.press('Enter');
+    await expect(accounts.getByRole('button', { name: 'Verify account' })).toBeVisible();
+    await expect(accounts.getByRole('button', { name: 'Edit role' })).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(accounts.getByRole('button', { name: 'Verify account' })).toHaveCount(0);
+    await confirm('Verify account');
+    await expect(accounts.getByText('Verified', { exact: true })).toBeVisible();
+    await expect(accounts.getByText('Unassigned', { exact: true })).toBeVisible();
+
+    const edit = await openAction('Edit role');
+    await edit.getByRole('combobox', { name: 'Workspace role' }).selectOption('DRIVER');
+    await edit.getByRole('button', { name: 'Save role' }).click();
+    await expect(accounts.getByText('Active', { exact: true })).toBeVisible();
+    await expect(accounts.getByText('Driver', { exact: true })).toBeVisible();
+    await confirm('Block');
+    await expect(accounts.getByText('Blocked', { exact: true })).toBeVisible();
+    await confirm('Deactivate');
+    await confirm('Unblock');
+    await expect(accounts.getByText('Inactive', { exact: true })).toBeVisible();
+    await confirm('Activate');
+    await expect(accounts.getByText('Active', { exact: true })).toBeVisible();
+    expect(saved).toEqual([
+      { verified: true, reason: 'Verify account' }, { role: 'DRIVER', reason: 'Edit role' },
+      { blocked: true, reason: 'Block' }, { active: false, reason: 'Deactivate' },
+      { blocked: false, reason: 'Unblock' }, { active: true, reason: 'Activate' }
+    ]);
+    await directory.getByRole('searchbox', { name: 'Search users' }).fill('missing@example.test');
+    await directory.getByRole('button', { name: 'Search', exact: true }).click();
+    await expect(directory.getByText('No matching accounts')).toBeVisible();
+    await directory.getByRole('button', { name: 'Clear search' }).click();
+    await expect(accounts.getByText(account.emailAddress, { exact: true })).toBeVisible();
+    await assertNoPageOverflow(page);
+  });
+}
+
 test('admin navigation animates in both directions when motion is enabled', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await page.setViewportSize({ width: 1440, height: 880 });

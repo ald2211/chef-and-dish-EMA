@@ -3,7 +3,9 @@ import { userRoles, type IdentityUser, type UserAccessAudit } from '../domain/us
 
 const userSchema = new Schema<IdentityUser>({
   clerkUserId: { type: String, required: true, unique: true, immutable: true },
-  role: { type: String, enum: userRoles, required: true },
+  role: { type: String, enum: userRoles, default: null },
+  verified: Boolean,
+  blocked: Boolean,
   active: { type: Boolean, required: true, default: true },
   displayName: { type: String, default: '' },
   emailAddress: { type: String, default: '' }
@@ -28,10 +30,14 @@ export const UserAccessGuardModel = model<UserAccessGuard>('IdentityUserAccessGu
 const userAccessAuditSchema = new Schema<UserAccessAudit>({
   actorClerkUserId: { type: String, required: true, immutable: true },
   targetClerkUserId: { type: String, required: true, immutable: true },
-  previousRole: { type: String, enum: userRoles, required: true, immutable: true },
-  newRole: { type: String, enum: userRoles, required: true, immutable: true },
+  previousRole: { type: String, enum: userRoles, default: null, immutable: true },
+  newRole: { type: String, enum: userRoles, default: null, immutable: true },
+  previousVerified: { type: Boolean, immutable: true },
+  newVerified: { type: Boolean, immutable: true },
   previousActive: { type: Boolean, required: true, immutable: true },
   newActive: { type: Boolean, required: true, immutable: true },
+  previousBlocked: { type: Boolean, immutable: true },
+  newBlocked: { type: Boolean, immutable: true },
   reason: { type: String, required: true, immutable: true }
 }, { collection: 'identity_access_audit', timestamps: { createdAt: true, updatedAt: false }, versionKey: false });
 

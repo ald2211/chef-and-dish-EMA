@@ -4,7 +4,7 @@ import type { EventRepository } from './event-repository.js';
 
 export async function assignDriver(eventId: string, driverClerkUserId: string, users: UserRepository, events: EventRepository): Promise<void> {
   const driver = await users.findByClerkUserId(driverClerkUserId);
-  if (!driver || !driver.active || driver.role !== 'DRIVER') {
+  if (!driver || !driver.verified || !driver.active || driver.blocked || driver.role !== 'DRIVER') {
     throw new AppError(422, 'DRIVER_NOT_AVAILABLE', 'The selected account is not an active driver.');
   }
 

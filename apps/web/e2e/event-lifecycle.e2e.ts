@@ -10,14 +10,27 @@ const itemName = `E2E Dinner Plate ${runId}`;
 const eventName = `E2E Catering ${runId}`;
 
 async function addDriverToRoster(page: Page, email: string) {
-  const driverRoster = page.locator('section.panel').filter({ has: page.getByRole('heading', { name: 'Drivers', exact: true }) });
-  await expect(driverRoster).toBeVisible();
-  if (await driverRoster.getByText(email, { exact: true }).count() > 0) return;
-  await page.getByLabel('Search Clerk users').fill(email);
-  const driverCandidate = page.locator('.driver-search-results li').filter({ hasText: email });
-  await expect(driverCandidate).toBeVisible();
-  await driverCandidate.getByRole('button', { name: 'Add to roster' }).click();
-  await expect(driverRoster.getByText(email, { exact: true })).toBeVisible();
+  const directory = page.getByRole('region', { name: 'User directory' });
+  await directory.getByRole('searchbox', { name: 'Search users' }).fill(email);
+  await directory.getByRole('button', { name: 'Search', exact: true }).click();
+  const account = directory.getByRole('row').filter({ has: page.getByText(email, { exact: true }) });
+  await expect(account).toBeVisible();
+  if (await account.getByText('Driver', { exact: true }).isVisible()) return;
+  const menu = account.locator('summary');
+  await menu.click();
+  const verify = account.getByRole('button', { name: 'Verify account' });
+  if (await verify.isVisible()) {
+    await verify.click();
+    const dialog = page.getByRole('dialog', { name: 'Verify account' });
+    await dialog.getByRole('button', { name: 'Verify account' }).click();
+    await expect(account.getByText('Verified', { exact: true })).toBeVisible();
+    await menu.click();
+  }
+  await account.getByRole('button', { name: 'Edit role' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Edit role' });
+  await dialog.getByLabel('Workspace role').selectOption('DRIVER');
+  await dialog.getByRole('button', { name: 'Save role' }).click();
+  await expect(account.getByText('Driver', { exact: true })).toBeVisible();
 }
 
 test('admin and assigned driver complete an event stock lifecycle', async ({ page, browser }) => {
@@ -44,8 +57,21 @@ test('admin and assigned driver complete an event stock lifecycle', async ({ pag
   await page.getByRole('button', { name: 'Save event' }).click();
   await expect(page.getByRole('status').filter({ hasText: 'Event created.' })).toBeVisible();
 
-  await page.getByRole('button', { name: 'Drivers', exact: true }).click();
   const driverEmails = secondDriverEmail ? [driverEmail, secondDriverEmail] : [driverEmail];
+  for (const email of driverEmails) {
+    const context = await browser.newContext();
+    try {
+      const signingIn = await context.newPage();
+      await signingIn.goto('/');
+      await clerk.signIn({ page: signingIn, emailAddress: email });
+      await expect(signingIn.getByRole('heading', { name: 'Your events' })
+        .or(signingIn.getByRole('heading', { name: 'Your account is under verification' }))
+        .or(signingIn.getByRole('heading', { name: 'Your account is verified' }))).toBeVisible();
+    } finally {
+      await context.close();
+    }
+  }
+  await page.getByRole('button', { name: 'User management', exact: true }).click();
   for (const email of driverEmails) await addDriverToRoster(page, email);
 
   await page.getByRole('button', { name: 'Events', exact: true }).click();

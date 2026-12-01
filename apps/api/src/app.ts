@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import cors from 'cors';
 import express from 'express';
 import helmet from 'helmet';
-import { pinoHttp } from 'pino-http';
+import { pinoHttp, type StdSerializedResults } from 'pino-http';
 import swaggerUi from 'swagger-ui-express';
 import { databaseReady } from './infrastructure/database/mongoose.js';
 import { env } from './shared/config/env.js';
@@ -27,7 +27,11 @@ app.disable('x-powered-by');
 if (env.clerkConfigured) app.use(clerkMiddleware({ authorizedParties: env.corsOrigins }));
 app.use(helmet(env.NODE_ENV === 'production' ? {} : { contentSecurityPolicy: false }));
 app.use(cors({ origin: env.corsOrigins, credentials: false }));
-app.use(pinoHttp({ logger, genReqId: (request, response) => {
+app.use(pinoHttp({ logger, serializers: {
+  req(request: StdSerializedResults['req']) {
+    return { ...request, url: request.url?.split('?', 1)[0], query: undefined };
+  }
+}, genReqId: (request, response) => {
   const suppliedId = request.headers['x-request-id'];
   const requestId = typeof suppliedId === 'string' && /^[\w.-]{1,128}$/.test(suppliedId) ? suppliedId : randomUUID();
   response.setHeader('x-request-id', requestId);

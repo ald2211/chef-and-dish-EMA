@@ -5,31 +5,53 @@ import { env } from '../../../shared/config/env.js';
 import { AppError } from '../../../shared/errors/app-error.js';
 import { userRoles, type UserAccessChange } from '../domain/user.js';
 import { changeUserAccess } from '../application/change-user-access.js';
-import { provisionDriver } from '../application/provision-driver.js';
 import { resolveIdentity } from '../application/resolve-identity.js';
 import { MongooseUserRepository } from '../infrastructure/mongoose-user-repository.js';
 
 export const identityRouter = Router();
 
 const users = new MongooseUserRepository();
-const provisionDriverRequest = z.object({ clerkUserId: z.string().regex(/^user_[A-Za-z0-9]+$/) }).strict();
 const inviteDriverRequest = z.object({
   displayName: z.string().trim().min(1).max(160),
   emailAddress: z.string().trim().email().max(254)
 }).strict();
 const driverSearchQuery = z.object({ query: z.string().trim().min(2).max(100) }).strict();
-const changeUserAccessRequest = z.object({ role: z.enum(userRoles).optional(), active: z.boolean().optional(), reason: z.string().trim().min(3).max(500) })
-  .strict()
-  .refine((value) => value.role !== undefined || value.active !== undefined);
+const usersQuery = z.object({
+  query: z.string().trim().max(100).optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(25),
+  offset: z.coerce.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER - 100).default(0)
+}).strict();
+const changeUserAccessRequest = z.object({
+  role: z.enum(userRoles).nullable().optional(),
+  verified: z.literal(true).optional(),
+  active: z.boolean().optional(),
+  blocked: z.boolean().optional(),
+  reason: z.string().trim().min(3).max(500)
+}).strict().refine((change) =>
+  change.role !== undefined || change.verified !== undefined || change.active !== undefined || change.blocked !== undefined
+);
 const driverInvitationMetadataSchema = z.object({
   chefAndDishDriver: z.object({
-    role: z.literal('DRIVER'),
+    role: z.literal('DRIVER').optional(),
     displayName: z.string().trim().min(1).max(160),
     emailAddress: z.string().trim().email().max(254)
   }).strict()
 }).passthrough();
 
+type ClerkAccount = Awaited<ReturnType<typeof clerkClient.users.getUser>>;
+
+function accountProfile(account: ClerkAccount) {
+  const emailAddress = account.primaryEmailAddress?.emailAddress ?? '';
+  const displayName = [account.firstName, account.lastName].filter(Boolean).join(' ');
+  return { displayName, emailAddress };
+}
+
+function hasSignedIn(account: ClerkAccount): boolean {
+  return Boolean(account.lastSignInAt || account.lastActiveAt);
+}
+
 identityRouter.get('/me', async (request, response, next) => {
+  response.set('Cache-Control', 'private, no-store');
   if (!env.clerkConfigured) {
     next(new AppError(503, 'AUTH_NOT_CONFIGURED', 'Authentication is not configured.'));
     return;
@@ -41,22 +63,9 @@ identityRouter.get('/me', async (request, response, next) => {
     return;
   }
 
-  let user = await users.findByClerkUserId(userId);
-  if (!user && env.initialAdminClerkUserIds.has(userId)) user = await users.createInitialAdmin(userId);
-  if (!user) {
-    const clerkUser = await clerkClient.users.getUser(userId);
-    const inviteMetadata = driverInvitationMetadataSchema.safeParse(clerkUser.publicMetadata);
-    if (inviteMetadata.success) {
-      const invitedDriver = inviteMetadata.data.chefAndDishDriver;
-      const emailIsVerified = clerkUser.emailAddresses.some((email) =>
-        email.emailAddress.toLowerCase() === invitedDriver.emailAddress.toLowerCase() && email.verification?.status === 'verified'
-      );
-      if (emailIsVerified) {
-        await provisionDriver(userId, { displayName: invitedDriver.displayName, emailAddress: invitedDriver.emailAddress }, users);
-      }
-    }
-  }
-  user = await resolveIdentity(userId, env.initialAdminClerkUserIds, users);
+  const user = await resolveIdentity(userId, env.initialAdminClerkUserIds, users, async () =>
+    users.registerSignedInUser(userId, accountProfile(await clerkClient.users.getUser(userId)))
+  );
   response.status(200).json({ data: { clerkUserId: user.clerkUserId, role: user.role } });
 });
 
@@ -76,15 +85,30 @@ identityRouter.get('/users', async (request, response, next) => {
     return;
   }
 
-  const records = await users.listUsers();
-  const profiles = records.length ? await clerkClient.users.getUserList({ userId: records.map((user) => user.clerkUserId), limit: 100 }) : { data: [] };
-  const profileById = new Map(profiles.data.map((profile) => [profile.id, profile]));
-  response.status(200).json({ data: records.map((record) => {
-    const profile = profileById.get(record.clerkUserId);
-    const emailAddress = profile?.primaryEmailAddress?.emailAddress ?? record.emailAddress ?? null;
-    const displayName = [profile?.firstName, profile?.lastName].filter(Boolean).join(' ') || record.displayName || emailAddress || record.clerkUserId;
-    return { clerkUserId: record.clerkUserId, displayName, emailAddress, role: record.role, active: record.active };
-  }) });
+  const query = usersQuery.parse(request.query);
+  const { data: profiles, totalCount } = await clerkClient.users.getUserList({
+    limit: query.limit, offset: query.offset, orderBy: '-created_at',
+    ...(query.query ? { query: query.query } : {})
+  });
+  const records = await users.findByClerkUserIds(profiles.map((profile) => profile.id));
+  const byId = new Map(records.map((record) => [record.clerkUserId, record]));
+  const data = profiles.flatMap((profile) => {
+    const record = byId.get(profile.id);
+    if (!record && !hasSignedIn(profile)) return [];
+    const { displayName, emailAddress } = accountProfile(profile);
+    return [{
+      clerkUserId: profile.id,
+      displayName: displayName || record?.displayName || emailAddress || 'Account',
+      emailAddress: emailAddress || record?.emailAddress || null,
+      lastSignedInAt: profile.lastSignInAt ? new Date(profile.lastSignInAt).toISOString() : null,
+      role: record?.role ?? null,
+      verified: record?.verified ?? false,
+      active: record?.active ?? true,
+      blocked: record?.blocked ?? false
+    }];
+  });
+  const nextOffset = query.offset + profiles.length;
+  response.set('Cache-Control', 'private, no-store').status(200).json({ data, pagination: { nextOffset: profiles.length && nextOffset < totalCount ? nextOffset : null } });
 });
 
 identityRouter.get('/users/access-audit', async (request, response, next) => {
@@ -102,7 +126,7 @@ identityRouter.get('/users/access-audit', async (request, response, next) => {
     next(new AppError(403, 'ADMIN_REQUIRED', 'Administrator access is required.'));
     return;
   }
-  response.status(200).json({ data: await users.listUserAccessAudit(100) });
+  response.set('Cache-Control', 'private, no-store').status(200).json({ data: await users.listUserAccessAudit(100) });
 });
 
 identityRouter.patch('/users/:clerkUserId', async (request, response, next) => {
@@ -128,9 +152,20 @@ identityRouter.patch('/users/:clerkUserId', async (request, response, next) => {
   }
   const changes: UserAccessChange = {};
   if (change.data.role !== undefined) changes.role = change.data.role;
+  if (change.data.verified !== undefined) changes.verified = change.data.verified;
   if (change.data.active !== undefined) changes.active = change.data.active;
-  const updated = await changeUserAccess(userId, targetId.data, changes, change.data.reason, users);
-  response.status(200).json({ data: { clerkUserId: updated.clerkUserId, role: updated.role, active: updated.active } });
+  if (change.data.blocked !== undefined) changes.blocked = change.data.blocked;
+  const target = targetId.data;
+  if (!await users.findByClerkUserId(target)) {
+    const { data: profiles } = await clerkClient.users.getUserList({ userId: [target], limit: 1 });
+    const profile = profiles[0];
+    if (!profile || !hasSignedIn(profile)) throw new AppError(404, 'USER_NOT_FOUND', 'Signed-in account not found.');
+    await users.registerSignedInUser(target, accountProfile(profile));
+  }
+  const updated = await changeUserAccess(userId, target, changes, change.data.reason, users);
+  response.status(200).json({ data: {
+    clerkUserId: updated.clerkUserId, role: updated.role, verified: updated.verified, active: updated.active, blocked: updated.blocked
+  } });
 });
 
 identityRouter.post('/drivers/invitations', async (request, response, next) => {
@@ -158,7 +193,7 @@ identityRouter.post('/drivers/invitations', async (request, response, next) => {
   const emailAddress = parsedBody.data.emailAddress.toLowerCase();
   const existingAccounts = await clerkClient.users.getUserList({ emailAddress: [emailAddress], limit: 1 });
   if (existingAccounts.data.length) {
-    next(new AppError(409, 'CLERK_ACCOUNT_EXISTS', 'This email already has a Clerk account. Search existing accounts and add it as a driver instead.'));
+    next(new AppError(409, 'CLERK_ACCOUNT_EXISTS', 'This email already has an account. Ask them to sign in, then verify them in User Management.'));
     return;
   }
   const existingInvitations = await clerkClient.invitations.getInvitationList({ query: emailAddress, limit: 20 });
@@ -170,7 +205,7 @@ identityRouter.post('/drivers/invitations', async (request, response, next) => {
     emailAddress,
     ignoreExisting: false,
     notify: true,
-    publicMetadata: { chefAndDishDriver: { role: 'DRIVER', displayName: parsedBody.data.displayName, emailAddress } }
+    publicMetadata: { chefAndDishDriver: { displayName: parsedBody.data.displayName, emailAddress } }
   });
   response.status(201).json({ data: { id: invitation.id, emailAddress: invitation.emailAddress, status: invitation.status } });
 });
@@ -236,37 +271,6 @@ identityRouter.post('/drivers/invitations/:invitationId/revoke', async (request,
   response.status(204).end();
 });
 
-identityRouter.post('/drivers', async (request, response, next) => {
-  if (!env.clerkConfigured) {
-    next(new AppError(503, 'AUTH_NOT_CONFIGURED', 'Authentication is not configured.'));
-    return;
-  }
-
-  const { userId } = getAuth(request);
-  if (!userId) {
-    next(new AppError(401, 'UNAUTHENTICATED', 'Authentication is required.'));
-    return;
-  }
-
-  const actor = await resolveIdentity(userId, env.initialAdminClerkUserIds, users);
-  if (actor.role !== 'ADMIN') {
-    next(new AppError(403, 'ADMIN_REQUIRED', 'Administrator access is required.'));
-    return;
-  }
-
-  const parsedBody = provisionDriverRequest.safeParse(request.body);
-  if (!parsedBody.success) {
-    next(new AppError(400, 'VALIDATION_ERROR', 'Request validation failed.'));
-    return;
-  }
-
-  const clerkUser = await clerkClient.users.getUser(parsedBody.data.clerkUserId);
-  const emailAddress = clerkUser.primaryEmailAddress?.emailAddress ?? '';
-  const displayName = [clerkUser.firstName, clerkUser.lastName].filter(Boolean).join(' ') || emailAddress || 'Driver';
-  await provisionDriver(parsedBody.data.clerkUserId, { displayName, emailAddress }, users);
-  response.status(201).json({ data: { clerkUserId: parsedBody.data.clerkUserId, displayName, emailAddress: emailAddress || null, role: 'DRIVER' } });
-});
-
 identityRouter.get('/drivers', async (request, response, next) => {
   if (!env.clerkConfigured) {
     next(new AppError(503, 'AUTH_NOT_CONFIGURED', 'Authentication is not configured.'));
@@ -295,39 +299,4 @@ identityRouter.get('/drivers', async (request, response, next) => {
     displayName: displayName || emailAddress || 'Driver',
     emailAddress: emailAddress || null
   })) });
-});
-
-identityRouter.get('/drivers/search', async (request, response, next) => {
-  if (!env.clerkConfigured) {
-    next(new AppError(503, 'AUTH_NOT_CONFIGURED', 'Authentication is not configured.'));
-    return;
-  }
-
-  const { userId } = getAuth(request);
-  if (!userId) {
-    next(new AppError(401, 'UNAUTHENTICATED', 'Authentication is required.'));
-    return;
-  }
-  const actor = await resolveIdentity(userId, env.initialAdminClerkUserIds, users);
-  if (actor.role !== 'ADMIN') {
-    next(new AppError(403, 'ADMIN_REQUIRED', 'Administrator access is required.'));
-    return;
-  }
-
-  const parsedQuery = driverSearchQuery.safeParse(request.query);
-  if (!parsedQuery.success) {
-    next(new AppError(400, 'VALIDATION_ERROR', 'Search at least two characters.'));
-    return;
-  }
-  const result = await clerkClient.users.getUserList({ query: parsedQuery.data.query, limit: 20 });
-  const existingUserIds = new Set(await users.findExistingClerkUserIds(result.data.map((clerkUser) => clerkUser.id)));
-  const candidates = result.data.filter((clerkUser) => !existingUserIds.has(clerkUser.id)).map((clerkUser) => {
-    const emailAddress = clerkUser.primaryEmailAddress?.emailAddress ?? '';
-    return {
-      clerkUserId: clerkUser.id,
-      displayName: [clerkUser.firstName, clerkUser.lastName].filter(Boolean).join(' ') || emailAddress || 'Clerk user',
-      emailAddress: emailAddress || null
-    };
-  });
-  response.status(200).json({ data: candidates });
 });

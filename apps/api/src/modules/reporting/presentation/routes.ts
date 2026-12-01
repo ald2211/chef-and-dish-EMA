@@ -5,7 +5,7 @@ import { container } from '../../../container/register.js';
 import { env } from '../../../shared/config/env.js';
 import { AppError } from '../../../shared/errors/app-error.js';
 import { resolveIdentity } from '../../identity/application/resolve-identity.js';
-import type { IdentityUser } from '../../identity/domain/user.js';
+import type { AuthorizedIdentityUser } from '../../identity/domain/user.js';
 import { MongooseUserRepository } from '../../identity/infrastructure/mongoose-user-repository.js';
 import { MongooseEventRepository } from '../../events/infrastructure/mongoose-event-repository.js';
 import type { StockUnitOfWork } from '../../inventory/application/stock-unit-of-work.js';
@@ -30,7 +30,7 @@ const eventAuditQuery = z.object({
   paymentAfter: eventIdSchema.optional()
 }).strict();
 
-async function authenticatedAdmin(request: Request): Promise<IdentityUser> {
+async function authenticatedAdmin(request: Request): Promise<AuthorizedIdentityUser> {
   if (!env.clerkConfigured) throw new AppError(503, 'AUTH_NOT_CONFIGURED', 'Authentication is not configured.');
   const { userId } = getAuth(request);
   if (!userId) throw new AppError(401, 'UNAUTHENTICATED', 'Authentication is required.');

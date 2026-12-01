@@ -23,6 +23,18 @@ const accessNoticeCopy = {
     title: 'Your account is under verification',
     message: 'Ask your Chef & Dish administrator to grant access to this account. Once they confirm, check access again.'
   },
+  roleRequired: {
+    title: 'Your account is verified',
+    message: 'Ask your Chef & Dish administrator to assign your workspace role, then check access again.'
+  },
+  blocked: {
+    title: 'Your account is blocked',
+    message: 'Contact your Chef & Dish administrator for help restoring access.'
+  },
+  inactive: {
+    title: 'Your account is inactive',
+    message: 'Ask your Chef & Dish administrator to reactivate your account.'
+  },
   unavailable: {
     title: 'Couldn’t check workspace access',
     message: 'Please try again in a moment.'
@@ -45,7 +57,7 @@ function AccessNotice({ state, onRetry }: { state: keyof typeof accessNoticeCopy
         <div><h1 id="access-title">{title}</h1><p>{message}</p></div>
       </div>
       <div className="access-actions">
-        {onRetry && !checking && <button className="button" type="button" onClick={onRetry}>{state === 'restricted' ? 'Check access again' : 'Try again'}</button>}
+        {onRetry && !checking && <button className="button" type="button" onClick={onRetry}>{state === 'unavailable' ? 'Try again' : 'Check access again'}</button>}
         <SignOutButton><button className="button button-secondary" type="button">Sign out</button></SignOutButton>
       </div>
     </section>
@@ -78,8 +90,12 @@ function HomePage() {
   const role = identityQuery.data?.data.role;
   if (identityQuery.isFetching && (!role || identityQuery.isError)) return <AccessNotice state="checking" />;
   if (identityQuery.isError) {
-    const restricted = identityQuery.error instanceof ApiError && identityQuery.error.code === 'USER_NOT_PROVISIONED';
-    return <AccessNotice state={restricted ? 'restricted' : 'unavailable'} onRetry={() => void identityQuery.refetch()} />;
+    const code = identityQuery.error instanceof ApiError ? identityQuery.error.code : undefined;
+    const state = code === 'USER_NOT_PROVISIONED' ? 'restricted'
+      : code === 'USER_ROLE_REQUIRED' ? 'roleRequired'
+      : code === 'USER_BLOCKED' ? 'blocked'
+      : code === 'USER_INACTIVE' ? 'inactive' : 'unavailable';
+    return <AccessNotice state={state} onRetry={() => void identityQuery.refetch()} />;
   }
   if (!role) return <AccessNotice state="checking" />;
 
