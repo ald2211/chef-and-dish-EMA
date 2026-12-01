@@ -1,7 +1,7 @@
 import { useId, useRef, useState, type ReactNode } from 'react';
 import { useAuth } from '@clerk/react';
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowUpRight, ChevronRight } from 'lucide-react';
+import { ArrowUpRight, ChevronRight, RefreshCw } from 'lucide-react';
 import { apiRequest, eventAuditResponseSchema, eventMissingStockResponseSchema, eventsResponseSchema, overviewResponseSchema, type EventAudit } from '../../shared/api.js';
 import { AdminBilling } from './billing.js';
 import { AdminUserAccess } from './user-access.js';
@@ -61,7 +61,7 @@ export function AdminDashboard({ section, onSelect }: { section: AdminSection; o
     {section === 'overview' && <>
     <section className="section-heading">
       <div><p className="eyebrow">ADMIN WORKSPACE</p><h1>Operations overview</h1><p className="muted">Current stock, invoices, and payments.</p></div>
-      <button className="button button-secondary" type="button" onClick={() => void queryClient.invalidateQueries()}>Refresh</button>
+      <button className="button button-secondary" type="button" onClick={() => void queryClient.invalidateQueries()}><RefreshCw aria-hidden="true" size={16} />Refresh</button>
     </section>
 
     <section className="overview-totals" aria-label="Operations totals">

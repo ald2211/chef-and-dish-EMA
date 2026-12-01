@@ -1,6 +1,8 @@
 import { useEffect, useRef } from 'react';
 import { createRootRouteWithContext, Link, Outlet } from '@tanstack/react-router';
 import type { QueryClient } from '@tanstack/react-query';
+import { ArrowLeft } from 'lucide-react';
+import { BrandMark } from '../app/brand.js';
 
 export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()({
   component: Outlet,
@@ -19,12 +21,12 @@ function NotFoundPage() {
 
   return <main className="auth-screen not-found-screen" aria-labelledby="not-found-title">
     <div className="access-card not-found-card">
-      <div className="access-brand"><span className="brand-mark" aria-hidden="true">C&amp;D</span><span>Chef &amp; Dish</span></div>
+      <div className="access-brand"><BrandMark /><span>Chef &amp; Dish</span></div>
       <p className="eyebrow">404</p>
       <h1 id="not-found-title" ref={heading} tabIndex={-1}>Page not found</h1>
       <p className="muted">Check the address or return to the workspace.</p>
       <div className="access-actions">
-        <Link to="/" replace className="button">Go to workspace</Link>
+        <Link to="/" replace className="button"><ArrowLeft aria-hidden="true" size={17} />Go to workspace</Link>
       </div>
     </div>
   </main>;

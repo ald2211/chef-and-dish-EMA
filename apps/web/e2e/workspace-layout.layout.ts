@@ -122,6 +122,51 @@ async function assertNoPageOverflow(page: Page) {
   await expect.poll(() => page.locator('html').evaluate((root) => root.scrollWidth - root.clientWidth)).toBe(0);
 }
 
+test('branded mobile workspace supports quick navigation and serves home-screen assets', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mockWorkspace(page, 'ADMIN');
+  await page.goto('/');
+
+  const logo = page.locator('.workspace-topbar .brand-mark');
+  await expect.poll(() => logo.evaluate((image) => (image as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+  await expect(page.locator('link[rel="icon"]')).toHaveAttribute('href', '/brand/chef-and-dish-logo.ico');
+  await expect(page.locator('link[rel="apple-touch-icon"]')).toHaveAttribute('href', '/brand/app-icon-192.png');
+  expect((await page.request.get('/brand/chef-and-dish-logo.ico')).ok()).toBe(true);
+  const manifest = await page.request.get('/manifest.webmanifest');
+  expect(manifest.ok()).toBe(true);
+  expect(await manifest.json()).toMatchObject({ name: 'Chef & Dish', start_url: '/', display: 'standalone' });
+  const iconSizes = await page.evaluate(async () => Promise.all([192, 512].map(async (size) => {
+    const response = await fetch(`/brand/app-icon-${size}.png`);
+    const bitmap = await createImageBitmap(await response.blob());
+    const dimensions = [bitmap.width, bitmap.height];
+    bitmap.close();
+    return dimensions;
+  })));
+  expect(iconSizes).toEqual([[192, 192], [512, 512]]);
+
+  const quickNav = page.getByRole('navigation', { name: 'Quick navigation' });
+  await expect(quickNav.getByRole('button', { name: 'Overview', exact: true })).toHaveAttribute('aria-current', 'page');
+  await expect(quickNav.getByRole('button', { name: 'Stock', exact: true })).toHaveCSS('min-height', '52px');
+  await assertNoPageOverflow(page);
+  await page.screenshot({ path: testInfo.outputPath('branded-mobile.png'), fullPage: true });
+  await quickNav.getByRole('button', { name: 'Events', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Events', exact: true })).toBeVisible();
+  await expect(page.getByRole('main')).toBeFocused();
+  await quickNav.getByRole('button', { name: 'Stock', exact: true }).click();
+  const stockList = page.getByRole('list', { name: 'Item stock' });
+  const stockItem = stockList.getByRole('button', { name: /White dinner plate/ });
+  await expect(stockItem).toContainText('42');
+  await expect(stockItem).toContainText('Available');
+  await assertNoPageOverflow(page);
+  await stockItem.click();
+  await expect(page.getByRole('heading', { name: item.name, exact: true })).toBeVisible();
+
+  await quickNav.getByRole('button', { name: 'Open navigation' }).click();
+  const drawer = page.getByRole('dialog', { name: 'Chef & Dish navigation' });
+  await expect(drawer.getByRole('button', { name: 'Customers & billing' })).toBeVisible();
+  await expect(drawer.getByRole('button', { name: 'User management' })).toBeVisible();
+});
+
 for (const width of widths) {
   test(`page not found provides keyboard recovery at ${width}px`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width, height: 880 });
@@ -1188,14 +1233,20 @@ for (const width of widths) {
       }
       await expect(nav.getByRole('button', { name: 'Workforce ledger' })).toHaveCount(0);
       await nav.getByRole('button', { name: 'Stock management', exact: true }).click();
-      const itemStock = page.getByRole('table');
+      const itemStock = width < 768 ? page.getByRole('list', { name: 'Item stock' }) : page.getByRole('table');
       const itemButton = itemStock.getByRole('button', { name: /White dinner plate/ });
       await expect(itemButton).toBeVisible();
       await page.getByRole('searchbox', { name: 'Search items' }).fill('wrong SKU');
       await expect(page.getByText('No stock items found')).toBeVisible();
       await page.getByRole('searchbox', { name: 'Search items' }).clear();
-      await expect(itemStock.getByRole('columnheader', { name: 'Total quantity' })).toBeVisible();
-      await expect(itemStock.getByRole('cell', { name: '42', exact: true })).toBeVisible();
+      if (width < 768) {
+        await expect(itemButton).toContainText('Available');
+        await expect(itemButton).toContainText('42');
+        await expect(page.getByRole('table')).toHaveCount(0);
+      } else {
+        await expect(itemStock.getByRole('columnheader', { name: 'Total quantity' })).toBeVisible();
+        await expect(itemStock.getByRole('cell', { name: '42', exact: true })).toBeVisible();
+      }
       await itemButton.click();
       await expect(page.getByRole('heading', { name: 'Current quantities' })).toBeVisible();
       await expect(page.getByRole('columnheader', { name: 'Reserved', exact: true })).toBeVisible();

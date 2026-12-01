@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useAuth } from '@clerk/react';
+import { CalendarPlus } from 'lucide-react';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
 import { apiRequest, apiRequestNoContent, eventAuditResponseSchema, eventSchema, eventStockLinesSchema, itemPageSchema } from '../../shared/api.js';
@@ -84,7 +85,7 @@ export function AdminEvents() {
     onEdit={() => { setOpenedEvent(null); setSelected(openedEvent); setModal('edit'); }}
   />;
   return <div className="dashboard-grid">
-    <section className="section-heading"><div><p className="eyebrow">SCHEDULING</p><h1>Events</h1><p className="muted">Create events, assign drivers, and manage their status.</p></div><button className="button" type="button" onClick={() => { setSelected(null); setModal('create'); }}>Add event</button></section>
+    <section className="section-heading"><div><p className="eyebrow">SCHEDULING</p><h1>Events</h1><p className="muted">Create events, assign drivers, and manage their status.</p></div><button className="button" type="button" onClick={() => { setSelected(null); setModal('create'); }}><CalendarPlus aria-hidden="true" size={17} />Add event</button></section>
     {feedback && <p className="success-message" role="status">{feedback}</p>}
     <section className="panel"><div className="event-filters"><label>Search events<input type="search" value={search} onChange={(event) => setSearch(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') applyFilters(); }} placeholder="Event name or location" /></label><label>Status<select value={status} onChange={(event) => setStatus(event.target.value)}><option value="ALL">All statuses</option>{statusSchema.options.map((value) => <option key={value} value={value}>{labels[value]}</option>)}</select></label><button className="button button-secondary" type="button" onClick={applyFilters}>Apply</button></div>
       {query.isPending ? <p className="muted">Loading events…</p> : query.isError ? <p className="error-message">{query.error.message}</p> : events.length === 0 ? <div className="empty-state"><h2>No events found</h2><p className="muted">Try another search or add your first event.</p></div> : <div className="managed-event-list">{events.map((event) => <EventCard key={event.id} event={event} driverNames={driverNames} drivers={driversQuery.data?.data ?? []} assigning={assign.isPending} onAssign={(clerkUserId) => assign.mutate({ eventId: event.id, clerkUserId })} onOpen={() => setOpenedEvent(event)} onEdit={() => { setSelected(event); setModal('edit'); }} onDelete={() => { setSelected(event); setModal('delete'); }} />)}</div>}

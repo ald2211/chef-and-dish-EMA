@@ -529,3 +529,11 @@ Immediate next slice: continue Phase 20 with isolated API persistence and browse
 - Restored bordered cards and use one sentence per item action with quantity, item name, actor, and an inline timestamp. Long entries wrap on smaller screens.
 - The activity report resolves trip, stock movement, and reconciliation display names in one lookup. Existing records supply the actor IDs, so no migration is required.
 - Workspace lint, typecheck, OpenAPI validation, targeted unit tests, and Chromium checks passed.
+
+## Chef & Dish branding and mobile workspace (2026-12-02)
+
+- Added the supplied JPEG to the workspace, sign-in, access, and recovery screens and the supplied ICO as the favicon. The standalone web app manifest and home-screen icons use the same branding.
+- The shared color palette, buttons, forms, and navigation use the logo’s espresso and ivory colors. Existing status colors remain distinct.
+- Mobile admins have a bottom navigation bar and a touch-friendly stock list. Drivers use a branded sticky header with one-handed trip controls. No API or migration changes are required.
+- Web lint, typecheck, unit tests, and production build passed. Chromium passed 27 checks across five viewport widths, including mobile navigation, brand assets, and driver controls.
+- Deploy the web build to expose the updated interface and home-screen assets over HTTPS.

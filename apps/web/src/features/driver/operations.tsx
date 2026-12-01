@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useAuth } from '@clerk/react';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { ArrowDownToLine, ArrowRight, ArrowUpFromLine, Check, Plus } from 'lucide-react';
 import { z } from 'zod';
 import { apiRequest, eventStockLinesSchema, eventsResponseSchema, itemPageSchema, tripListSchema, tripResponseSchema, type EventAllocation } from '../../shared/api.js';
 import { useEventAllocations } from '../inventory/event-allocations.js';
@@ -163,7 +164,7 @@ export function DriverOperations() {
     {eventsQuery.isError && <section className="panel driver-notice error-message" role="alert">Could not load your assigned events: {eventsQuery.error.message}<button className="button button-secondary" type="button" onClick={() => void eventsQuery.refetch()}>Try again</button></section>}
     {!eventsQuery.isPending && !eventsQuery.isError && events.length === 0 && <section className="panel driver-empty"><strong>No events assigned yet</strong><span>Ask your admin to assign you to an event. It will appear here when it is ready.</span></section>}
     {events.length > 0 && <section className="driver-event-list">{events.map((event) => <button className="driver-event-card" type="button" key={event.id} onClick={() => { setEventId(event.id); setOperation('LOAD'); setLines([]); setFeedback(null); setIdempotencyKey(newIdempotencyKey()); setCorrectionTripId(null); setCorrectionReason(''); }}>
-      <span className={`status-badge ${event.status.toLowerCase()}`}>{event.status === 'UPCOMING' ? 'Upcoming' : event.status === 'ACTIVE' ? 'Active' : 'Closed'}</span><strong>{event.name}</strong><span className="driver-event-meta">{new Date(event.startsAt).toLocaleString()} · {event.location}</span><span className="driver-event-action">Open event <b aria-hidden="true">→</b></span>
+      <span className={`status-badge ${event.status.toLowerCase()}`}>{event.status === 'UPCOMING' ? 'Upcoming' : event.status === 'ACTIVE' ? 'Active' : 'Closed'}</span><strong>{event.name}</strong><span className="driver-event-meta">{new Date(event.startsAt).toLocaleString()} · {event.location}</span><span className="driver-event-action">Open event <ArrowRight aria-hidden="true" size={17} /></span>
     </button>)}</section>}
   </div>;
 
@@ -175,8 +176,8 @@ export function DriverOperations() {
     {selectedEvent?.status === 'ACTIVE' && <section className="panel trip-panel">
       {correctionTripId && <p className="driver-correction-banner" role="status"><strong>Correcting your latest trip</strong><span>The original will stay in the history. Enter the corrected quantities and a reason.</span></p>}
       <div className="driver-form-heading"><div><p className="eyebrow">{correctionTripId ? 'CORRECTION' : 'NEW TRIP'}</p><h2>{correctionTripId ? 'Review trip details' : 'What are you doing?'}</h2></div><div className="operation-toggle" role="group" aria-label="Trip operation">
-        <button type="button" aria-pressed={operation === 'LOAD'} disabled={Boolean(correctionTripId) || tripMutation.isPending} className={operation === 'LOAD' ? 'toggle-button selected' : 'toggle-button'} onClick={() => changeOperation('LOAD')}>Load</button>
-        <button type="button" aria-pressed={operation === 'UNLOAD'} disabled={Boolean(correctionTripId) || tripMutation.isPending} className={operation === 'UNLOAD' ? 'toggle-button selected' : 'toggle-button'} onClick={() => changeOperation('UNLOAD')}>Unload return</button>
+        <button type="button" aria-pressed={operation === 'LOAD'} disabled={Boolean(correctionTripId) || tripMutation.isPending} className={operation === 'LOAD' ? 'toggle-button selected' : 'toggle-button'} onClick={() => changeOperation('LOAD')}><ArrowUpFromLine aria-hidden="true" size={16} />Load</button>
+        <button type="button" aria-pressed={operation === 'UNLOAD'} disabled={Boolean(correctionTripId) || tripMutation.isPending} className={operation === 'UNLOAD' ? 'toggle-button selected' : 'toggle-button'} onClick={() => changeOperation('UNLOAD')}><ArrowDownToLine aria-hidden="true" size={16} />Unload return</button>
       </div></div>
       <form className="trip-form" onSubmit={submitTrip}>
         {choosingLoad && <div>
@@ -194,7 +195,7 @@ export function DriverOperations() {
         </p>}
         {correctionTripId && <><label>Why are you correcting this trip?<input value={correctionReason} disabled={tripMutation.isPending} maxLength={240} onChange={(event) => changeForm(() => setCorrectionReason(event.target.value))} required /></label><button type="button" className="text-button" disabled={tripMutation.isPending} onClick={() => { setCorrectionTripId(null); setCorrectionReason(''); setLines(operation === 'LOAD' ? [] : [blankLine()]); setFeedback(null); setIdempotencyKey(newIdempotencyKey()); }}>Cancel correction</button></>}
         {!choosingLoad && <>
-          <div className="trip-lines-heading"><div><h2>Items on this trip</h2><p className="muted">Choose each item once and enter a whole quantity.</p></div><button className="button button-secondary button-small" type="button" onClick={() => changeForm(() => setLines((current) => [...current, blankLine()]))} disabled={tripMutation.isPending || lines.length >= 100}>+ Add item</button></div>
+          <div className="trip-lines-heading"><div><h2>Items on this trip</h2><p className="muted">Choose each item once and enter a whole quantity.</p></div><button className="button button-secondary button-small" type="button" onClick={() => changeForm(() => setLines((current) => [...current, blankLine()]))} disabled={tripMutation.isPending || lines.length >= 100}><Plus aria-hidden="true" size={15} />Add item</button></div>
           {lines.map((line, index) => <div className="trip-line load-line" key={line.rowId}>
             <label>Item {index + 1}<select value={line.itemId} disabled={tripMutation.isPending} onChange={(event) => updateLine(line.rowId, 'itemId', event.target.value)} required><option value="">Choose an item</option>{[...itemById.values()].filter((item) => item.id === line.itemId || (itemCapacity.get(item.id) ?? 0) > 0 || correctionTrip?.lines.some((oldLine) => oldLine.itemId === item.id)).map((item) => <option key={item.id} value={item.id}>{item.name} ({item.unit})</option>)}</select>{line.itemId && <small className="muted">{itemCapacity.get(line.itemId) ?? 0} {operation === 'LOAD' ? 'remaining in allocation' : 'still to return'}</small>}</label>
             <label>{operation === 'LOAD' ? 'Loaded quantity' : 'Returned intact'}<input type="number" inputMode="numeric" min={operation === 'LOAD' ? '1' : '0'} step="1" value={line.quantity} disabled={tripMutation.isPending} onChange={(event) => updateLine(line.rowId, 'quantity', event.target.value)} required /></label>
@@ -204,7 +205,7 @@ export function DriverOperations() {
           <div className="list-more-row">{itemsQuery.hasNextPage && <button className="text-button" type="button" disabled={itemsQuery.isFetchingNextPage} onClick={() => void itemsQuery.fetchNextPage()}>Load more items</button>}{operation === 'LOAD' && moreAllocations}</div>
         </>}
         {feedback && <p className={feedback.kind === 'success' ? 'success-message' : 'error-message'} role="status">{feedback.message}</p>}
-        <button className="button trip-submit" type="submit" disabled={tripMutation.isPending || !lines.length || hasReleasedSelection || (!correctionTripId && (currentStock.isPending || currentStock.isError))}>{tripMutation.isPending ? 'Saving trip…' : correctionTripId ? 'Save correction' : `Record ${operation === 'LOAD' ? 'load' : 'unload'} trip`}</button>
+        <button className="button trip-submit" type="submit" disabled={tripMutation.isPending || !lines.length || hasReleasedSelection || (!correctionTripId && (currentStock.isPending || currentStock.isError))}><Check aria-hidden="true" size={18} />{tripMutation.isPending ? 'Saving trip…' : correctionTripId ? 'Save correction' : `Record ${operation === 'LOAD' ? 'load' : 'unload'} trip`}</button>
       </form>
     </section>}
     {eventId && <>

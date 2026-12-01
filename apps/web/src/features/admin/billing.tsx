@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { useAuth } from '@clerk/react';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { CircleCheck, RefreshCw } from 'lucide-react';
 import { z } from 'zod';
 import { apiRequest, eventAuditResponseSchema, type EventSummary } from '../../shared/api.js';
 import { saveInvoicePdf, type InvoiceDocument } from './invoice-pdf.js';
@@ -393,7 +394,7 @@ export function AdminBilling({ events }: { events: EventSummary[] }) {
     </section>
 
     <section className="panel">
-      <div className="panel-heading"><div><p className="eyebrow">INVOICE REGISTER</p><h2>Invoices and payments</h2><p className="muted">Filter customer invoices, events, and unpaid balances.</p></div><button className="button button-secondary button-small" type="button" onClick={() => void queryClient.invalidateQueries({ queryKey: ['invoices'] })}>Refresh</button></div>
+      <div className="panel-heading"><div><p className="eyebrow">INVOICE REGISTER</p><h2>Invoices and payments</h2><p className="muted">Filter customer invoices, events, and unpaid balances.</p></div><button className="button button-secondary button-small" type="button" onClick={() => void queryClient.invalidateQueries({ queryKey: ['invoices'] })}><RefreshCw aria-hidden="true" size={15} />Refresh</button></div>
       <div className="billing-filter-row"><label>Customer<select value={invoiceCustomerFilter} onChange={(event) => setInvoiceCustomerFilter(event.target.value)}><option value="">All customers</option>{customers.map((customer) => <option key={customer.id} value={customer.id}>{customer.name}</option>)}</select></label><label>Event<select value={invoiceEventFilter} onChange={(event) => setInvoiceEventFilter(event.target.value)}><option value="">All events</option>{events.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}</select></label><label>Balance<select value={invoiceBalanceFilter} onChange={(event) => setInvoiceBalanceFilter(event.target.value)}><option value="">All invoices</option><option value="PENDING">Pending payment</option><option value="SETTLED">Settled</option><option value="DRAFT">Draft</option></select></label></div>
       {invoicesQuery.isPending ? <p className="muted">Loading invoices...</p> : invoicesQuery.isError ? <p className="error-message">{invoicesQuery.error.message}</p> : invoices.length === 0 ? <p className="muted">No invoices yet. Create a draft above.</p> : <div className="invoice-list">{invoices.map((invoice) => { const customer = customersById.get(invoice.customerId); const name = customer?.name ?? (recentCustomer?.id === invoice.customerId ? recentCustomer.name : invoice.customerId); const eventName = invoice.eventId ? eventNames.get(invoice.eventId) : undefined; return <InvoiceCard key={invoice.id} invoice={invoice} customerName={name} {...(customer ? { customerDetails: customer } : {})} {...(eventName ? { eventName } : {})} onEdit={() => startEditing(invoice, name)} />; })}</div>}
       {invoicesQuery.hasNextPage && <button className="text-button" type="button" disabled={invoicesQuery.isFetchingNextPage} onClick={() => void invoicesQuery.fetchNextPage()}>{invoicesQuery.isFetchingNextPage ? 'Loading...' : 'Load more invoices'}</button>}
@@ -599,7 +600,7 @@ function InvoiceCard({ invoice, customerName, customerDetails, eventName, onEdit
       <label>Payment (INR)<input type="number" min="0.01" step="0.01" value={paymentAmount} onChange={(event) => { setPaymentAmount(event.target.value); setPaymentKey(newKey()); }} required /></label>
       <label>Method<select value={paymentMethod} onChange={(event) => { setPaymentMethod(event.target.value); setPaymentKey(newKey()); }}><option value="UPI">UPI</option><option value="CASH">Cash</option><option value="BANK_TRANSFER">Bank transfer</option><option value="CARD">Card</option><option value="CHEQUE">Cheque</option></select></label>
       <label>Reference<input value={reference} maxLength={120} onChange={(event) => { setReference(event.target.value); setPaymentKey(newKey()); }} /></label>
-      <button className="button button-small" type="submit" disabled={paymentMutation.isPending}>{paymentMutation.isPending ? 'Recording...' : 'Record payment'}</button>
+      <button className="button button-small" type="submit" disabled={paymentMutation.isPending}><CircleCheck aria-hidden="true" size={16} />{paymentMutation.isPending ? 'Recording...' : 'Record payment'}</button>
     </form>}
     {(issueMutation.isError || paymentMutation.isError) && <p className="error-message" role="status">{issueMutation.error?.message ?? paymentMutation.error?.message ?? 'The request could not be completed.'}</p>}
     {errorMessage && <p className="error-message" role="status">{errorMessage}</p>}

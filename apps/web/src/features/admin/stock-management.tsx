@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { useAuth } from '@clerk/react';
+import { ChevronRight, PackagePlus, RefreshCw } from 'lucide-react';
 import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
 import { apiRequest, itemPageSchema, stockBalancePageSchema, stockMovementPageSchema } from '../../shared/api.js';
@@ -168,8 +169,14 @@ export function AdminStockManagement() {
   if (selectedItem && showingDetails) return <StockItemDetails item={selectedItem} balances={balances} history={itemHistory} balancesLoading={balancesQuery.isPending} historyLoading={historyQuery.isPending} balancesError={balancesQuery.error?.message} historyError={historyQuery.error?.message} canLoadHistory={historyQuery.hasNextPage} loadingHistory={historyQuery.isFetchingNextPage} onLoadHistory={() => void historyQuery.fetchNextPage()} onBack={() => { setSelectedItem(null); setSelectedItemId(''); setShowingDetails(false); }} />;
 
   const filteredItems = items.filter((item) => `${item.sku} ${item.name}`.toLowerCase().includes(search.trim().toLowerCase()));
+  function openStockItem(item: StockItem) {
+    setSelectedItem(item);
+    setSelectedItemId(item.id);
+    setShowingDetails(true);
+  }
+
   return <div className="dashboard-grid stock-management-page">
-    <section className="section-heading"><div><p className="eyebrow">INVENTORY</p><h1>Stock management</h1><p className="muted">Keep item quantities accurate and review every change.</p></div><button className="button button-secondary" type="button" onClick={() => void stockQuery.refetch()}>Refresh</button></section>
+    <section className="section-heading"><div><p className="eyebrow">INVENTORY</p><h1>Stock management</h1><p className="muted">Keep item quantities accurate and review every change.</p></div><button className="button button-secondary" type="button" onClick={() => void stockQuery.refetch()}><RefreshCw aria-hidden="true" size={16} />Refresh</button></section>
     {feedback && <p className={feedback.error ? 'error-message' : 'success-message'} role="status">{feedback.text}</p>}
     {pendingOpeningStock && <div className="stock-opening-retry"><p className="error-message">The item was created, but opening stock was not confirmed. Retry safely with the same request key before recording another quantity.</p><button className="button button-secondary" type="button" disabled={retryOpeningStock.isPending} onClick={() => retryOpeningStock.mutate(pendingOpeningStock)}>{retryOpeningStock.isPending ? 'Checking stock record…' : 'Retry opening stock safely'}</button>{retryOpeningStock.isError && <p className="error-message">{retryOpeningStock.error.message}</p>}</div>}
       <div className="stock-subtabs" role="tablist" aria-label="Stock management actions"><button role="tab" aria-selected={stockTab === 'update'} className={stockTab === 'update' ? 'stock-subtab active' : 'stock-subtab'} type="button" onClick={() => setStockTab('update')}>Update stock</button><button role="tab" aria-selected={stockTab === 'add'} className={stockTab === 'add' ? 'stock-subtab active' : 'stock-subtab'} type="button" onClick={() => setStockTab('add')}>Add item</button></div>
@@ -198,7 +205,23 @@ export function AdminStockManagement() {
         </form>
       </section>
       <section className="panel"><div className="panel-heading stock-list-heading"><div><p className="eyebrow">ITEM STOCK</p><h2>All items</h2><p className="muted">Missing counts reflect finalized reconciliation.</p></div><label className="stock-search">Search items<input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Name or SKU" /></label></div>
-        {stockQuery.isPending ? <p className="muted">Loading items…</p> : stockQuery.isError ? <p className="error-message">{stockQuery.error.message}</p> : filteredItems.length === 0 ? <div className="empty-state"><h2>No stock items found</h2><p className="muted">Add an item or change your search.</p></div> : <div className="stock-table-wrap"><table className="stock-table"><thead><tr><th>Item</th><th>Total quantity</th><th>Current</th><th>Available</th><th>Missing</th></tr></thead><tbody>{filteredItems.map((item) => <tr key={item.id}><td><button className="stock-item-link" type="button" onClick={() => { setSelectedItem(item); setSelectedItemId(item.id); setShowingDetails(true); }}>{item.name}<small>{item.sku} · {item.unit}</small></button></td><td>{item.total}</td><td>{item.current}</td><td>{item.available}</td><td>{item.missing}</td></tr>)}</tbody></table></div>}
+        {stockQuery.isPending ? <p className="muted">Loading items…</p> : stockQuery.isError ? <p className="error-message">{stockQuery.error.message}</p> : filteredItems.length === 0 ? <div className="empty-state"><h2>No stock items found</h2><p className="muted">Add an item or change your search.</p></div> : <>
+          <div className="stock-table-wrap stock-catalog-table"><table className="stock-table">
+            <thead><tr><th>Item</th><th>Total quantity</th><th>Current</th><th>Available</th><th>Missing</th></tr></thead>
+            <tbody>{filteredItems.map((item) => <tr key={item.id}>
+              <td><button className="stock-item-link" type="button" onClick={() => openStockItem(item)}>{item.name}<small>{item.sku} · {item.unit}</small></button></td>
+              <td>{item.total}</td><td>{item.current}</td><td>{item.available}</td><td>{item.missing}</td>
+            </tr>)}</tbody>
+          </table></div>
+          <ul className="stock-mobile-list" aria-label="Item stock">{filteredItems.map((item) => <li key={item.id}>
+            <button className="stock-mobile-item" type="button" onClick={() => openStockItem(item)}>
+              <span className="stock-mobile-name"><strong>{item.name}</strong><small>{item.sku} · {item.unit}</small></span>
+              <span className="stock-mobile-available"><strong>{item.available}</strong><small>Available</small></span>
+              <ChevronRight aria-hidden="true" size={16} />
+              <span className="stock-mobile-totals">Total {item.total} · Current {item.current} · Missing {item.missing}</span>
+            </button>
+          </li>)}</ul>
+        </>}
         {stockQuery.hasNextPage && <button className="text-button" type="button" disabled={stockQuery.isFetchingNextPage} onClick={() => void stockQuery.fetchNextPage()}>{stockQuery.isFetchingNextPage ? 'Loading…' : 'Load more items'}</button>}
       </section>
     </>}
@@ -206,7 +229,7 @@ export function AdminStockManagement() {
       <label>Item name<input value={newItem.name} maxLength={160} onChange={(event) => setNewItem({ ...newItem, name: event.target.value })} placeholder="Dinner plate" required /></label>
       <label>Unit<input value={newItem.unit} maxLength={40} onChange={(event) => setNewItem({ ...newItem, unit: event.target.value })} placeholder="pieces" required /></label>
       <label>Opening quantity<input type="number" min="0" max={MAX_STOCK_UNITS} step="1" value={newItem.initialQuantity} onChange={(event) => setNewItem({ ...newItem, initialQuantity: event.target.value })} /><small>Whole units only; maximum {MAX_STOCK_UNITS.toLocaleString()} per item.</small></label>
-      <button className="button" disabled={addItem.isPending}>{addItem.isPending ? 'Adding…' : 'Add item'}</button>
+      <button className="button" disabled={addItem.isPending}><PackagePlus aria-hidden="true" size={17} />{addItem.isPending ? 'Adding…' : 'Add item'}</button>
     </form></section>}
   </div>;
 }

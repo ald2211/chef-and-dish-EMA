@@ -2,7 +2,9 @@ import { useState } from 'react';
 import { SignInButton, SignOutButton, UserButton, useAuth } from '@clerk/react';
 import { useQuery } from '@tanstack/react-query';
 import { createRoute } from '@tanstack/react-router';
-import { AdminLayout } from '../app/workspace-layout.js';
+import { LogIn } from 'lucide-react';
+import { BrandMark } from '../app/brand.js';
+import { AdminLayout, DriverLayout } from '../app/workspace-layout.js';
 import { ApiError, apiRequest, identityResponseSchema } from '../shared/api.js';
 import { AdminDashboard, type AdminSection } from '../features/admin/dashboard.js';
 import { AdminEvents } from '../features/admin/events.js';
@@ -51,7 +53,7 @@ function AccessNotice({ state, onRetry }: { state: keyof typeof accessNoticeCopy
 
   return <main className="auth-screen">
     <section className="access-card" aria-labelledby="access-title">
-      <div className="access-brand"><span className="brand-mark" aria-hidden="true">C&amp;D</span><span>Chef &amp; Dish</span></div>
+      <div className="access-brand"><BrandMark /><span>Chef &amp; Dish</span></div>
       <div className={checking ? 'access-notice' : 'access-notice access-notice-attention'} role="status">
         <span className={checking ? 'access-spinner' : 'access-notice-icon'} aria-hidden="true">{checking ? null : '!'}</span>
         <div><h1 id="access-title">{title}</h1><p>{message}</p></div>
@@ -80,9 +82,9 @@ function HomePage() {
 
   if (!isLoaded) return <main className="auth-screen"><p>Loading account...</p></main>;
   if (!isSignedIn) return <main className="auth-screen"><section className="login-card">
-    <span className="brand-mark" aria-hidden="true">C&amp;D</span><p className="eyebrow">EVENT OPERATIONS</p>
+    <BrandMark /><p className="eyebrow">EVENT OPERATIONS</p>
     <h1>Chef &amp; Dish</h1><p className="muted">{frontendPreview ? `Frontend preview. ${accessNoticeCopy.preview.message}` : 'Sign in to manage event stock and operations.'}</p>
-    <SignInButton mode="modal"><button className="button" type="button">Sign in</button></SignInButton>
+    <SignInButton mode="modal"><button className="button" type="button"><LogIn aria-hidden="true" size={17} />Sign in</button></SignInButton>
   </section></main>;
 
   if (frontendPreview) return <AccessNotice state="preview" />;
@@ -106,17 +108,5 @@ function HomePage() {
     }} />}
   </AdminLayout>;
 
-  return <div className="app-shell">
-    <aside className="sidebar"><a className="brand" href="/" aria-label="Chef and Dish home"><span className="brand-mark">C&amp;D</span><span>Chef <i>&amp;</i> Dish</span></a>
-      <p className="nav-caption">WORKSPACE</p><nav className="sidebar-nav" aria-label="Workspace navigation">
-        <div className="nav-item active"><span className="nav-dot" />Stock trips</div>
-      </nav>
-      <div className="sidebar-foot"><span className="status-dot" />Connected workspace</div>
-    </aside>
-    <div className="main-column"><header className="topbar"><div><span className="topbar-label">CHEF &amp; DISH</span><span className="topbar-separator">/</span><span>Driver</span></div><UserButton /></header>
-      <main className="workspace-content">
-        <DriverOperations />
-      </main>
-    </div>
-  </div>;
+  return <DriverLayout account={<UserButton />}><DriverOperations /></DriverLayout>;
 }

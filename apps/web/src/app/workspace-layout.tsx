@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
-  CalendarDays, Check, ClipboardList, LayoutDashboard, Link2, Menu, Package,
+  CalendarDays, Check, ClipboardList, Ellipsis, LayoutDashboard, Link2, Package,
   PanelLeftClose, PanelLeftOpen, ReceiptText, ShieldCheck, X, type LucideIcon
 } from 'lucide-react';
 import type { AdminSection } from '../features/admin/dashboard.js';
 import { getPublicWorkspaceUrl } from '../shared/workspace-url.js';
+import { BrandMark } from './brand.js';
 
 const navigation: { label: string; pages: { id: AdminSection; label: string; icon: LucideIcon }[] }[] = [
   { label: 'Operations', pages: [
@@ -19,8 +20,14 @@ const navigation: { label: string; pages: { id: AdminSection; label: string; ico
 ];
 
 function WorkspaceBrand() {
-  return <a className="brand workspace-brand" href="/" aria-label="Chef and Dish home"><span className="brand-mark" aria-hidden="true">C&amp;D</span><span className="workspace-brand-label">Chef <i>&amp;</i> Dish</span></a>;
+  return <a className="brand workspace-brand" href="/" aria-label="Chef and Dish home"><BrandMark /><span className="workspace-brand-label">Chef &amp; Dish</span></a>;
 }
+
+const mobileNavigation = [
+  { id: 'overview', label: 'Overview', icon: LayoutDashboard },
+  { id: 'events', label: 'Events', icon: CalendarDays },
+  { id: 'stock-management', label: 'Stock', icon: Package }
+] satisfies { id: AdminSection; label: string; icon: LucideIcon }[];
 
 function AdminNavigation({ id, active, compact = false, onSelect }: { id?: string; active: AdminSection; compact?: boolean; onSelect: (page: AdminSection) => void }) {
   return <nav id={id} className="workspace-nav" aria-label="Workspace navigation">
@@ -80,6 +87,7 @@ export function AdminLayout({ active, onSelect, account, children }: { active: A
   const drawerRef = useRef<HTMLDialogElement>(null);
   const drawerPanelRef = useRef<HTMLDivElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const mainRef = useRef<HTMLElement>(null);
 
   async function closeDrawer() {
     const drawer = drawerRef.current;
@@ -127,18 +135,28 @@ export function AdminLayout({ active, onSelect, account, children }: { active: A
     <div className="main-column">
       <header className="topbar workspace-topbar">
         <div className="workspace-topbar-label">
-          <button type="button" className="workspace-mobile-menu workspace-icon-button" aria-label="Open navigation" aria-haspopup="dialog" aria-controls="admin-navigation-drawer" aria-expanded={drawerOpen} onClick={(event) => {
-            event.currentTarget.focus();
-            drawerRef.current?.showModal();
-            closeButtonRef.current?.focus();
-            setDrawerOpen(true);
-          }}><Menu aria-hidden="true" size={20} /></button>
+          <div className="workspace-mobile-brand"><BrandMark /></div>
           <div><span className="topbar-label">CHEF &amp; DISH</span><span className="topbar-separator">/</span><span>Admin</span></div>
         </div>
-        {account}
+        <div className="workspace-account">{account}</div>
       </header>
-      <main id="workspace-main" tabIndex={-1} className="workspace-content">{children}</main>
+      <main ref={mainRef} id="workspace-main" tabIndex={-1} className="workspace-content">{children}</main>
     </div>
+    <nav className="workspace-mobile-nav" aria-label="Quick navigation">
+      {mobileNavigation.map(({ id, label, icon: Icon }) => <button key={id} type="button" aria-current={active === id ? 'page' : undefined} onClick={() => {
+        if (active === id) return;
+        onSelect(id);
+        window.scrollTo(0, 0);
+        window.requestAnimationFrame(() => mainRef.current?.focus({ preventScroll: true }));
+      }}><Icon aria-hidden="true" size={20} strokeWidth={1.9} /><span>{label}</span></button>)}
+      <button type="button" aria-label="Open navigation" aria-haspopup="dialog" aria-controls="admin-navigation-drawer" aria-expanded={drawerOpen}
+        aria-current={active === 'billing' || active === 'user-access' ? 'page' : undefined} onClick={(event) => {
+          event.currentTarget.focus();
+          drawerRef.current?.showModal();
+          closeButtonRef.current?.focus();
+          setDrawerOpen(true);
+        }}><Ellipsis aria-hidden="true" size={21} /><span>More</span></button>
+    </nav>
     <dialog
       ref={drawerRef}
       id="admin-navigation-drawer"
@@ -161,14 +179,14 @@ export function AdminLayout({ active, onSelect, account, children }: { active: A
 }
 
 export function DriverLayout({ account, children }: { account: ReactNode; children: ReactNode }) {
-  return <div className="driver-shell bg-muted/30">
+  return <div className="driver-shell">
     <a className="workspace-skip" href="#workspace-main">Skip to content</a>
     <header className="driver-topbar">
-      <div className="driver-topbar-inner flex items-center justify-between gap-3">
+      <div className="driver-topbar-inner">
         <WorkspaceBrand />
-        <div className="flex shrink-0 items-center gap-3"><span className="driver-header-label text-muted-foreground"><ClipboardList aria-hidden="true" size={16} />Driver</span><div className="workspace-account">{account}</div></div>
+        <div className="driver-topbar-account"><span className="driver-header-label"><ClipboardList aria-hidden="true" size={16} />Driver</span><div className="workspace-account">{account}</div></div>
       </div>
     </header>
-    <main id="workspace-main" tabIndex={-1} className="driver-main">{children}</main>
+    <main id="workspace-main" tabIndex={-1} className="driver-main workspace-content">{children}</main>
   </div>;
 }
