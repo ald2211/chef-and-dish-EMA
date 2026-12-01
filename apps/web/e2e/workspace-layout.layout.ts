@@ -44,6 +44,7 @@ async function mockWorkspace(page: Page, role: 'ADMIN' | 'DRIVER', options: { em
     if (path === `/api/v1/reports/events/${eventId}/audit` || path === `/api/v1/reports/events/${upcomingEvent.id}/audit`) {
       const empty = path.includes(upcomingEvent.id);
       const hasNextTrip = new URL(route.request().url()).searchParams.has('tripAfter');
+      const hasNextInvoice = new URL(route.request().url()).searchParams.has('invoiceAfter');
       return route.fulfill({ json: { data: {
         event: empty ? upcomingEvent : event,
         stock: {
@@ -62,9 +63,14 @@ async function mockWorkspace(page: Page, role: 'ADMIN' | 'DRIVER', options: { em
           ] } : null
         },
         invoices: { data: empty ? [] : [{
-          id: 'layout-invoice', status: 'ISSUED', invoiceNumber: 'INV-002', totalMinor: 900000,
-          paidMinor: 150000, dueMinor: 750000, paymentStatus: 'PARTIALLY_PAID', createdAt: '2026-11-26T13:30:00Z'
-        }], pagination },
+          id: hasNextInvoice ? 'older-invoice' : 'layout-invoice', status: 'ISSUED',
+          invoiceNumber: hasNextInvoice ? 'INV-003' : 'INV-002', totalMinor: hasNextInvoice ? 50000 : 900000,
+          paidMinor: hasNextInvoice ? 0 : 150000, creditedMinor: hasNextInvoice ? 0 : 100000, dueMinor: hasNextInvoice ? 50000 : 650000,
+          paymentStatus: hasNextInvoice ? 'UNPAID' : 'PARTIALLY_PAID', createdAt: '2026-11-26T13:30:00Z'
+        }], pagination: { nextCursor: empty || hasNextInvoice ? null : '64b000000000000000000008' } },
+        invoiceSummary: empty
+          ? { currency: 'INR', issuedCount: 0, totalMinor: 0, paidMinor: 0, creditedMinor: 0, dueMinor: 0 }
+          : { currency: 'INR', issuedCount: 2, totalMinor: 950000, paidMinor: 150000, creditedMinor: 100000, dueMinor: 700000 },
         payments: { data: [], pagination }
       } } });
     }
@@ -465,6 +471,70 @@ test('admin shares an issued invoice through WhatsApp', async ({ page }) => {
   await dialog.getByRole('button', { name: 'Share PDF', exact: true }).click();
   await expect(page.locator('html')).toHaveAttribute('data-shared-invoice', 'INV-2026-001.pdf');
   await expect(dialog).toHaveCount(0);
+});
+
+test('admin confirms a balance waiver and sees waiver history in Billing and Events', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mockWorkspace(page, 'ADMIN');
+  const customerId = '64b000000000000000000009';
+  const invoice = {
+    id: '64b000000000000000000008', eventId, customerId, currency: 'INR', status: 'ISSUED',
+    invoiceNumber: 'INV-2026-001', lines: [{ description: item.name, quantity: 1, lineSubtotalMinor: 50000, discountMinor: 0 }],
+    subtotalMinor: 50000, discountMinor: 0, taxRateBps: 0, taxMinor: 0, totalMinor: 50000,
+    paidMinor: 10000, creditedMinor: 5000, dueMinor: 35000, paymentStatus: 'PARTIALLY_PAID', createdAt: event.startsAt
+  };
+  const firstNote = { id: 'note-1', invoiceId: invoice.id, creditNoteNumber: 'CN-2026-000001', amountMinor: 5000,
+    reason: 'Original goodwill adjustment', recordedByClerkUserId: 'layout-user', createdAt: event.startsAt };
+  const notes = [firstNote];
+  let attempts = 0;
+  await page.route('**/customers?*', (route) => route.fulfill({ json: { data: [{ id: customerId, name: 'Riverside' }], pagination } }));
+  await page.route('**/invoices?*', (route) => route.fulfill({ json: { data: [invoice], pagination } }));
+  await page.route('**/invoices/*/payments?*', (route) => route.fulfill({ json: { data: [], pagination } }));
+  await page.route('**/invoices/*/credit-notes**', (route) => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: { data: notes, pagination } });
+    attempts += 1;
+    expect(route.request().headers()['idempotency-key']).toBeTruthy();
+    expect(route.request().postDataJSON()).toEqual({ amountMinor: 35000, reason: 'Approved final waiver' });
+    const note = { ...firstNote, id: 'note-2', creditNoteNumber: 'CN-2026-000002', amountMinor: 35000, reason: 'Approved final waiver' };
+    notes.push(note);
+    Object.assign(invoice, { creditedMinor: 40000, dueMinor: 0, paymentStatus: 'CREDITED' });
+    return route.fulfill({ status: 201, json: { data: note, invoice } });
+  });
+
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Open navigation' }).click();
+  await page.getByRole('button', { name: 'Customers & billing' }).click();
+  await expect(page.getByText(/₹50.00 waived · Original goodwill adjustment/)).toBeVisible();
+  await page.getByRole('spinbutton', { name: 'Amount to waive (INR)' }).fill('350');
+  await page.getByRole('textbox', { name: 'Waiver reason' }).fill('Approved final waiver');
+  const review = page.getByRole('button', { name: 'Review waiver' });
+  await review.click();
+  const confirmation = page.getByRole('dialog', { name: 'Waive invoice balance?' });
+  await expect(confirmation.getByRole('button', { name: 'Cancel' })).toBeFocused();
+  await confirmation.press('Escape');
+  await expect(confirmation).toHaveCount(0);
+  await expect(review).toBeFocused();
+  expect(attempts).toBe(0);
+  await review.click();
+  for (const width of widths) {
+    await page.setViewportSize({ width, height: 844 });
+    await assertNoPageOverflow(page);
+    await expect(confirmation.getByRole('button', { name: 'Waive balance' })).toBeInViewport();
+    if (width === 390 || width === 1440) await page.screenshot({ path: testInfo.outputPath(`waiver-confirmation-${width}.png`) });
+  }
+  await confirmation.getByRole('button', { name: 'Waive balance' }).click();
+  await expect(page.getByText('Settled · Due ₹0.00')).toBeVisible();
+  await expect(page.getByText('Waived ₹400.00', { exact: true })).toBeVisible();
+  await expect(page.getByText(/₹350.00 waived · Approved final waiver/)).toBeVisible();
+  await expect(review).toHaveCount(0);
+  expect(attempts).toBe(1);
+
+  await page.getByRole('button', { name: 'Events', exact: true }).click();
+  await page.locator('article').filter({ has: page.getByRole('heading', { name: event.name }) })
+    .getByRole('button', { name: 'Open event' }).click();
+  await page.getByRole('button', { name: 'Invoices', exact: true }).click();
+  await expect(page.getByText('Waived ₹400.00', { exact: true })).toBeVisible();
+  await expect(page.getByText(/₹350.00 waived · Approved final waiver/)).toBeVisible();
 });
 
 for (const width of widths) {
@@ -1219,18 +1289,30 @@ test('operations overview loads activity after choosing an event and resets pagi
   await page.goto('/');
   const activity = page.getByRole('region', { name: 'Event activity' });
   const picker = activity.getByRole('combobox', { name: 'Choose event' });
+  const balance = page.getByRole('region', { name: 'Operations totals' }).getByRole('article').filter({ hasText: 'Invoice balance due' });
   await expect(picker).toHaveValue('');
+  await expect(balance).toContainText('₹7,500.00');
   await expect(activity.getByRole('heading', { name: 'Stock trips' })).toHaveCount(0);
   await picker.selectOption(eventId);
   await expect(activity.getByText(/by Dev Rao/)).toBeVisible();
   await expect(activity.getByText(/INV-002/)).toBeVisible();
+  await expect(activity.getByText(/Waived ₹1,000.00/)).toBeVisible();
+  await expect(balance).toContainText('₹7,000.00');
   await expect(activity.getByRole('heading', { name: 'Workforce ledger' })).toHaveCount(0);
-  await activity.getByRole('button', { name: 'Load next page', exact: true }).click();
+  await activity.locator('.audit-card').filter({ has: page.getByRole('heading', { name: 'Stock trips' }) })
+    .getByRole('button', { name: 'Load next page', exact: true }).click();
   await expect(activity.getByText(/by Noor Shah/)).toBeVisible();
+  await activity.locator('.audit-card').filter({ has: page.getByRole('heading', { name: 'Invoices', exact: true }) })
+    .getByRole('button', { name: 'Load next page', exact: true }).click();
+  await expect(activity.getByText(/INV-003/)).toBeVisible();
+  await expect(balance).toContainText('₹7,000.00');
   await picker.selectOption(upcomingEvent.id);
   await expect(activity.getByText('No records yet.').first()).toBeVisible();
+  await expect(balance).toContainText('₹0.00');
   await picker.selectOption(eventId);
   await expect(activity.getByText(/by Dev Rao/)).toBeVisible();
+  await picker.selectOption('');
+  await expect(balance).toContainText('₹7,500.00');
 });
 
 test('driver can retry a failed trip without losing the item or quantity', async ({ page }) => {

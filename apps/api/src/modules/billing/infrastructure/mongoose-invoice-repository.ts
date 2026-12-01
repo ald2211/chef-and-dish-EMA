@@ -302,14 +302,14 @@ export class MongooseInvoiceRepository implements InvoiceRepository {
         let result: { creditNote: InvoiceCreditNote; invoice: Invoice } | null = null;
         await session.withTransaction(async () => {
         const duplicate = await InvoiceCreditNoteModel.findOne({ idempotencyKey: input.idempotencyKey }).session(session).lean().exec();
-        if (duplicate) throw new AppError(409, 'CREDIT_NOTE_ALREADY_RECORDED', 'This credit note idempotency key was already recorded.');
+        if (duplicate) throw new AppError(409, 'CREDIT_NOTE_ALREADY_RECORDED', 'This balance waiver request was already recorded.');
         const invoice = await InvoiceModel.findById(new Types.ObjectId(input.invoiceId)).session(session).lean<InvoiceRow>().exec();
         if (!invoice) throw new AppError(404, 'INVOICE_NOT_FOUND', 'Invoice not found.');
-        if (invoice.status !== 'ISSUED') throw new AppError(409, 'INVOICE_NOT_ISSUED', 'Credit notes can only be recorded for issued invoices.');
+        if (invoice.status !== 'ISSUED') throw new AppError(409, 'INVOICE_NOT_ISSUED', 'Balances can only be waived on issued invoices.');
         const paidMinor = invoice.paidMinor ?? 0;
         const creditedMinor = invoice.creditedMinor ?? 0;
         const dueMinor = invoice.totalMinor - paidMinor - creditedMinor;
-        if (input.amountMinor > dueMinor) throw new AppError(422, 'CREDIT_EXCEEDS_BALANCE', 'Credit note amount exceeds the unpaid invoice balance.');
+        if (input.amountMinor > dueMinor) throw new AppError(422, 'CREDIT_EXCEEDS_BALANCE', 'The amount to waive exceeds the balance due.');
         const updated = await InvoiceModel.findOneAndUpdate(
           {
             _id: invoice._id,
@@ -328,7 +328,7 @@ export class MongooseInvoiceRepository implements InvoiceRepository {
           { year }, { $inc: { value: 1 }, $setOnInsert: { year } },
           { upsert: true, new: true, session, setDefaultsOnInsert: true }
         ).lean<{ year: number; value: number }>().exec();
-        if (!sequence) throw new AppError(500, 'CREDIT_NOTE_NUMBER_FAILED', 'Credit note number could not be assigned.');
+        if (!sequence) throw new AppError(500, 'CREDIT_NOTE_NUMBER_FAILED', 'A reference could not be assigned to the balance waiver.');
         const [row] = await InvoiceCreditNoteModel.create([{
           invoiceId: invoice._id,
           creditNoteNumber: `CN-${year}-${String(sequence.value).padStart(6, '0')}`,
@@ -338,10 +338,10 @@ export class MongooseInvoiceRepository implements InvoiceRepository {
           recordedByClerkUserId: input.recordedByClerkUserId,
           createdAt: new Date()
         }], { session });
-        if (!row) throw new AppError(500, 'CREDIT_NOTE_WRITE_FAILED', 'Credit note could not be recorded.');
+        if (!row) throw new AppError(500, 'CREDIT_NOTE_WRITE_FAILED', 'The balance waiver could not be recorded.');
         result = { creditNote: toCreditNote(row), invoice: toInvoice(updated) };
         });
-        if (!result) throw new AppError(500, 'CREDIT_NOTE_WRITE_FAILED', 'Credit note could not be recorded.');
+        if (!result) throw new AppError(500, 'CREDIT_NOTE_WRITE_FAILED', 'The balance waiver could not be recorded.');
         return result;
       } catch (error) {
         if (!isDuplicateKeyError(error) || !error.keyPattern || !('year' in error.keyPattern)) throw error;
@@ -349,7 +349,7 @@ export class MongooseInvoiceRepository implements InvoiceRepository {
         await session.endSession();
       }
     }
-    throw new AppError(503, 'CREDIT_NOTE_NUMBER_BUSY', 'Credit note numbering is temporarily busy. Please retry with the same idempotency key.');
+    throw new AppError(503, 'CREDIT_NOTE_NUMBER_BUSY', 'Balance waivers are temporarily unavailable. Please retry.');
   }
 
   async listCreditNotes(invoiceId: string, limit: number, after?: string): Promise<CreditNotePage> {
@@ -410,14 +410,14 @@ export class MongooseInvoiceRepository implements InvoiceRepository {
     return { invoices, nextCursor: hasMore ? invoices.at(-1)?.id ?? null : null };
   }
 
-  async getFinancialSummary(): Promise<InvoiceFinancialSummary> {
+  async getFinancialSummary(eventId?: string): Promise<InvoiceFinancialSummary> {
     const [summary] = await InvoiceModel.aggregate<{
       issuedCount: number;
       totalMinor: Types.Decimal128;
       paidMinor: Types.Decimal128;
       creditedMinor: Types.Decimal128;
     }>([
-      { $match: { status: 'ISSUED' } },
+      { $match: { status: 'ISSUED', ...(eventId ? { eventId: new Types.ObjectId(eventId) } : {}) } },
       { $group: {
         _id: null,
         issuedCount: { $sum: 1 },

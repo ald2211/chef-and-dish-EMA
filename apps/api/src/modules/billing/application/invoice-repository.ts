@@ -38,5 +38,5 @@ export interface InvoiceRepository {
   listAll(limit: number, after?: string, filter?: InvoiceListFilter): Promise<InvoicePage>;
   listPaymentsForEvent(eventId: string, limit: number, after?: string): Promise<PaymentPage>;
   listForEvent(eventId: string, limit: number, after?: string): Promise<InvoicePage>;
-  getFinancialSummary(): Promise<InvoiceFinancialSummary>;
+  getFinancialSummary(eventId?: string): Promise<InvoiceFinancialSummary>;
 }

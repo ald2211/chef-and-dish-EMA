@@ -38,6 +38,7 @@ export function AdminDashboard({ section }: { section: AdminSection }) {
   const auditQuery = useQuery({
     queryKey: ['reports', 'event-audit', selectedEventId, cursors],
     enabled: section === 'overview' && Boolean(selectedEventId),
+    placeholderData: (previous, query) => query?.queryKey[2] === selectedEventId ? previous : undefined,
     queryFn: async () => {
       const params = new URLSearchParams({ limit: '25' });
       for (const [key, value] of Object.entries(cursors)) if (value) params.set(key, value);
@@ -53,6 +54,10 @@ export function AdminDashboard({ section }: { section: AdminSection }) {
   const overview = overviewQuery.data?.data;
   const events = eventsQuery.data?.data ?? [];
   const audit = auditQuery.data?.data;
+  const invoiceSummary = selectedEventId ? audit?.invoiceSummary : overview?.invoices;
+  const invoiceDetail = invoiceSummary
+    ? `${invoiceSummary.issuedCount} issued ${invoiceSummary.issuedCount === 1 ? 'invoice' : 'invoices'} · ${selectedEventId ? 'Selected event' : 'All invoices'}`
+    : auditQuery.isPending ? 'Loading event balance…' : 'Event balance unavailable';
   const itemNames = new Map((auditItemsQuery.data?.data ?? []).map((item) => [item.id, item.name]));
 
   return <div className="dashboard-grid">
@@ -66,7 +71,7 @@ export function AdminDashboard({ section }: { section: AdminSection }) {
       <Metric label="Events" value={String(overview.events.count)} detail="All scheduled events" />
       <Metric label="Available stock" value={String(overview.stock.available)} detail="Units ready to load" />
       <Metric label="Out on event" value={String(overview.stock.outOnEvent)} detail={`${overview.stock.damaged} damaged · ${overview.stock.missing} missing`} />
-      <Metric label="Invoice balance due" value={money(overview.invoices.dueMinor)} detail={`${overview.invoices.issuedCount} issued invoices`} />
+      <Metric label="Invoice balance due" value={invoiceSummary ? money(invoiceSummary.dueMinor) : '—'} detail={invoiceDetail} />
     </section>}
 
     <section className="panel audit-panel" aria-labelledby="event-activity-heading">
@@ -85,7 +90,9 @@ export function AdminDashboard({ section }: { section: AdminSection }) {
           return `${trip.operation}${trip.correctsTripId ? ' correction' : ''} · ${lines.join('; ')} · by ${trip.actorDisplayName ?? 'Name unavailable'}${trip.correctionReason ? ` · Reason: ${trip.correctionReason}` : ''} · ${dateTime(trip.createdAt)}`;
         })} cursor={audit.stock.trips.pagination.nextCursor} onNext={(cursor) => setCursors((value) => ({ ...value, tripAfter: cursor }))} />
         <AuditSection title="Stock movements" entries={audit.stock.movements.data.map((movement) => `${movement.operation} · ${movement.quantityDelta} · ${movement.reason} · ${dateTime(movement.createdAt)}`)} cursor={audit.stock.movements.pagination.nextCursor} onNext={(cursor) => setCursors((value) => ({ ...value, movementAfter: cursor }))} />
-        <AuditSection title="Invoices" entries={audit.invoices.data.map((invoice) => `${invoice.invoiceNumber ?? 'Draft'} · ${invoice.paymentStatus} · due ${money(invoice.dueMinor)}`)} cursor={audit.invoices.pagination.nextCursor} onNext={(cursor) => setCursors((value) => ({ ...value, invoiceAfter: cursor }))} />
+        <AuditSection title="Invoices" entries={audit.invoices.data.map((invoice) => invoice.status === 'DRAFT'
+          ? 'Draft · Not payable'
+          : `${invoice.invoiceNumber ?? 'Issued invoice'} · Due ${money(invoice.dueMinor)}${invoice.creditedMinor > 0 ? ` · Waived ${money(invoice.creditedMinor)}` : ''}`)} cursor={audit.invoices.pagination.nextCursor} onNext={(cursor) => setCursors((value) => ({ ...value, invoiceAfter: cursor }))} />
         <AuditSection title="Payments" entries={audit.payments.data.map((payment) => `${money(payment.amountMinor)} · ${payment.paymentMethod} · ${dateTime(payment.createdAt)}`)} cursor={audit.payments.pagination.nextCursor} onNext={(cursor) => setCursors((value) => ({ ...value, paymentAfter: cursor }))} />
         <div className="audit-card"><h3>Reconciliation</h3>{audit.stock.reconciliation ? <p>{audit.stock.reconciliation.lines.length} items reviewed · {dateTime(audit.stock.reconciliation.createdAt)}</p> : <p className="muted">Not finalized</p>}</div>
       </div>}

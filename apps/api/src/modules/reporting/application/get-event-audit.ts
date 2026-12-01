@@ -26,11 +26,12 @@ export async function getEventAudit(
 ) {
   const event = await events.findAccessibleById(query.eventId, 'ADMIN', query.clerkUserId);
   if (!event) throw new AppError(404, 'EVENT_NOT_FOUND', 'Event not found.');
-  const [trips, movements, reconciliation, invoicePage, paymentPage] = await Promise.all([
+  const [trips, movements, reconciliation, invoicePage, invoiceSummary, paymentPage] = await Promise.all([
     stock.listTripsForEvent(query.eventId, query.limit, query.tripAfter),
     stock.listMovementsForEvent(query.eventId, query.limit, query.movementAfter),
     stock.findReconciliationByEvent(query.eventId),
     invoices.listForEvent(query.eventId, query.limit, query.invoiceAfter),
+    invoices.getFinancialSummary(query.eventId),
     invoices.listPaymentsForEvent(query.eventId, query.limit, query.paymentAfter)
   ]);
   const itemIds = [...new Set(reconciliation?.lines.map((line) => line.itemId))];
@@ -50,6 +51,7 @@ export async function getEventAudit(
       }
     },
     invoices: { data: invoicePage.invoices, pagination: { nextCursor: invoicePage.nextCursor } },
+    invoiceSummary,
     payments: { data: paymentPage.payments, pagination: { nextCursor: paymentPage.nextCursor } }
   };
 }

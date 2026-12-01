@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { useAuth } from '@clerk/react';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -73,6 +73,10 @@ const paymentPageSchema = z.object({ data: z.array(z.object({ id: z.string(), am
 const creditNoteSchema = z.object({ id: z.string(), invoiceId: z.string(), creditNoteNumber: z.string(), amountMinor: z.number(), reason: z.string(), recordedByClerkUserId: z.string(), createdAt: z.string() });
 const creditNotePageSchema = z.object({ data: z.array(creditNoteSchema), pagination: z.object({ nextCursor: z.string().nullable() }) });
 const creditNoteResponseSchema = z.object({ data: creditNoteSchema, invoice: invoiceSchema });
+const waiverRequestSchema = z.object({ amountMinor: z.number().int().positive(), reason: z.string().trim().min(1).max(240) }).strict();
+const paymentStatusLabels = {
+  NOT_PAYABLE: 'Not payable', UNPAID: 'Unpaid', PARTIALLY_PAID: 'Partially paid', PAID: 'Paid', CREDITED: 'Settled'
+};
 
 interface InvoiceLineDraft {
   rowId: string;
@@ -438,6 +442,10 @@ function InvoiceCard({ invoice, customerName, customerDetails, eventName, onEdit
   const [paymentAmount, setPaymentAmount] = useState('');
   const [creditNoteAmount, setCreditNoteAmount] = useState('');
   const [creditNoteReason, setCreditNoteReason] = useState('');
+  const [waiverToConfirm, setWaiverToConfirm] = useState<z.infer<typeof waiverRequestSchema> | null>(null);
+  const waiverDialog = useRef<HTMLDialogElement>(null);
+  const waiverTitle = useId();
+  const [waiverError, setWaiverError] = useState<string | null>(null);
   const [creditNoteFeedback, setCreditNoteFeedback] = useState<string | null>(null);
   const [paymentMethod, setPaymentMethod] = useState('UPI');
   const [reference, setReference] = useState('');
@@ -446,6 +454,10 @@ function InvoiceCard({ invoice, customerName, customerDetails, eventName, onEdit
   const [printDocument, setPrintDocument] = useState<InvoiceDocument | null>(null);
   const [pdfError, setPdfError] = useState<string | null>(null);
   const [whatsAppOpen, setWhatsAppOpen] = useState(false);
+
+  useEffect(() => {
+    if (waiverToConfirm && waiverDialog.current && !waiverDialog.current.open) waiverDialog.current.showModal();
+  }, [waiverToConfirm]);
 
   useEffect(() => {
     if (!printDocument) return;
@@ -467,7 +479,7 @@ function InvoiceCard({ invoice, customerName, customerDetails, eventName, onEdit
     }, getNextPageParam: (page) => page.pagination.nextCursor ?? undefined
   });
   const creditNotesQuery = useInfiniteQuery({
-    queryKey: ['invoices', invoice.id, 'credit-notes'], enabled: invoice.status === 'ISSUED' && !eventOnly, initialPageParam: 'first',
+    queryKey: ['invoices', invoice.id, 'credit-notes'], enabled: invoice.status === 'ISSUED' && (!eventOnly || invoice.creditedMinor > 0), initialPageParam: 'first',
     queryFn: async ({ pageParam }) => {
       const params = new URLSearchParams({ limit: '50' });
       if (pageParam !== 'first') params.set('after', pageParam);
@@ -477,7 +489,7 @@ function InvoiceCard({ invoice, customerName, customerDetails, eventName, onEdit
 
   const issueMutation = useMutation({
     mutationFn: async () => apiRequest(`/invoices/${invoice.id}/issue`, requireToken(await getToken()), createdInvoiceSchema, { method: 'POST', headers: { 'Idempotency-Key': issueKey } }),
-    onSuccess: async (result) => { setFeedback(`Invoice ${result.data.invoiceNumber ?? ''} issued.`); setErrorMessage(null); await queryClient.invalidateQueries({ queryKey: ['invoices'] }); }
+    onSuccess: async (result) => { setFeedback(`Invoice ${result.data.invoiceNumber ?? ''} issued.`); setErrorMessage(null); await refreshInvoiceBalances(); }
   });
   const paymentMutation = useMutation({
     mutationFn: async () => {
@@ -486,25 +498,45 @@ function InvoiceCard({ invoice, customerName, customerDetails, eventName, onEdit
       const body = z.object({ amountMinor: z.number().int().positive(), paymentMethod: z.string().regex(/^[A-Z][A-Z0-9_-]{1,31}$/), reference: z.string().trim().min(1).max(120).optional() }).strict().parse({ amountMinor, paymentMethod: paymentMethod.toUpperCase(), ...(reference.trim() ? { reference } : {}) });
       return apiRequest(`/invoices/${invoice.id}/payments`, requireToken(await getToken()), paymentResponseSchema, { method: 'POST', headers: { 'Idempotency-Key': paymentKey }, body: JSON.stringify(body) });
     },
-    onSuccess: async (result) => { setFeedback(`Payment recorded. Balance due: ${money(result.invoice.dueMinor)}.`); setErrorMessage(null); setPaymentAmount(''); setReference(''); setPaymentKey(newKey()); await queryClient.invalidateQueries({ queryKey: ['invoices'] }); await queryClient.invalidateQueries({ queryKey: ['reports', 'overview'] }); }
+    onSuccess: async (result) => { setFeedback(`Payment recorded. Balance due: ${money(result.invoice.dueMinor)}.`); setErrorMessage(null); setPaymentAmount(''); setReference(''); setPaymentKey(newKey()); await refreshInvoiceBalances(); }
   });
   const creditNoteMutation = useMutation({
-    mutationFn: async () => {
-      const amountMinor = parseMinorUnits(creditNoteAmount);
-      if (amountMinor === null || amountMinor < 1 || amountMinor > invoice.dueMinor) throw new Error('Enter a credit amount no greater than the unpaid balance.');
-      const body = z.object({ amountMinor: z.number().int().positive(), reason: z.string().trim().min(1).max(240) }).strict().parse({ amountMinor, reason: creditNoteReason });
+    mutationFn: async (body: z.infer<typeof waiverRequestSchema>) => {
       return apiRequest(`/invoices/${invoice.id}/credit-notes`, requireToken(await getToken()), creditNoteResponseSchema, { method: 'POST', headers: { 'Idempotency-Key': creditNoteKey }, body: JSON.stringify(body) });
     },
     onSuccess: async (result) => {
-      setCreditNoteFeedback(`${result.data.creditNoteNumber} recorded. Remaining due: ${money(result.invoice.dueMinor)}.`);
+      waiverDialog.current?.close();
+      setCreditNoteFeedback(`${money(result.data.amountMinor)} waived. Balance due: ${money(result.invoice.dueMinor)}.`);
       setCreditNoteAmount(''); setCreditNoteReason(''); setCreditNoteKey(newKey());
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ['invoices'] }),
-        queryClient.invalidateQueries({ queryKey: ['invoices', invoice.id, 'credit-notes'] }),
-        queryClient.invalidateQueries({ queryKey: ['reports', 'overview'] })
-      ]);
+      await refreshInvoiceBalances();
     }
   });
+
+  async function refreshInvoiceBalances() {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['invoices'] }),
+      queryClient.invalidateQueries({ queryKey: ['reports', 'overview'] }),
+      queryClient.invalidateQueries({ queryKey: ['reports', 'event-audit', invoice.eventId] })
+    ]);
+  }
+
+  function reviewWaiver(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const amountMinor = parseMinorUnits(creditNoteAmount);
+    if (amountMinor === null || amountMinor < 1 || amountMinor > invoice.dueMinor) {
+      setWaiverError('Enter an amount greater than zero and no more than the balance due.');
+      return;
+    }
+    const waiver = waiverRequestSchema.safeParse({ amountMinor, reason: creditNoteReason });
+    if (!waiver.success) {
+      setWaiverError('Enter a reason for waiving this amount.');
+      return;
+    }
+    setWaiverError(null);
+    setCreditNoteFeedback(null);
+    creditNoteMutation.reset();
+    setWaiverToConfirm(waiver.data);
+  }
 
   function prepareDocument() {
     return toInvoiceDocument(invoice, customerName, customerDetails, eventName);
@@ -536,15 +568,30 @@ function InvoiceCard({ invoice, customerName, customerDetails, eventName, onEdit
   </div>;
   const printSheet = printDocument && createPortal(<InvoicePrintSheet document={printDocument} />, document.body);
   const payments = paymentsQuery.data?.pages.flatMap((page) => page.data) ?? [];
+  const waivers = creditNotesQuery.data?.pages.flatMap((page) => page.data) ?? [];
+  const invoiceTotal = <div className="invoice-total">
+    <strong>{money(invoice.totalMinor)}</strong>
+    <span>{invoice.status === 'DRAFT' ? 'Not payable' : `${invoice.paymentStatus === 'CREDITED' && invoice.paidMinor === 0 ? 'Waived' : paymentStatusLabels[invoice.paymentStatus]} · Due ${money(invoice.dueMinor)}`}</span>
+    {invoice.creditedMinor > 0 && <small>Waived {money(invoice.creditedMinor)}</small>}
+  </div>;
+  const waiverHistory = <div className="payment-history">
+    <h4>Waiver history</h4>
+    {creditNotesQuery.isPending ? <p className="muted">Loading waivers…</p>
+      : creditNotesQuery.isError ? <><p className="error-message" role="alert">Could not load waiver history.</p><button className="text-button" type="button" onClick={() => void creditNotesQuery.refetch()}>Retry waiver history</button></>
+      : waivers.length ? waivers.map((note) => <p key={note.id}>{note.creditNoteNumber} · {money(note.amountMinor)} waived · {note.reason} · {new Date(note.createdAt).toLocaleDateString('en-IN')}</p>)
+      : <p className="muted">No waivers recorded.</p>}
+    {creditNotesQuery.hasNextPage && <button className="text-button" type="button" disabled={creditNotesQuery.isFetchingNextPage} onClick={() => void creditNotesQuery.fetchNextPage()}>More waivers</button>}
+  </div>;
   if (eventOnly) return <article className="invoice-card event-invoice-card">
-    <div className="invoice-card-header"><div><p className="eyebrow">{invoice.status === 'ISSUED' ? invoice.invoiceNumber ?? 'ISSUED' : 'DRAFT'}</p><h3>{customerName}</h3><p className="muted">{invoice.lines.length} line{invoice.lines.length === 1 ? '' : 's'} · {eventName}</p></div><div className="invoice-total"><strong>{money(invoice.totalMinor)}</strong><span>{invoice.status === 'DRAFT' ? 'Not issued' : `${invoice.paymentStatus.replace('_', ' ').toLowerCase()} · due ${money(invoice.dueMinor)}`}</span></div></div>
+    <div className="invoice-card-header"><div><p className="eyebrow">{invoice.status === 'ISSUED' ? invoice.invoiceNumber ?? 'ISSUED' : 'DRAFT'}</p><h3>{customerName}</h3><p className="muted">{invoice.lines.length} line{invoice.lines.length === 1 ? '' : 's'} · {eventName}</p></div>{invoiceTotal}</div>
     {invoice.status === 'ISSUED' ? documentActions : <p className="muted">Issue this draft from Billing before downloading the invoice.</p>}
+    {invoice.status === 'ISSUED' && invoice.creditedMinor > 0 && waiverHistory}
     {printSheet}
   </article>;
   return <article className="invoice-card">
     {invoice.status === 'ISSUED' && documentActions}
     <div className="invoice-card-header"><div><p className="eyebrow">{invoice.status === 'DRAFT' ? 'DRAFT' : invoice.invoiceNumber ?? 'ISSUED'}</p><h3>{customerName}</h3><p className="muted">{invoice.lines.length} line{invoice.lines.length === 1 ? '' : 's'} · {invoice.eventId ? `Event ${invoice.eventId.slice(-6)}` : 'No linked event'}</p></div>
-      <div className="invoice-total"><strong>{money(invoice.totalMinor)}</strong><span>{invoice.status === 'DRAFT' ? 'Not payable' : `${invoice.paymentStatus.replace('_', ' ').toLowerCase()} · due ${money(invoice.dueMinor)}`}</span>{invoice.creditedMinor > 0 && <small>Credits: {money(invoice.creditedMinor)}</small>}</div>
+      {invoiceTotal}
     </div>
     <div className="invoice-lines-summary">{invoice.lines.map((line, index) => <p key={`${invoice.id}-${index}`}>{line.description} <span>Qty {line.quantity} · {invoiceAmount(linePrice(line))}</span></p>)}</div>
     {invoice.status === 'DRAFT' ? <div className="invoice-action-row"><button className="button button-secondary button-small" type="button" onClick={() => onEdit?.()}>Edit draft</button><button className="button button-small" type="button" disabled={issueMutation.isPending} onClick={() => { setErrorMessage(null); issueMutation.mutate(); }}>{issueMutation.isPending ? 'Issuing...' : 'Issue invoice'}</button></div> : invoice.dueMinor > 0 && <form className="payment-form" onSubmit={(event) => { event.preventDefault(); setFeedback(null); setErrorMessage(null); paymentMutation.mutate(); }}>
@@ -557,15 +604,24 @@ function InvoiceCard({ invoice, customerName, customerDetails, eventName, onEdit
     {errorMessage && <p className="error-message" role="status">{errorMessage}</p>}
     {feedback && <p className="success-message" role="status">{feedback}</p>}
     {invoice.status === 'ISSUED' && <div className="payment-history"><h4>Payments</h4>{payments.length ? payments.map((payment) => <p key={payment.id}>{money(payment.amountMinor)} · {payment.paymentMethod} · {new Date(payment.createdAt).toLocaleDateString()}</p>) : <p className="muted">No payments recorded yet.</p>}{paymentsQuery.hasNextPage && <button className="text-button" type="button" onClick={() => void paymentsQuery.fetchNextPage()}>More payment history</button>}</div>}
-    {invoice.status === 'ISSUED' && invoice.dueMinor > 0 && <form className="credit-note-form" onSubmit={(event) => { event.preventDefault(); setCreditNoteFeedback(null); creditNoteMutation.mutate(); }}>
-      <div><h4>Credit note</h4><p className="muted">Credit only the unpaid balance. Already recorded payments remain unchanged.</p></div>
-      <label>Credit amount (INR)<input type="number" min="0.01" max={minorInput(invoice.dueMinor)} step="0.01" value={creditNoteAmount} onChange={(event) => { setCreditNoteAmount(event.target.value); setCreditNoteKey(newKey()); }} required /></label>
-      <label>Reason<input value={creditNoteReason} maxLength={240} onChange={(event) => { setCreditNoteReason(event.target.value); setCreditNoteKey(newKey()); }} required /></label>
-      <button className="button button-small" type="submit" disabled={creditNoteMutation.isPending}>{creditNoteMutation.isPending ? 'Recording...' : 'Issue credit note'}</button>
+    {invoice.status === 'ISSUED' && invoice.dueMinor > 0 && <form className="credit-note-form" onSubmit={reviewWaiver}>
+      <div><h4>Balance waiver</h4><p className="muted">Reduce the amount the customer owes. Up to {money(invoice.dueMinor)} can be waived.</p></div>
+      <label>Amount to waive (INR)<input type="number" min="0.01" max={minorInput(invoice.dueMinor)} step="0.01" value={creditNoteAmount} onChange={(event) => { setCreditNoteAmount(event.target.value); setCreditNoteKey(newKey()); }} required /></label>
+      <label>Waiver reason<input value={creditNoteReason} maxLength={240} onChange={(event) => { setCreditNoteReason(event.target.value); setCreditNoteKey(newKey()); }} required /></label>
+      <button className="button button-secondary button-small" type="submit" disabled={creditNoteMutation.isPending}>Review waiver</button>
+      {waiverError && <div className="waiver-form-error"><p className="error-message" role="alert">{waiverError}</p></div>}
     </form>}
-    {invoice.status === 'ISSUED' && <div className="payment-history"><h4>Credit notes</h4>{(creditNotesQuery.data?.pages.flatMap((page) => page.data) ?? []).length ? creditNotesQuery.data?.pages.flatMap((page) => page.data).map((note) => <p key={note.id}>{note.creditNoteNumber} · {money(note.amountMinor)} · {note.reason} · {new Date(note.createdAt).toLocaleDateString()}</p>) : <p className="muted">No credit notes recorded.</p>}{creditNotesQuery.hasNextPage && <button className="text-button" type="button" disabled={creditNotesQuery.isFetchingNextPage} onClick={() => void creditNotesQuery.fetchNextPage()}>More credit note history</button>}</div>}
-    {creditNotesQuery.isError && <p className="error-message" role="status">{creditNotesQuery.error.message}</p>}
-    {creditNoteMutation.isError && <p className="error-message" role="status">{creditNoteMutation.error.message}</p>}
+    {invoice.status === 'ISSUED' && waiverHistory}
+    {waiverToConfirm && <dialog ref={waiverDialog} className="modal-card invoice-waiver-dialog" aria-labelledby={waiverTitle}
+      onCancel={(event) => { if (creditNoteMutation.isPending) event.preventDefault(); }} onClose={() => setWaiverToConfirm(null)}>
+      <div className="modal-heading"><h2 id={waiverTitle}>Waive invoice balance?</h2></div>
+      <p>Waive {money(waiverToConfirm.amountMinor)} from the amount due on {invoice.invoiceNumber ?? 'this invoice'}.</p>
+      {creditNoteMutation.isError && <p className="error-message" role="alert">{creditNoteMutation.error.message}</p>}
+      <div className="modal-actions">
+        <button className="button button-secondary" type="button" disabled={creditNoteMutation.isPending} onClick={() => waiverDialog.current?.close()}>Cancel</button>
+        <button className="button button-danger" type="button" disabled={creditNoteMutation.isPending} onClick={() => creditNoteMutation.mutate(waiverToConfirm)}>{creditNoteMutation.isPending ? 'Recording…' : 'Waive balance'}</button>
+      </div>
+    </dialog>}
     {creditNoteFeedback && <p className="success-message" role="status">{creditNoteFeedback}</p>}
     {printSheet}
   </article>;
@@ -595,7 +651,7 @@ function toInvoiceDocument(
     { label: 'Total', amount: invoiceAmount(invoice.totalMinor), kind: 'total' },
     { label: 'Paid', amount: invoiceAmount(invoice.paidMinor) }
   );
-  if (invoice.creditedMinor > 0) totals.push({ label: 'Credits', amount: invoiceAmount(invoice.creditedMinor) });
+  if (invoice.creditedMinor > 0) totals.push({ label: 'Amount waived', amount: invoiceAmount(invoice.creditedMinor) });
   totals.push({ label: 'Balance due', amount: invoiceAmount(invoice.dueMinor), kind: 'due' });
 
   return {

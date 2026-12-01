@@ -58,6 +58,12 @@ export const eventSchema = z.object({
 
 export const eventsResponseSchema = z.object({ data: z.array(eventSchema) });
 
+const invoiceFinancialSummarySchema = z.object({
+  currency: z.literal('INR'), issuedCount: z.number().int().nonnegative(),
+  totalMinor: z.number().int().nonnegative(), paidMinor: z.number().int().nonnegative(),
+  creditedMinor: z.number().int().nonnegative(), dueMinor: z.number().int().nonnegative()
+});
+
 export const overviewResponseSchema = z.object({
   data: z.object({
     generatedAt: z.string(),
@@ -67,11 +73,7 @@ export const overviewResponseSchema = z.object({
       reserved: z.number().int().nonnegative(), outOnEvent: z.number().int().nonnegative(),
       damaged: z.number().int().nonnegative(), missing: z.number().int().nonnegative()
     }),
-    invoices: z.object({
-      currency: z.literal('INR'), issuedCount: z.number().int().nonnegative(),
-      totalMinor: z.number().int().nonnegative(), paidMinor: z.number().int().nonnegative(), creditedMinor: z.number().int().nonnegative(),
-      dueMinor: z.number().int().nonnegative()
-    })
+    invoices: invoiceFinancialSummarySchema
   })
 });
 
@@ -159,9 +161,10 @@ export const eventAuditResponseSchema = z.object({
       }).nullable()
     }),
     invoices: z.object({
-      data: z.array(z.object({ id: z.string(), status: z.string(), invoiceNumber: z.string().optional(), totalMinor: z.number(), paidMinor: z.number(), dueMinor: z.number(), paymentStatus: z.string(), createdAt: z.string() })),
+      data: z.array(z.object({ id: z.string(), status: z.string(), invoiceNumber: z.string().optional(), totalMinor: z.number(), paidMinor: z.number(), creditedMinor: z.number(), dueMinor: z.number(), paymentStatus: z.string(), createdAt: z.string() })),
       pagination: paginationSchema
     }),
+    invoiceSummary: invoiceFinancialSummarySchema.optional(),
     payments: z.object({
       data: z.array(z.object({ id: z.string(), invoiceId: z.string(), amountMinor: z.number(), paymentMethod: z.string(), reference: z.string().optional(), createdAt: z.string() })),
       pagination: paginationSchema

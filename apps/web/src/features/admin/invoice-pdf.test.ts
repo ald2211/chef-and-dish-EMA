@@ -29,7 +29,7 @@ it('writes a PDF with linked pages, every invoice line, and the final amount due
     })),
     totals: [
       { label: 'Paid', amount: '₹1,500.00' },
-      { label: 'Credits', amount: '₹500.00' },
+      { label: 'Amount waived', amount: '₹500.00' },
       { label: 'Balance due', amount: '₹8,000.00', kind: 'due' }
     ]
   };

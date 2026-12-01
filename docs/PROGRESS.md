@@ -494,3 +494,10 @@ Immediate next slice: continue Phase 20 with isolated API persistence and browse
 - The animated invitation toggle is 32px tall and defaults to email. The admin sidebar and mobile navigation drawer include Copy site URL with clipboard confirmation.
 - Web lint, typecheck and 12 unit tests passed. Chromium passed 11 checks covering invitation delivery, the configured WhatsApp link, and clipboard behavior in the collapsed sidebar and mobile drawer.
 - Set the deployment environment variable before rebuilding if the workspace uses a separate canonical domain.
+
+## Event invoice balances and waivers (2026-12-01)
+
+- Operations Overview shows the workspace balance until an event is selected. The event audit includes issued invoice totals across all pages, with payments and waivers deducted. Invoice issuance, payment and waiver updates refresh both balances.
+- Billing uses Balance waiver for the existing credit-note workflow, with confirmation, a required reason and the existing idempotent record. Historical waived amounts appear in the overview invoice activity, Billing, event invoices, and print and PDF totals. No migration is required.
+- Workspace lint, typecheck and tests passed, including financial summary coverage. OpenAPI validation and four targeted Chromium scenarios passed. The waiver dialog was checked at five viewport widths.
+- Deploy the API with the web update to enable event-specific totals.

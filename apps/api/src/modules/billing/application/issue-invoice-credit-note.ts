@@ -14,9 +14,9 @@ function matches(existing: InvoiceCreditNote, request: NewInvoiceCreditNote): bo
 }
 
 async function replay(existing: InvoiceCreditNote, request: NewInvoiceCreditNote, invoices: InvoiceRepository): Promise<IssueInvoiceCreditNoteResult> {
-  if (!matches(existing, request)) throw new AppError(409, 'IDEMPOTENCY_KEY_REUSED', 'This idempotency key was already used for a different credit note.');
+  if (!matches(existing, request)) throw new AppError(409, 'IDEMPOTENCY_KEY_REUSED', 'This request was already used for a different balance waiver.');
   const invoice = await invoices.findById(existing.invoiceId);
-  if (!invoice) throw new AppError(500, 'CREDIT_NOTE_INVOICE_MISSING', 'The invoice for this credit note could not be loaded.');
+  if (!invoice) throw new AppError(500, 'CREDIT_NOTE_INVOICE_MISSING', 'The invoice for this balance waiver could not be loaded.');
   return { creditNote: existing, invoice, replayed: true };
 }
 
