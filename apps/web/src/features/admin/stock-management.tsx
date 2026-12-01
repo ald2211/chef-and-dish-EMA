@@ -100,7 +100,8 @@ export function AdminStockManagement() {
         client.invalidateQueries({ queryKey: ['inventory', 'movements'] }), client.invalidateQueries({ queryKey: ['reports', 'overview'] }),
         ...(input.action === 'RESTORE' ? [
           client.invalidateQueries({ queryKey: ['inventory', 'restoration-sources', input.itemId] }),
-          client.invalidateQueries({ queryKey: ['reports', 'event-audit', input.eventId] })
+          client.invalidateQueries({ queryKey: ['reports', 'event-audit', input.eventId] }),
+          client.invalidateQueries({ queryKey: ['reports', 'event-missing-stock', input.eventId] })
         ] : [])
       ]);
     },

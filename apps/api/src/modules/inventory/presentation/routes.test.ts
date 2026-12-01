@@ -136,7 +136,8 @@ describe('fixed stock warehouse', () => {
       returnCreditTiming: 'EVENT_CLOSE',
       lines: [{ itemId, quantity: 2, damagedQuantity: 0, missingQuantity: 0 }],
       idempotencyKey,
-      actorClerkUserId: 'user_test'
+      actorClerkUserId: 'user_test',
+      actorRole: 'DRIVER'
     }, expect.any(Object));
   });
 

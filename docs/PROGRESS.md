@@ -501,3 +501,18 @@ Immediate next slice: continue Phase 20 with isolated API persistence and browse
 - Billing uses Balance waiver for the existing credit-note workflow, with confirmation, a required reason and the existing idempotent record. Historical waived amounts appear in the overview invoice activity, Billing, event invoices, and print and PDF totals. No migration is required.
 - Workspace lint, typecheck and tests passed, including financial summary coverage. OpenAPI validation and four targeted Chromium scenarios passed. The waiver dialog was checked at five viewport widths.
 - Deploy the API with the web update to enable event-specific totals.
+
+## Operations overview missing stock (2026-12-01)
+
+- Events and Available stock open their workspace pages. Out on event explains the stock held on events or awaiting close. The event picker sits above Missing items and Invoice balance due.
+- Missing items shows driver reports before reconciliation and confirmed shortages minus restorations afterward. The details include item quantities and paginated restoration records with date, reason, and the staff member’s name when available.
+- Added the admin-only missing-stock report to OpenAPI. It reads existing reconciliation and stock movement records. No data migration is required. Deploy the API with the web update.
+- Workspace lint, typecheck, unit tests, and OpenAPI validation passed. Chromium covered the overview and stock flows, including keyboard navigation and responsive layout at five viewport widths.
+
+## Missing-item history and linked payments (2026-12-01)
+
+- The Missing items dialog lists unload reports, corrections, reconciliation confirmations, and restorations newest first. Each entry shows the item, quantity, time, actor name, and role when available.
+- Unload reports and corrections now save the actor’s role. For older records without a saved role, the UI labels any current role it can resolve. No backfill is required.
+- Item balances show payments, waivers, and balance due for issued invoices with a linked shortage line. The amounts apply to the whole invoice. The report refreshes after issuance, payment, and waiver.
+- Workspace lint, typecheck, tests, and OpenAPI validation passed. Five Chromium scenarios covered the history, invoice status, restore flow, and responsive layout.
+- Deploy the API and web together. The updated admin report schema documents history pagination and linked invoice balances.

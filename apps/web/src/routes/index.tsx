@@ -100,7 +100,10 @@ function HomePage() {
   if (!role) return <AccessNotice state="checking" />;
 
   if (role === 'ADMIN') return <AdminLayout active={adminSection} onSelect={setAdminSection} account={<UserButton />}>
-    {adminSection === 'events' ? <AdminEvents /> : adminSection === 'stock-management' ? <AdminStockManagement /> : <AdminDashboard section={adminSection} />}
+    {adminSection === 'events' ? <AdminEvents /> : adminSection === 'stock-management' ? <AdminStockManagement /> : <AdminDashboard section={adminSection} onSelect={(section) => {
+      setAdminSection(section);
+      window.requestAnimationFrame(() => document.getElementById('workspace-main')?.focus());
+    }} />}
   </AdminLayout>;
 
   return <div className="app-shell">

@@ -135,7 +135,8 @@ export function DriverOperations() {
           queryClient.invalidateQueries({ queryKey: ['inventory', 'movements'] }),
           queryClient.invalidateQueries({ queryKey: ['inventory', 'outstanding', eventId] }),
           queryClient.invalidateQueries({ queryKey: ['inventory', 'trips', eventId] }),
-          queryClient.invalidateQueries({ queryKey: ['reports', 'event-audit', eventId] })
+          queryClient.invalidateQueries({ queryKey: ['reports', 'event-audit', eventId] }),
+          queryClient.invalidateQueries({ queryKey: ['reports', 'event-missing-stock', eventId] })
         ]);
       }, onError: (error) => {
         setFeedback({ kind: 'error', message: error.message });

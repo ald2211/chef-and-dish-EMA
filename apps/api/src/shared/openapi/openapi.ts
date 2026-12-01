@@ -249,6 +249,18 @@ export const openApiDocument = {
       '404': { description: 'Event not found', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
       '503': { description: 'Authentication is not configured', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
     } } },
+    '/reports/events/{eventId}/missing-stock': { get: { summary: 'Get missing-item history and linked invoice payment status for one event (admin only)', security: [{ bearerAuth: [] }], parameters: [
+      { name: 'eventId', in: 'path', required: true, schema: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' } },
+      { name: 'limit', in: 'query', required: false, description: 'History records per page. Item and invoice summaries cover the entire event.', schema: { type: 'integer', minimum: 1, maximum: 100, default: 25 } },
+      { name: 'after', in: 'query', required: false, description: 'Pass the previous page’s nextCursor verbatim.', schema: { type: 'string' } }
+    ], responses: {
+      '200': { description: 'Event shortages, linked invoice payment status and paginated history', content: { 'application/json': { schema: { type: 'object', required: ['data'], properties: { data: { $ref: '#/components/schemas/EventMissingStockReport' } } } } } },
+      '400': { description: 'Invalid event ID or query', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+      '401': { description: 'Authentication is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+      '403': { description: 'Administrator access is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+      '404': { description: 'Event not found', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+      '503': { description: 'Authentication is not configured', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
+    } } },
     '/events/{eventId}': { get: { summary: 'Get an event if accessible to the authenticated user', security: [{ bearerAuth: [] }], parameters: [{ name: 'eventId', in: 'path', required: true, schema: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' } }], responses: {
       '200': { description: 'Event returned', content: { 'application/json': { schema: { type: 'object', required: ['data'], properties: { data: { $ref: '#/components/schemas/Event' } } } } } },
       '400': { description: 'Invalid event ID', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
@@ -533,6 +545,39 @@ export const openApiDocument = {
       CustomerPage: { type: 'object', required: ['data', 'pagination'], properties: { data: { type: 'array', items: { $ref: '#/components/schemas/Customer' } }, pagination: { type: 'object', required: ['nextCursor'], properties: { nextCursor: { type: ['string', 'null'] } } } } },
       InvoiceFinancialSummary: { type: 'object', required: ['currency', 'issuedCount', 'totalMinor', 'paidMinor', 'creditedMinor', 'dueMinor'], properties: { currency: { type: 'string', const: 'INR' }, issuedCount: { type: 'integer', minimum: 0 }, totalMinor: { type: 'integer', minimum: 0 }, paidMinor: { type: 'integer', minimum: 0 }, creditedMinor: { type: 'integer', minimum: 0 }, dueMinor: { type: 'integer', minimum: 0 } } },
       OperationsOverview: { type: 'object', required: ['generatedAt', 'events', 'stock', 'invoices'], properties: { generatedAt: { type: 'string', format: 'date-time' }, events: { type: 'object', required: ['count'], properties: { count: { type: 'integer', minimum: 0 } } }, stock: { type: 'object', required: ['balanceCount', 'available', 'reserved', 'outOnEvent', 'damaged', 'missing'], properties: { balanceCount: { type: 'integer', minimum: 0 }, available: { type: 'integer', minimum: 0 }, reserved: { type: 'integer', minimum: 0 }, outOnEvent: { type: 'integer', minimum: 0 }, damaged: { type: 'integer', minimum: 0 }, missing: { type: 'integer', minimum: 0 } } }, invoices: { $ref: '#/components/schemas/InvoiceFinancialSummary' } } },
+      EventMissingStockReport: {
+        type: 'object', required: ['status', 'remainingQuantity', 'restoredQuantity', 'items', 'history'],
+        properties: {
+          status: { type: 'string', enum: ['REPORTED', 'CONFIRMED'], description: 'Unload reports until reconciliation, then confirmed shortages.' },
+          remainingQuantity: { type: 'integer', minimum: 0 },
+          restoredQuantity: { type: 'integer', minimum: 0 },
+          items: { type: 'array', items: {
+            type: 'object', required: ['itemId', 'itemName', 'missingQuantity', 'restoredQuantity', 'remainingQuantity', 'invoices'],
+            properties: {
+              itemId: { type: 'string' }, itemName: { type: ['string', 'null'] }, missingQuantity: { type: 'integer', minimum: 0 }, restoredQuantity: { type: 'integer', minimum: 0 }, remainingQuantity: { type: 'integer', minimum: 0 },
+              invoices: { type: 'array', description: 'Amounts cover the whole issued invoice for a linked shortage line.', items: {
+                type: 'object', required: ['id', 'invoiceNumber', 'paidMinor', 'creditedMinor', 'dueMinor'],
+                properties: { id: { type: 'string' }, invoiceNumber: { type: ['string', 'null'] }, paidMinor: { type: 'integer', minimum: 0 }, creditedMinor: { type: 'integer', minimum: 0 }, dueMinor: { type: 'integer', minimum: 0 } }
+              } }
+            }
+          } },
+          history: { type: 'object', required: ['data', 'pagination'], properties: {
+            data: { type: 'array', items: {
+              type: 'object', required: ['id', 'type', 'reason', 'createdAt', 'actorDisplayName', 'actorRole', 'actorRoleIsCurrent', 'items'],
+              properties: {
+                id: { type: 'string' }, type: { type: 'string', enum: ['REPORTED', 'CORRECTED', 'CONFIRMED', 'RESTORED'] }, reason: { type: ['string', 'null'] }, createdAt: { type: 'string', format: 'date-time' },
+                actorDisplayName: { type: ['string', 'null'] }, actorRole: nullableUserRole,
+                actorRoleIsCurrent: { type: 'boolean', description: 'Older records without a saved role may show the actor’s current role.' },
+                items: { type: 'array', items: {
+                  type: 'object', required: ['itemId', 'itemName', 'quantity'],
+                  properties: { itemId: { type: 'string' }, itemName: { type: ['string', 'null'] }, quantity: { type: 'integer', minimum: 0 } }
+                } }
+              }
+            } },
+            pagination: { type: 'object', required: ['nextCursor'], properties: { nextCursor: { type: ['string', 'null'] } } }
+          } }
+        }
+      },
       EventAuditReport: { type: 'object', required: ['event', 'stock', 'invoices', 'invoiceSummary', 'payments'], properties: { event: { $ref: '#/components/schemas/Event' }, stock: { type: 'object', required: ['trips', 'movements', 'reconciliation'], properties: { trips: { $ref: '#/components/schemas/StockEventTripPage' }, movements: { $ref: '#/components/schemas/StockMovementPage' }, reconciliation: { anyOf: [{ $ref: '#/components/schemas/EventReconciliation' }, { type: 'null' }] } } }, invoices: { $ref: '#/components/schemas/InvoicePage' }, invoiceSummary: { $ref: '#/components/schemas/InvoiceFinancialSummary', description: 'Totals across all issued invoices for this event, independent of pagination.' }, payments: { $ref: '#/components/schemas/InvoicePaymentPage' } } },
       StockEventTripPage: { type: 'object', required: ['data', 'pagination'], properties: { data: { type: 'array', items: { $ref: '#/components/schemas/StockEventTrip' } }, pagination: { type: 'object', required: ['nextCursor'], properties: { nextCursor: { type: ['string', 'null'] } } } } },
       StockEventTripList: { type: 'object', required: ['data'], properties: { data: { type: 'array', items: { $ref: '#/components/schemas/StockEventTrip' } } } },
@@ -641,7 +686,7 @@ export const openApiDocument = {
         }
       },
       StockTripCorrectionRequest: { type: 'object', additionalProperties: false, required: ['reason', 'lines'], properties: { reason: { type: 'string', minLength: 1, maxLength: 240 }, lines: { type: 'array', minItems: 1, maxItems: 100, items: { type: 'object', additionalProperties: false, required: ['itemId', 'quantity'], properties: { itemId: { type: 'string' }, quantity: { type: 'integer', minimum: 0 }, damagedQuantity: { type: 'integer', minimum: 0 }, missingQuantity: { type: 'integer', minimum: 0 } } } } } },
-      StockEventTrip: { type: 'object', required: ['id', 'operation', 'idempotencyKey', 'eventId', 'locationId', 'actorClerkUserId', 'lines', 'createdAt'], properties: { id: { type: 'string' }, operation: { type: 'string', enum: ['LOAD', 'UNLOAD'] }, loadSource: { const: 'RESERVED', description: 'Present for loads recorded against an event allocation.' }, returnCreditTiming: { const: 'EVENT_CLOSE', description: 'Returned units become available when the event closes.' }, damageApprovalStatus: { type: 'string', enum: ['PENDING', 'APPROVED'], description: 'Damage is pending admin approval on new UNLOAD trips; legacy trips are marked approved.' }, idempotencyKey: { type: 'string' }, eventId: { type: 'string' }, locationId: { type: 'string', description: 'Original load warehouse' }, returnLocationId: { type: 'string', description: 'Warehouse receiving intact stock on an unload. When absent, the return warehouse is locationId.' }, actorClerkUserId: { type: 'string' }, actorDisplayName: { type: ['string', 'null'], description: 'Actor display name on activity reads, or null when unavailable.' }, correctsTripId: { type: 'string' }, correctionReason: { type: 'string' }, lines: { type: 'array', items: { type: 'object', required: ['itemId', 'quantity'], properties: { itemId: { type: 'string' }, quantity: { type: 'integer', minimum: 0 }, damagedQuantity: { type: 'integer', minimum: 0 }, missingQuantity: { type: 'integer', minimum: 0 } } } }, createdAt: { type: 'string', format: 'date-time' } } },
+      StockEventTrip: { type: 'object', required: ['id', 'operation', 'idempotencyKey', 'eventId', 'locationId', 'actorClerkUserId', 'lines', 'createdAt'], properties: { id: { type: 'string' }, operation: { type: 'string', enum: ['LOAD', 'UNLOAD'] }, loadSource: { const: 'RESERVED', description: 'Present for loads recorded against an event allocation.' }, returnCreditTiming: { const: 'EVENT_CLOSE', description: 'Returned units become available when the event closes.' }, damageApprovalStatus: { type: 'string', enum: ['PENDING', 'APPROVED'], description: 'Damage is pending admin approval on new UNLOAD trips; legacy trips are marked approved.' }, idempotencyKey: { type: 'string' }, eventId: { type: 'string' }, locationId: { type: 'string', description: 'Original load warehouse' }, returnLocationId: { type: 'string', description: 'Warehouse receiving intact stock on an unload. When absent, the return warehouse is locationId.' }, actorClerkUserId: { type: 'string' }, actorRole: { type: 'string', enum: ['ADMIN', 'DRIVER'] }, actorDisplayName: { type: ['string', 'null'], description: 'Actor display name on activity reads, or null when unavailable.' }, correctsTripId: { type: 'string' }, correctionReason: { type: 'string' }, lines: { type: 'array', items: { type: 'object', required: ['itemId', 'quantity'], properties: { itemId: { type: 'string' }, quantity: { type: 'integer', minimum: 0 }, damagedQuantity: { type: 'integer', minimum: 0 }, missingQuantity: { type: 'integer', minimum: 0 } } } }, createdAt: { type: 'string', format: 'date-time' } } },
       EventReconciliationRequest: { type: 'object', additionalProperties: false, required: ['lines'], properties: { lines: { type: 'array', maxItems: 100, items: { type: 'object', additionalProperties: false, required: ['itemId', 'damagedQuantity', 'missingQuantity'], properties: { itemId: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' }, locationId: legacyWarehouseId, damagedQuantity: { type: 'integer', minimum: 0 }, missingQuantity: { type: 'integer', minimum: 0 } } } } } },
       EventReconciliation: { type: 'object', required: ['id', 'eventId', 'idempotencyKey', 'actorClerkUserId', 'lines', 'createdAt'], properties: { id: { type: 'string' }, eventId: { type: 'string' }, idempotencyKey: { type: 'string' }, actorClerkUserId: { type: 'string' }, lines: { type: 'array', items: { type: 'object', required: ['itemId', 'locationId', 'quantity', 'damagedQuantity', 'missingQuantity'], properties: { itemId: { type: 'string' }, itemName: { type: ['string', 'null'], description: 'Catalog name supplied by event audit, or null if the item is unavailable.' }, locationId: { type: 'string' }, quantity: { type: 'integer', minimum: 0 }, damagedQuantity: { type: 'integer', minimum: 0 }, missingQuantity: { type: 'integer', minimum: 0 } } } }, createdAt: { type: 'string', format: 'date-time' } } },
       EventReservationChangeRequest: { type: 'object', additionalProperties: false, required: ['itemId', 'quantity', 'action', 'reason'], properties: { itemId: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' }, locationId: legacyWarehouseId, quantity: { type: 'integer', minimum: 1 }, action: { type: 'string', enum: ['RESERVE', 'RELEASE'] }, reason: { type: 'string', minLength: 1, maxLength: 240 } } },

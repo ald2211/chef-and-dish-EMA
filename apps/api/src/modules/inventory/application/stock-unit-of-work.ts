@@ -6,6 +6,9 @@ import type {
   StockTripPage,
   StockBalanceSummary,
   EventReservation,
+  EventRestorationReport,
+  MissingReportTrip,
+  StockHistoryPosition,
   StockTrip,
   OutstandingStock,
   OutstandingStockProgress,
@@ -87,6 +90,8 @@ export interface StockUnitOfWork {
   listTripsForEvent(eventId: string, limit: number, after?: string): Promise<StockTripPage>;
   listLatestTripsForEvent(eventId: string, limit: number): Promise<StockTrip[]>;
   listMovementsForEvent(eventId: string, limit: number, after?: string): Promise<StockMovementPage>;
+  getRestorationsForEvent(eventId: string, limit: number, after?: StockHistoryPosition): Promise<EventRestorationReport>;
+  listMissingReportsForEvent(eventId: string, limit: number, after?: StockHistoryPosition): Promise<MissingReportTrip[]>;
   getBalanceSummary(): Promise<StockBalanceSummary>;
 }
 

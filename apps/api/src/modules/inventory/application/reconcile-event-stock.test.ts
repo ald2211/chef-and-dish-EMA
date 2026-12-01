@@ -103,6 +103,8 @@ function makeUnitOfWork(
     listTripsForEvent: async () => ({ trips: [], nextCursor: null }),
     listLatestTripsForEvent: async () => [],
     listMovementsForEvent: async () => ({ movements: [], nextCursor: null }),
+    getRestorationsForEvent: async () => ({ restoredByItem: [], movements: [] }),
+    listMissingReportsForEvent: async () => [],
     getItemStockTotals: async () => [],
     getBalanceSummary: async () => ({ balanceCount: 0, available: 0, reserved: 0, outOnEvent: 0, damaged: 0, missing: 0 })
   };

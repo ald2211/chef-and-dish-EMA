@@ -36,6 +36,7 @@ function makeInvoiceRepository(): InvoiceRepository {
     listAll: async () => ({ invoices: [], nextCursor: null }),
     listPaymentsForEvent: async () => ({ payments: [], nextCursor: null }),
     listForEvent: async () => ({ invoices: [], nextCursor: null }),
+    listIssuedShortageInvoices: async () => [],
     getFinancialSummary: async () => ({ currency: 'INR', issuedCount: 0, totalMinor: 0, paidMinor: 0, creditedMinor: 0, dueMinor: 0 })
   };
 }

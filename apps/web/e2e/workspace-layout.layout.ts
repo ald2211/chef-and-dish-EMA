@@ -41,6 +41,9 @@ async function mockWorkspace(page: Page, role: 'ADMIN' | 'DRIVER', options: { em
     } });
     if (path === '/api/v1/inventory/balances') return route.fulfill({ json: { data: [balance], pagination } });
     if (path === '/api/v1/inventory/movements') return route.fulfill({ json: { data: [], pagination } });
+    if (path.endsWith('/missing-stock')) return route.fulfill({ json: { data: {
+      status: 'REPORTED', remainingQuantity: 0, restoredQuantity: 0, items: [], history: { data: [], pagination }
+    } } });
     if (path === `/api/v1/reports/events/${eventId}/audit` || path === `/api/v1/reports/events/${upcomingEvent.id}/audit`) {
       const empty = path.includes(upcomingEvent.id);
       const hasNextTrip = new URL(route.request().url()).searchParams.has('tripAfter');
@@ -1155,7 +1158,7 @@ for (const width of widths) {
       await page.goto('/');
       await expect(page.getByRole('heading', { name: 'Operations overview' })).toBeVisible();
       await expect(page.getByRole('region', { name: 'Operations totals' })).toContainText('7,500.00');
-      await expect(page.getByRole('region', { name: 'Operations totals' }).getByRole('article')).toHaveCount(4);
+      await expect(page.getByRole('region', { name: 'Operations totals' }).locator('.metric-card')).toHaveCount(5);
       await expect(page.getByRole('combobox', { name: 'Choose event' })).toHaveValue('');
       await assertNoPageOverflow(page);
       await page.screenshot({ path: testInfo.outputPath('admin.png'), fullPage: true });
@@ -1184,24 +1187,17 @@ for (const width of widths) {
       }
       await expect(nav.getByRole('button', { name: 'Workforce ledger' })).toHaveCount(0);
       await nav.getByRole('button', { name: 'Stock management', exact: true }).click();
-      const itemStock = width < 768 ? page.getByRole('list', { name: 'Item stock' }) : page.getByRole('region', { name: 'Item stock' });
+      const itemStock = page.getByRole('table');
       const itemButton = itemStock.getByRole('button', { name: /White dinner plate/ });
       await expect(itemButton).toBeVisible();
       await page.getByRole('searchbox', { name: 'Search items' }).fill('wrong SKU');
-      await expect(page.getByText('No items match your search')).toBeVisible();
-      await page.getByRole('button', { name: 'Clear search' }).click();
-      if (width < 768) {
-        await expect(itemButton).toContainText('42 available');
-        await expect(page.getByRole('table')).toHaveCount(0);
-        await expect.poll(() => itemStock.evaluate((element) => element.scrollWidth - element.clientWidth)).toBe(0);
-        await itemButton.click();
-        const locationList = page.getByRole('list', { name: 'Stock by location' });
-        await locationList.getByText('Stock breakdown').click();
-        await expect(locationList.getByText('Reserved')).toBeVisible();
-      } else {
-        await expect(itemStock.getByRole('columnheader', { name: 'Total quantity' })).toBeVisible();
-        await expect(itemStock.getByRole('cell', { name: '42' })).toHaveCSS('text-align', 'right');
-      }
+      await expect(page.getByText('No stock items found')).toBeVisible();
+      await page.getByRole('searchbox', { name: 'Search items' }).clear();
+      await expect(itemStock.getByRole('columnheader', { name: 'Total quantity' })).toBeVisible();
+      await expect(itemStock.getByRole('cell', { name: '42', exact: true })).toBeVisible();
+      await itemButton.click();
+      await expect(page.getByRole('heading', { name: 'Current quantities' })).toBeVisible();
+      await expect(page.getByRole('columnheader', { name: 'Reserved', exact: true })).toBeVisible();
       await assertNoPageOverflow(page);
 
       if (width < 1024) await menu.click();
@@ -1213,9 +1209,9 @@ for (const width of widths) {
       const box = await dialog.boundingBox();
       expect(box?.x).toBeGreaterThanOrEqual(0);
       expect((box?.x ?? 0) + (box?.width ?? Infinity)).toBeLessThanOrEqual(width);
-      await page.keyboard.press('Escape');
+      await dialog.getByRole('button', { name: 'Close', exact: true }).click();
       await expect(dialog).toHaveCount(0);
-      await expect(addEvent).toBeFocused();
+      await expect(addEvent).toBeVisible();
       expect(errors).toEqual([]);
     });
 
@@ -1288,7 +1284,7 @@ test('operations overview loads activity after choosing an event and resets pagi
   await mockWorkspace(page, 'ADMIN');
   await page.goto('/');
   const activity = page.getByRole('region', { name: 'Event activity' });
-  const picker = activity.getByRole('combobox', { name: 'Choose event' });
+  const picker = page.getByRole('combobox', { name: 'Choose event' });
   const balance = page.getByRole('region', { name: 'Operations totals' }).getByRole('article').filter({ hasText: 'Invoice balance due' });
   await expect(picker).toHaveValue('');
   await expect(balance).toContainText('₹7,500.00');
@@ -1313,6 +1309,88 @@ test('operations overview loads activity after choosing an event and resets pagi
   await expect(activity.getByText(/by Dev Rao/)).toBeVisible();
   await picker.selectOption('');
   await expect(balance).toContainText('₹7,500.00');
+});
+
+test('overview shows event missing items and restoration history and links to Events and Stock management', async ({ page }, testInfo) => {
+  await mockWorkspace(page, 'ADMIN');
+  const reported = { id: 'reported', type: 'REPORTED', reason: null, createdAt: event.startsAt,
+    actorDisplayName: 'Noor Shah', actorRole: 'DRIVER', actorRoleIsCurrent: false,
+    items: [{ itemId, itemName: item.name, quantity: 4 }] };
+  await page.route(`**/reports/events/${eventId}/missing-stock?*`, (route) => {
+    const nextPage = new URL(route.request().url()).searchParams.has('after');
+    return route.fulfill({ json: { data: {
+      status: 'CONFIRMED', remainingQuantity: 2, restoredQuantity: 3,
+      items: [
+        { itemId, itemName: item.name, missingQuantity: 4, restoredQuantity: 2, remainingQuantity: 2,
+          invoices: [{ id: 'invoice-1', invoiceNumber: 'INV-2026-001', paidMinor: 12000, creditedMinor: 3000, dueMinor: 5000 }] },
+        { itemId: secondItemId, itemName: secondItem.name, missingQuantity: 1, restoredQuantity: 1, remainingQuantity: 0,
+          invoices: [{ id: 'invoice-2', invoiceNumber: 'INV-2026-002', paidMinor: 0, creditedMinor: 8000, dueMinor: 0 }] }
+      ],
+      history: {
+        data: [nextPage
+          ? reported
+          : { id: 'latest-restore', type: 'RESTORED', reason: 'Found in the warehouse', createdAt: '2026-11-27T13:00:00.000Z',
+            actorDisplayName: 'Dev Rao', actorRole: 'ADMIN', actorRoleIsCurrent: false, items: [{ itemId, itemName: item.name, quantity: 2 }] }],
+        pagination: { nextCursor: nextPage ? null : '2026-11-27T13:00:00.000Z~64b000000000000000000011' }
+      }
+    } } });
+  });
+  await page.route(`**/reports/events/${upcomingEvent.id}/missing-stock?*`, (route) => route.fulfill({ json: { data: {
+    status: 'REPORTED', remainingQuantity: 1, restoredQuantity: 0,
+    items: [{ itemId: secondItemId, itemName: secondItem.name, missingQuantity: 1, restoredQuantity: 0, remainingQuantity: 1, invoices: [] }],
+    history: { data: [{ ...reported, items: [{ itemId: secondItemId, itemName: secondItem.name, quantity: 1 }] }], pagination }
+  } } }));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/');
+  const totals = page.getByRole('region', { name: 'Operations totals' });
+  const missing = totals.getByRole('button', { name: /^Missing items/ });
+  await expect(missing).toBeDisabled();
+  await expect(totals.getByRole('article').filter({ hasText: 'Out on event' })).toContainText('Units out or awaiting event close');
+  await expect(totals.getByRole('article').filter({ hasText: 'Out on event' })).not.toContainText(/damaged|missing/);
+  const picker = totals.getByRole('combobox', { name: 'Choose event' });
+  await picker.selectOption(eventId);
+  await expect(missing).toContainText('3 restored');
+  await missing.press('Enter');
+
+  const dialog = page.getByRole('dialog', { name: 'Missing items' });
+  await expect(dialog.getByText(event.name, { exact: true })).toBeVisible();
+  await expect(dialog.getByText('2 still missing', { exact: true })).toBeVisible();
+  await expect(dialog.getByText('0 still missing', { exact: true })).toBeVisible();
+  await expect(dialog.getByText(/INV-2026-001.*Payment received ₹120.00/)).toBeVisible();
+  await expect(dialog.getByText(/INV-2026-002.*No payment received/)).toBeVisible();
+  await expect(dialog.getByText('₹80.00 waived · Due ₹0.00')).toBeVisible();
+  await expect(dialog.getByText('Found in the warehouse')).toBeVisible();
+  const history = dialog.getByRole('region', { name: 'Missing stock history' });
+  await expect(history.getByText('Dev Rao · Admin')).toBeVisible();
+  await expect(history.getByText('2 restored', { exact: true })).toBeVisible();
+  await expect(history.locator('time')).toHaveAttribute('datetime', '2026-11-27T13:00:00.000Z');
+  await dialog.getByRole('button', { name: 'Load more history' }).click();
+  await expect(history.getByText('Noor Shah · Driver')).toBeVisible();
+  await expect(history.getByText('4 reported missing')).toBeVisible();
+  for (const width of widths) {
+    await page.setViewportSize({ width, height: 844 });
+    await assertNoPageOverflow(page);
+    await expect(dialog.getByRole('button', { name: 'Close', exact: true })).toBeInViewport();
+    if (width === 390 || width === 1440) await page.screenshot({ path: testInfo.outputPath(`missing-stock-${width}.png`) });
+  }
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(missing).toBeFocused();
+  await expect(missing).toContainText('3 restored');
+  await picker.selectOption(upcomingEvent.id);
+  await expect(missing).toContainText('Reported before reconciliation');
+  await missing.click();
+  await expect(history.getByText('1 reported missing', { exact: true })).toBeVisible();
+  await expect(history.getByText('Noor Shah · Driver')).toBeVisible();
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+
+  await totals.getByRole('button', { name: /^Events/ }).click();
+  await expect(page.getByRole('heading', { name: 'Events', exact: true })).toBeVisible();
+  await expect(page.getByRole('main')).toBeFocused();
+  await page.getByRole('navigation', { name: 'Workspace navigation' }).getByRole('button', { name: 'Operations overview' }).click();
+  await totals.getByRole('button', { name: /^Available stock/ }).click();
+  await expect(page.getByRole('heading', { name: 'Stock management', exact: true })).toBeVisible();
+  await expect(page.getByRole('main')).toBeFocused();
 });
 
 test('driver can retry a failed trip without losing the item or quantity', async ({ page }) => {

@@ -273,7 +273,7 @@ inventoryRouter.post('/unload-trips', async (request, response) => {
   const idempotencyKey = idempotencyKeySchema.parse(request.get('Idempotency-Key'));
   const locationId = await resolveWarehouseId(input.locationId, input.returnLocationId);
   const result = await recordUnloadTrip(
-    { ...input, locationId, returnLocationId: locationId, returnCreditTiming: 'EVENT_CLOSE', idempotencyKey, actorClerkUserId: actor.clerkUserId },
+    { ...input, locationId, returnLocationId: locationId, returnCreditTiming: 'EVENT_CLOSE', idempotencyKey, actorClerkUserId: actor.clerkUserId, actorRole: actor.role },
     stockUnitOfWork
   );
   response.status(result.replayed ? 200 : 201).json({ data: result.trip });

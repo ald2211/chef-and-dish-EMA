@@ -65,7 +65,7 @@ export async function correctStockTrip(request: CorrectStockTripRequest, unitOfW
         lines: request.lines,
         ...(fromReservation ? { loadSource: 'RESERVED' as const } : {}),
         ...(creditOnClose ? { returnCreditTiming: 'EVENT_CLOSE' as const } : {}),
-        ...(target.operation === 'UNLOAD' ? { damageApprovalStatus: 'PENDING' as const } : {}),
+        ...(target.operation === 'UNLOAD' ? { damageApprovalStatus: 'PENDING' as const, actorRole: request.actorRole } : {}),
         correctsTripId: target.id,
         correctionReason: request.reason
       });

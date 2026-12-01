@@ -51,6 +51,7 @@ export interface StockTrip {
   locationId: string;
   returnLocationId?: string;
   actorClerkUserId: string;
+  actorRole?: 'ADMIN' | 'DRIVER';
   lines: StockTripLine[];
   damageApprovalStatus?: 'PENDING' | 'APPROVED';
   loadSource?: 'RESERVED';
@@ -73,7 +74,11 @@ export interface StockTripRequest {
 }
 
 export type StockLoadRequest = Omit<StockTripRequest, 'operation'>;
-export type StockUnloadRequest = StockLoadRequest & { returnLocationId?: string; returnCreditTiming?: 'EVENT_CLOSE' };
+export type StockUnloadRequest = StockLoadRequest & {
+  returnLocationId?: string;
+  returnCreditTiming?: 'EVENT_CLOSE';
+  actorRole?: NonNullable<StockTrip['actorRole']>;
+};
 
 export interface OutstandingStock {
   itemId: string;
@@ -131,6 +136,20 @@ export interface RecoverableStockPage {
 export interface StockMovementPage {
   movements: StockMovement[];
   nextCursor: string | null;
+}
+
+export interface EventRestorationReport {
+  movements: StockMovement[];
+  restoredByItem: { itemId: string; quantity: number }[];
+}
+
+export interface StockHistoryPosition {
+  createdAt: string;
+  id: string;
+}
+
+export interface MissingReportTrip extends StockTrip {
+  previousLines: StockTripLine[];
 }
 
 export interface StockTripPage {

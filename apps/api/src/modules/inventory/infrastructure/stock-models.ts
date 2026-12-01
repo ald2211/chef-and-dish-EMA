@@ -47,6 +47,7 @@ interface StockTripDocument {
   locationId: Types.ObjectId;
   returnLocationId?: Types.ObjectId;
   actorClerkUserId: string;
+  actorRole?: 'ADMIN' | 'DRIVER';
   lines: StockTripLineDocument[];
   damageApprovalStatus?: 'PENDING' | 'APPROVED';
   loadSource?: 'RESERVED';
@@ -166,6 +167,7 @@ const stockTripSchema = new Schema<StockTripDocument>(
     loadSource: { type: String, enum: ['RESERVED'], immutable: true },
     returnCreditTiming: { type: String, enum: ['EVENT_CLOSE'], immutable: true },
     actorClerkUserId: { type: String, required: true, immutable: true },
+    actorRole: { type: String, enum: ['ADMIN', 'DRIVER'], immutable: true },
     lines: {
       type: [
         {

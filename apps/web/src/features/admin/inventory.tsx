@@ -46,6 +46,7 @@ export function AdminEventReconciliation({ eventId, finalized }: { eventId: stri
       setFeedback({ error: false, text: 'Event stock reconciliation finalized.' });
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['reports', 'event-audit', eventId] }),
+        queryClient.invalidateQueries({ queryKey: ['reports', 'event-missing-stock', eventId] }),
         queryClient.invalidateQueries({ queryKey: ['inventory', 'outstanding', eventId] }),
         queryClient.invalidateQueries({ queryKey: ['inventory', 'balances'] }),
         queryClient.invalidateQueries({ queryKey: ['inventory', 'movements'] })

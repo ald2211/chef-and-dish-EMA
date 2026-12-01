@@ -12,6 +12,7 @@ import type { StockUnitOfWork } from '../../inventory/application/stock-unit-of-
 import { MongooseItemRepository } from '../../inventory/infrastructure/mongoose-item-repository.js';
 import { MongooseInvoiceRepository } from '../../billing/infrastructure/mongoose-invoice-repository.js';
 import { getEventAudit } from '../application/get-event-audit.js';
+import { getEventMissingStock } from '../application/get-event-missing-stock.js';
 import { getOperationsOverview } from '../application/get-operations-overview.js';
 
 export const reportingRouter = Router();
@@ -28,6 +29,13 @@ const eventAuditQuery = z.object({
   movementAfter: eventIdSchema.optional(),
   invoiceAfter: eventIdSchema.optional(),
   paymentAfter: eventIdSchema.optional()
+}).strict();
+const eventMissingStockQuery = z.object({
+  limit: z.coerce.number().int().min(1).max(100).default(25),
+  after: z.string().transform((value) => {
+    const [createdAt, id, extra] = value.split('~');
+    return extra === undefined ? { createdAt, id } : null;
+  }).pipe(z.object({ createdAt: z.iso.datetime({ precision: 3 }), id: eventIdSchema })).optional()
 }).strict();
 
 async function authenticatedAdmin(request: Request): Promise<AuthorizedIdentityUser> {
@@ -60,4 +68,12 @@ reportingRouter.get('/events/:eventId/audit', async (request, response) => {
     ...(query.paymentAfter ? { paymentAfter: query.paymentAfter } : {})
   }, events, stock, invoices, users, items);
   response.status(200).json({ data: audit });
+});
+
+reportingRouter.get('/events/:eventId/missing-stock', async (request, response) => {
+  const actor = await authenticatedAdmin(request);
+  const eventId = eventIdSchema.parse(request.params.eventId);
+  const { limit, after } = eventMissingStockQuery.parse(request.query);
+  const report = await getEventMissingStock({ eventId, clerkUserId: actor.clerkUserId, limit, ...(after ? { after } : {}) }, events, stock, items, users, invoices);
+  response.status(200).json({ data: report });
 });

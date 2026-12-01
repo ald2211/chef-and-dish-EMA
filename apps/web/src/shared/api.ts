@@ -79,6 +79,32 @@ export const overviewResponseSchema = z.object({
 
 const paginationSchema = z.object({ nextCursor: z.string().nullable() });
 
+const stockCountSchema = z.number().int().nonnegative();
+export const eventMissingStockResponseSchema = z.object({
+  data: z.object({
+    status: z.enum(['REPORTED', 'CONFIRMED']),
+    remainingQuantity: stockCountSchema,
+    restoredQuantity: stockCountSchema,
+    items: z.array(z.object({
+      itemId: z.string(), itemName: z.string().nullable(), missingQuantity: stockCountSchema,
+      restoredQuantity: stockCountSchema, remainingQuantity: stockCountSchema,
+      invoices: z.array(z.object({
+        id: z.string(), invoiceNumber: z.string().nullable(), paidMinor: stockCountSchema,
+        creditedMinor: stockCountSchema, dueMinor: stockCountSchema
+      }))
+    })),
+    history: z.object({
+      data: z.array(z.object({
+        id: z.string(), type: z.enum(['REPORTED', 'CORRECTED', 'CONFIRMED', 'RESTORED']),
+        reason: z.string().nullable(), createdAt: z.string(), actorDisplayName: z.string().nullable(),
+        actorRole: z.enum(['ADMIN', 'DRIVER']).nullable(), actorRoleIsCurrent: z.boolean(),
+        items: z.array(z.object({ itemId: z.string(), itemName: z.string().nullable(), quantity: stockCountSchema }))
+      })),
+      pagination: paginationSchema
+    })
+  })
+});
+
 export const itemPageSchema = z.object({
   data: z.array(z.object({ id: z.string(), sku: z.string(), name: z.string(), unit: z.string() })),
   pagination: paginationSchema

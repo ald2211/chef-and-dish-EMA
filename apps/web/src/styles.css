@@ -178,6 +178,51 @@ h3 { margin: 0 0 11px; font-size: 13px; }
 .metric-label { margin: 0 0 12px; color: #718076; font-size: 11px; font-weight: 600; }
 .metric-value { overflow: hidden; margin: 0 0 5px; color: #203a2a; font: 800 clamp(18px, 2vw, 24px) Manrope, sans-serif; text-overflow: ellipsis; white-space: nowrap; }
 .metric-detail { margin: 0; color: #96a098; font-size: 10px; }
+.overview-totals { display: grid; gap: 13px; }
+.overview-workspace-metrics, .overview-event-metrics { display: grid; gap: 13px; }
+.overview-workspace-metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.overview-event-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.overview-totals .overview-event-picker { width: min(100%, 400px); margin-top: 4px; }
+.overview-event-picker select { min-width: 0; min-height: 44px; }
+.overview-totals :is(.metric-label, .metric-value, .metric-detail) { display: block; }
+.overview-totals .metric-value { font-variant-numeric: tabular-nums; }
+.overview-totals .metric-detail { color: #5d6e62; font-size: 11px; line-height: 1.45; }
+.overview-metric-action { position: relative; text-align: left; }
+.overview-metric-action .metric-label { padding-right: 18px; }
+.overview-metric-action > svg { position: absolute; top: 16px; right: 14px; color: #466650; }
+.overview-metric-action:hover:not(:disabled) { background: #f6faf5; border-color: #a8bda9; }
+.overview-metric-action:focus-visible { outline: 2px solid #45634b; outline-offset: 2px; }
+.overview-metric-action:disabled { cursor: default; }
+.overview-metric-action:disabled > svg { display: none; }
+.missing-stock-dialog { max-width: calc(100% - 24px); max-height: calc(100% - 24px); overflow-y: auto; }
+.missing-stock-dialog[open] { display: flex; flex-direction: column; max-height: calc(100dvh - 24px); overflow: hidden; }
+.missing-stock-dialog-body { min-height: 0; overflow: auto; overscroll-behavior: contain; }
+.missing-stock-dialog::backdrop { background: rgba(20, 34, 24, .52); }
+.missing-stock-dialog .button { min-height: 44px; }
+.missing-stock-dialog .modal-heading p { margin: 4px 0 0; overflow-wrap: anywhere; }
+.missing-stock-list { list-style: none; margin: 10px 0 0; padding: 0; border: 1px solid #e4e9e3; border-radius: 8px; }
+.missing-stock-list li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 10px; padding: 10px 12px; font-size: 13px; }
+.missing-stock-list li + li { border-top: 1px solid #e4e9e3; }
+.missing-stock-list li div { overflow-wrap: anywhere; }
+.missing-stock-list li p { margin: 3px 0 0; }
+.missing-stock-list li > span { color: #34483a; font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; }
+.missing-stock-history { margin-top: 20px; }
+.missing-stock-history .button { margin-top: 10px; }
+.missing-stock-timeline { list-style: none; margin: 10px 0 0; padding: 0; border: 1px solid #e4e9e3; border-radius: 8px; }
+.missing-stock-timeline > li { padding: 11px 12px; }
+.missing-stock-timeline > li + li { border-top: 1px solid #e4e9e3; }
+.missing-stock-meta { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 3px 12px; margin: 0 0 6px; color: #526459; font-size: 11px; overflow-wrap: anywhere; }
+.missing-stock-entry-items { display: grid; gap: 5px; margin: 0; padding: 0; list-style: none; font-size: 13px; }
+.missing-stock-entry-items li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; overflow-wrap: anywhere; }
+.missing-stock-entry-items li span { color: #34483a; font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; }
+.missing-stock-reason { margin: 6px 0 0; font-size: 12px; overflow-wrap: anywhere; }
+.missing-stock-billing { margin-top: 7px; }
+@media (max-width: 600px) {
+  .overview-workspace-metrics, .overview-event-metrics { gap: 9px; }
+  .overview-workspace-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .overview-workspace-metrics > :last-child { grid-column: 1 / -1; }
+  .overview-metric-action > svg { top: 13px; right: 11px; }
+}
 .panel { padding: 21px 22px; }
 .panel-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 18px; margin-bottom: 19px; }
 .event-allocation-heading { flex-wrap: wrap; gap: 12px; }

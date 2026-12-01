@@ -516,7 +516,8 @@ function InvoiceCard({ invoice, customerName, customerDetails, eventName, onEdit
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: ['invoices'] }),
       queryClient.invalidateQueries({ queryKey: ['reports', 'overview'] }),
-      queryClient.invalidateQueries({ queryKey: ['reports', 'event-audit', invoice.eventId] })
+      queryClient.invalidateQueries({ queryKey: ['reports', 'event-audit', invoice.eventId] }),
+      queryClient.invalidateQueries({ queryKey: ['reports', 'event-missing-stock', invoice.eventId] })
     ]);
   }
 

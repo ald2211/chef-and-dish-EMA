@@ -410,6 +410,13 @@ export class MongooseInvoiceRepository implements InvoiceRepository {
     return { invoices, nextCursor: hasMore ? invoices.at(-1)?.id ?? null : null };
   }
 
+  async listIssuedShortageInvoices(eventId: string): Promise<Invoice[]> {
+    const rows = await InvoiceModel.find({
+      eventId: new Types.ObjectId(eventId), status: 'ISSUED', 'lines.shortageSource.itemId': { $exists: true }
+    }).lean<InvoiceRow[]>().exec();
+    return rows.map(toInvoice);
+  }
+
   async getFinancialSummary(eventId?: string): Promise<InvoiceFinancialSummary> {
     const [summary] = await InvoiceModel.aggregate<{
       issuedCount: number;

@@ -178,6 +178,8 @@ function makeUnitOfWork(available = 10, reconciliation?: StockReconciliation) {
     listTripsForEvent: async () => ({ trips: [...trips], nextCursor: null }),
     listLatestTripsForEvent: async (_eventId, limit) => [...trips].reverse().slice(0, limit),
     listMovementsForEvent: async () => ({ movements: [...movements], nextCursor: null }),
+    getRestorationsForEvent: async () => ({ restoredByItem: [], movements: [] }),
+    listMissingReportsForEvent: async () => [],
     getItemStockTotals: async () => [],
     getBalanceSummary: async () => ({ balanceCount: 1, available: balance.available, reserved: balance.reserved, outOnEvent: balance.outOnEvent, damaged: balance.damaged, missing: balance.missing })
   };

@@ -13,6 +13,9 @@ import type {
   OutstandingStockProgress,
   RecoverableStockPage,
   EventReservation,
+  EventRestorationReport,
+  MissingReportTrip,
+  StockHistoryPosition,
   ItemStockTotals
 } from '../domain/stock.js';
 import { MAX_TRACKED_UNITS_PER_ITEM_LOCATION } from '../domain/stock.js';
@@ -75,6 +78,7 @@ interface TripRow {
   locationId: Types.ObjectId;
   returnLocationId?: Types.ObjectId;
   actorClerkUserId: string;
+  actorRole?: StockTrip['actorRole'];
   lines: Array<{ itemId: Types.ObjectId; quantity: number; damagedQuantity?: number; missingQuantity?: number }>;
   damageApprovalStatus?: 'PENDING' | 'APPROVED';
   loadSource?: 'RESERVED';
@@ -177,6 +181,7 @@ function toTrip(row: TripRow): StockTrip {
     locationId: row.locationId.toHexString(),
     ...(row.returnLocationId ? { returnLocationId: row.returnLocationId.toHexString() } : {}),
     actorClerkUserId: row.actorClerkUserId,
+    ...(row.actorRole ? { actorRole: row.actorRole } : {}),
     lines: row.lines.map((line) => ({
       itemId: line.itemId.toHexString(),
       quantity: line.quantity,
@@ -211,6 +216,12 @@ function toReconciliation(row: ReconciliationRow): StockReconciliation {
 
 function isDuplicateKeyError(error: unknown): error is { code: number } {
   return typeof error === 'object' && error !== null && 'code' in error && error.code === 11000;
+}
+
+function beforeHistoryPosition(after: StockHistoryPosition | undefined) {
+  if (!after) return {};
+  const date = new Date(after.createdAt);
+  return { $or: [{ createdAt: { $lt: date } }, { createdAt: date, _id: { $lt: new Types.ObjectId(after.id) } }] };
 }
 
 async function countRestoredByEvent(eventIds: Types.ObjectId[], itemId: Types.ObjectId, locationId: Types.ObjectId, session?: ClientSession) {
@@ -743,6 +754,7 @@ export class MongooseStockUnitOfWork implements StockUnitOfWork {
                 ...(row.loadSource ? { loadSource: row.loadSource } : {}),
                 ...(row.returnCreditTiming ? { returnCreditTiming: row.returnCreditTiming } : {}),
                 actorClerkUserId: row.actorClerkUserId,
+                ...(row.actorRole ? { actorRole: row.actorRole } : {}),
                 lines: row.lines,
                 ...(row.correctsTripId ? { correctsTripId: row.correctsTripId } : {}),
                 ...(row.correctionReason ? { correctionReason: row.correctionReason } : {}),
@@ -914,6 +926,44 @@ export class MongooseStockUnitOfWork implements StockUnitOfWork {
     const hasMore = rows.length > limit;
     const movements = rows.slice(0, limit).map(toMovement);
     return { movements, nextCursor: hasMore ? movements.at(-1)?.id ?? null : null };
+  }
+
+  async getRestorationsForEvent(eventId: string, limit: number, after?: StockHistoryPosition): Promise<EventRestorationReport> {
+    const [report] = await StockMovementModel.aggregate<{
+      totals: { _id: Types.ObjectId; quantity: number }[];
+      history: MovementRow[];
+    }>([
+      { $match: { eventId: new Types.ObjectId(eventId), operation: 'RESTORE' } },
+      { $facet: {
+        totals: [{ $group: { _id: '$itemId', quantity: { $sum: '$quantityDelta' } } }],
+        history: [
+          { $match: beforeHistoryPosition(after) },
+          { $sort: { createdAt: -1, _id: -1 } },
+          { $limit: limit }
+        ]
+      } }
+    ]).exec();
+    return {
+      restoredByItem: (report?.totals ?? []).map((row) => ({ itemId: row._id.toHexString(), quantity: row.quantity })),
+      movements: (report?.history ?? []).map(toMovement)
+    };
+  }
+
+  async listMissingReportsForEvent(eventId: string, limit: number, after?: StockHistoryPosition): Promise<MissingReportTrip[]> {
+    const rows = await StockTripModel.aggregate<TripRow & { previous: Pick<TripRow, 'lines'>[] }>([
+      { $match: { eventId: new Types.ObjectId(eventId), operation: 'UNLOAD', ...beforeHistoryPosition(after) } },
+      { $match: { $or: [{ 'lines.missingQuantity': { $gt: 0 } }, { correctsTripId: { $exists: true } }] } },
+      { $lookup: { from: StockTripModel.collection.name, localField: 'correctsTripId', foreignField: '_id', as: 'previous' } },
+      { $match: { $or: [{ 'lines.missingQuantity': { $gt: 0 } }, { 'previous.lines.missingQuantity': { $gt: 0 } }] } },
+      { $sort: { createdAt: -1, _id: -1 } },
+      { $limit: limit }
+    ]).exec();
+    return rows.map((row) => ({
+      ...toTrip(row),
+      previousLines: (row.previous[0]?.lines ?? []).map((line) => ({
+        itemId: line.itemId.toHexString(), quantity: line.quantity, missingQuantity: line.missingQuantity ?? 0
+      }))
+    }));
   }
 
   async getItemStockTotals(itemIds: string[], locationId: string): Promise<ItemStockTotals[]> {
