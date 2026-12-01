@@ -9,5 +9,6 @@ export interface EventRepository {
   update(id: string, event: NewEvent, expectedStatus: EventRecord['status']): Promise<EventRecord | null>;
   delete(id: string): Promise<boolean>;
   assignDriver(id: string, clerkUserId: string): Promise<EventRecord | null>;
+  unassignDriverFromUpcoming(id: string, clerkUserId: string): Promise<EventRecord | null>;
   countAll(): Promise<number>;
 }

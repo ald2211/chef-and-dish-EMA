@@ -24,6 +24,12 @@ export async function updateEvent(id: string, event: NewEvent, events: EventRepo
     }
   }
   const updated = await events.update(id, event, current.status);
-  if (!updated) throw new AppError(409, 'EVENT_STATUS_CHANGED', 'The event changed. Refresh before saving it.');
-  return updated;
+  if (updated) return updated;
+  if (current.status === 'UPCOMING' && event.status === 'ACTIVE') {
+    const latest = await events.findById(id);
+    if (latest?.status === 'UPCOMING' && latest.assignedDriverClerkUserIds.length === 0) {
+      throw new AppError(409, 'EVENT_DRIVER_REQUIRED', 'Assign at least one driver before making this event active.');
+    }
+  }
+  throw new AppError(409, 'EVENT_STATUS_CHANGED', 'The event changed. Refresh before saving it.');
 }

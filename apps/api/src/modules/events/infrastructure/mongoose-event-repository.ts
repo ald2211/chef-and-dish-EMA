@@ -9,8 +9,10 @@ interface EventRow {
   startsAt: Date;
   location: string;
   status?: EventRecord['status'];
-  assignedDriverClerkUserIds: string[];
+  assignedDriverClerkUserIds?: string[];
 }
+
+const upcomingStatusFilter = { $or: [{ status: 'UPCOMING' as const }, { status: { $exists: false } }] };
 
 function toRecord(row: EventRow): EventRecord {
   return {
@@ -19,7 +21,7 @@ function toRecord(row: EventRow): EventRecord {
     startsAt: row.startsAt.toISOString(),
     location: row.location,
     status: row.status ?? 'UPCOMING',
-    assignedDriverClerkUserIds: row.assignedDriverClerkUserIds
+    assignedDriverClerkUserIds: row.assignedDriverClerkUserIds ?? []
   };
 }
 
@@ -78,10 +80,16 @@ export class MongooseEventRepository implements EventRepository {
 
   async update(id: string, event: NewEvent, expectedStatus: EventRecord['status']): Promise<EventRecord | null> {
     const statusFilter = expectedStatus === 'UPCOMING'
-      ? { $or: [{ status: 'UPCOMING' as const }, { status: { $exists: false } }] }
+      ? upcomingStatusFilter
       : { status: expectedStatus };
-    const row = await EventModel.findOneAndUpdate({ _id: new Types.ObjectId(id), ...statusFilter }, { $set: event }, { new: true, runValidators: true })
-      .lean<EventRow>().exec();
+    const driverFilter = expectedStatus === 'UPCOMING' && event.status === 'ACTIVE'
+      ? { 'assignedDriverClerkUserIds.0': { $exists: true } }
+      : {};
+    const row = await EventModel.findOneAndUpdate(
+      { _id: new Types.ObjectId(id), ...statusFilter, ...driverFilter },
+      { $set: event },
+      { returnDocument: 'after', runValidators: true }
+    ).lean<EventRow>().exec();
     return row ? toRecord(row) : null;
   }
 
@@ -111,6 +119,15 @@ export class MongooseEventRepository implements EventRepository {
       { _id: new Types.ObjectId(id), status: { $ne: 'CLOSED' } },
       { $addToSet: { assignedDriverClerkUserIds: clerkUserId } },
       { new: true, runValidators: true }
+    ).lean<EventRow>().exec();
+    return row ? toRecord(row) : null;
+  }
+
+  async unassignDriverFromUpcoming(id: string, clerkUserId: string): Promise<EventRecord | null> {
+    const row = await EventModel.findOneAndUpdate(
+      { _id: new Types.ObjectId(id), ...upcomingStatusFilter },
+      { $pull: { assignedDriverClerkUserIds: clerkUserId } },
+      { returnDocument: 'after', runValidators: true }
     ).lean<EventRow>().exec();
     return row ? toRecord(row) : null;
   }

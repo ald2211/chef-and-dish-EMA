@@ -444,6 +444,111 @@ test('admin shares an issued invoice through WhatsApp', async ({ page }) => {
   await expect(dialog).toHaveCount(0);
 });
 
+for (const width of widths) {
+  test(`admin can remove a driver only from an upcoming event at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 880 });
+    await mockWorkspace(page, 'ADMIN');
+    const driver = { clerkUserId: 'user_remove', displayName: 'Dev Rao', emailAddress: null };
+    const otherDriver = { clerkUserId: 'user_keep', displayName: 'Noor Shah', emailAddress: null };
+    const assigned = { ...upcomingEvent, assignedDriverClerkUserIds: [driver.clerkUserId, otherDriver.clerkUserId] };
+    let removalRequests = 0;
+    await page.route('**/api/v1/drivers', (route) => route.fulfill({ json: { data: [driver, otherDriver] } }));
+    await page.route('**/api/v1/events/manage?*', (route) => route.fulfill({ json: { data: [assigned, event], pagination } }));
+    await page.route(`**/api/v1/events/${assigned.id}/drivers/${driver.clerkUserId}`, async (route) => {
+      expect(route.request().method()).toBe('DELETE');
+      removalRequests += 1;
+      assigned.assignedDriverClerkUserIds = [otherDriver.clerkUserId];
+      await route.fulfill({ json: { data: assigned } });
+    });
+    await page.goto('/');
+    if (width < 1024) await page.getByRole('button', { name: 'Open navigation' }).click();
+    await page.getByRole('button', { name: 'Events', exact: true }).click();
+    const card = (name: string) => page.locator('article').filter({ has: page.getByRole('heading', { name, exact: true }) });
+    const driversTab = page.getByRole('navigation', { name: 'Event details sections' }).getByRole('button', { name: 'Drivers', exact: true });
+    await card(assigned.name).getByRole('button', { name: 'Open event' }).click();
+    await driversTab.click();
+
+    const remove = page.getByRole('button', { name: 'Remove Dev Rao', exact: true });
+    const dialog = page.getByRole('dialog', { name: 'Remove this driver?' });
+    await remove.click();
+    await expect(dialog).toContainText('Dev Rao will lose access to this event.');
+    await assertNoPageOverflow(page);
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    expect(removalRequests).toBe(0);
+    await remove.click();
+    await dialog.getByRole('button', { name: 'Remove driver' }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(page.getByRole('status')).toContainText('Driver removed.');
+    await expect(remove).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Remove Noor Shah' })).toBeVisible();
+    expect(removalRequests).toBe(1);
+
+    await page.getByRole('button', { name: 'All events' }).click();
+    await expect(card(assigned.name).getByText('Drivers: Noor Shah', { exact: true })).toBeVisible();
+    await expect(card(assigned.name).getByRole('option', { name: 'Dev Rao', exact: true })).toHaveCount(1);
+    await card(event.name).getByRole('button', { name: 'Open event' }).click();
+    await driversTab.click();
+    await expect(page.getByText('Assigned', { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: /^Remove / })).toHaveCount(0);
+  });
+}
+
+for (const width of widths) {
+  test(`admin can activate an event after assigning its first driver at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 880 });
+    await mockWorkspace(page, 'ADMIN');
+    const driver = { clerkUserId: 'user_driver', displayName: 'Dev Rao', emailAddress: null };
+    const scheduledEvent: typeof upcomingEvent = { ...upcomingEvent, assignedDriverClerkUserIds: [] };
+    await page.route('**/api/v1/drivers', (route) => route.fulfill({ json: { data: [driver] } }));
+    await page.route('**/api/v1/events/manage?*', (route) => route.fulfill({ json: { data: [scheduledEvent], pagination } }));
+    await page.route(`**/api/v1/events/${scheduledEvent.id}/drivers`, async (route) => {
+      expect(route.request().method()).toBe('POST');
+      expect(route.request().postDataJSON()).toEqual({ clerkUserId: driver.clerkUserId });
+      scheduledEvent.assignedDriverClerkUserIds = [driver.clerkUserId];
+      await route.fulfill({ status: 204 });
+    });
+    await page.route(`**/api/v1/events/${scheduledEvent.id}/drivers/${driver.clerkUserId}`, async (route) => {
+      expect(route.request().method()).toBe('DELETE');
+      scheduledEvent.assignedDriverClerkUserIds = [];
+      await route.fulfill({ json: { data: scheduledEvent } });
+    });
+    await page.route(`**/api/v1/events/${scheduledEvent.id}`, async (route) => {
+      expect(route.request().method()).toBe('PATCH');
+      expect(route.request().postDataJSON()).toMatchObject({ status: 'ACTIVE' });
+      expect(scheduledEvent.assignedDriverClerkUserIds).toEqual([driver.clerkUserId]);
+      scheduledEvent.status = 'ACTIVE';
+      await route.fulfill({ json: { data: scheduledEvent } });
+    });
+    await page.goto('/');
+    if (width < 1024) await page.getByRole('button', { name: 'Open navigation' }).click();
+    await page.getByRole('button', { name: 'Events', exact: true }).click();
+    await page.getByRole('button', { name: 'Open event' }).click();
+    const activate = page.getByRole('button', { name: 'Make active' });
+    const guidance = page.getByText('Assign at least one driver in the Drivers tab to make this event active.');
+    await expect(activate).toBeDisabled();
+    await expect(guidance).toBeVisible();
+    await assertNoPageOverflow(page);
+
+    await page.getByRole('navigation', { name: 'Event details sections' }).getByRole('button', { name: 'Drivers', exact: true }).click();
+    const assign = async () => {
+      await page.getByRole('combobox', { name: 'Driver', exact: true }).selectOption(driver.clerkUserId);
+      await page.getByRole('button', { name: 'Assign driver' }).click();
+    };
+    await assign();
+    await expect(activate).toBeEnabled();
+    await page.getByRole('button', { name: 'Remove Dev Rao' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Remove this driver?' });
+    await dialog.getByRole('button', { name: 'Remove driver' }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(activate).toBeDisabled();
+    await assign();
+    await expect(activate).toBeEnabled();
+    await expect(guidance).toHaveCount(0);
+    await activate.click();
+    await expect(page.locator('.event-detail-hero').getByText('Active', { exact: true })).toBeVisible();
+  });
+}
+
 test('admin allocates stock and releases unused quantities from event details', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await mockWorkspace(page, 'ADMIN');

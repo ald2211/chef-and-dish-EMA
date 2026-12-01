@@ -6,8 +6,8 @@ import { updateEvent } from './update-event.js';
 const id = '64b000000000000000000001';
 const eventInput: NewEvent = { name: 'Dinner', startsAt: new Date('2026-12-01T18:00:00.000Z'), location: 'Hall', status: 'ACTIVE' };
 
-function setup(status: EventRecord['status'], reconciled = false) {
-  let saved: EventRecord = { id, name: 'Dinner', startsAt: '2026-12-01T18:00:00.000Z', location: 'Hall', status, assignedDriverClerkUserIds: [] };
+function setup(status: EventRecord['status'], reconciled = false, assignedDriverClerkUserIds: string[] = []) {
+  let saved: EventRecord = { id, name: 'Dinner', startsAt: '2026-12-01T18:00:00.000Z', location: 'Hall', status, assignedDriverClerkUserIds };
   const events: EventRepository = {
     create: async () => saved,
     listForAdmin: async () => ({ events: [saved], nextCursor: null }),
@@ -17,6 +17,7 @@ function setup(status: EventRecord['status'], reconciled = false) {
     update: async (_id, input) => { saved = { ...saved, ...input, startsAt: input.startsAt.toISOString() }; return saved; },
     delete: async () => true,
     assignDriver: async () => saved,
+    unassignDriverFromUpcoming: async () => saved,
     countAll: async () => 1
   };
   const closeout = { hasFinalizedReconciliation: async () => reconciled, closeEvent: vi.fn(async (eventId: string, input: NewEvent) => events.update(eventId, input, 'ACTIVE')) };
@@ -24,8 +25,8 @@ function setup(status: EventRecord['status'], reconciled = false) {
 }
 
 describe('updateEvent status transitions', () => {
-  it('allows an upcoming event to become active', async () => {
-    const { events, closeout } = setup('UPCOMING');
+  it('allows an upcoming event with an assigned driver to become active', async () => {
+    const { events, closeout } = setup('UPCOMING', false, ['user_driver']);
     await expect(updateEvent(id, eventInput, events, closeout)).resolves.toMatchObject({ status: 'ACTIVE' });
   });
 

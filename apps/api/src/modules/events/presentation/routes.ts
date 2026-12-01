@@ -3,6 +3,7 @@ import { Router, type Request } from 'express';
 import { z } from 'zod';
 import { env } from '../../../shared/config/env.js';
 import { AppError } from '../../../shared/errors/app-error.js';
+import { logger } from '../../../shared/logging/logger.js';
 import { resolveIdentity } from '../../identity/application/resolve-identity.js';
 import type { IdentityUser } from '../../identity/domain/user.js';
 import { MongooseUserRepository } from '../../identity/infrastructure/mongoose-user-repository.js';
@@ -10,6 +11,7 @@ import { assignDriver } from '../application/assign-driver.js';
 import { createEvent } from '../application/create-event.js';
 import { deleteEvent } from '../application/delete-event.js';
 import { getEvent, listEvents } from '../application/get-event.js';
+import { unassignDriver } from '../application/unassign-driver.js';
 import { updateEvent } from '../application/update-event.js';
 import { MongooseEventRepository } from '../infrastructure/mongoose-event-repository.js';
 import { MongooseStockUnitOfWork } from '../../inventory/infrastructure/mongoose-stock-unit-of-work.js';
@@ -44,7 +46,9 @@ const listAdminEventsSchema = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(50),
   after: z.string().regex(/^[0-9a-fA-F]{24}$/).optional()
 }).strict();
-const assignDriverSchema = z.object({ clerkUserId: z.string().regex(/^user_[A-Za-z0-9]+$/) }).strict();
+const clerkUserIdSchema = z.string().regex(/^user_[A-Za-z0-9]+$/);
+const assignDriverSchema = z.object({ clerkUserId: clerkUserIdSchema }).strict();
+const unassignDriverParamsSchema = z.object({ eventId: eventIdSchema, clerkUserId: clerkUserIdSchema }).strict();
 
 async function authenticatedUser(request: Request): Promise<IdentityUser> {
   if (!env.clerkConfigured) throw new AppError(503, 'AUTH_NOT_CONFIGURED', 'Authentication is not configured.');
@@ -119,4 +123,13 @@ eventsRouter.post('/:eventId/drivers', async (request, response) => {
   const input = assignDriverSchema.parse(request.body);
   await assignDriver(eventId, input.clerkUserId, users, events);
   response.status(204).end();
+});
+
+eventsRouter.delete('/:eventId/drivers/:clerkUserId', async (request, response) => {
+  const actor = await authenticatedUser(request);
+  requireAdmin(actor);
+  const { eventId, clerkUserId } = unassignDriverParamsSchema.parse(request.params);
+  const event = await unassignDriver(eventId, clerkUserId, events);
+  logger.info({ requestId: request.id, eventId, actorClerkUserId: actor.clerkUserId, driverClerkUserId: clerkUserId }, 'Driver removal completed');
+  response.status(200).json({ data: event });
 });

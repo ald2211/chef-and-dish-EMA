@@ -424,3 +424,18 @@ Immediate next slice: continue Phase 20 with isolated API persistence and browse
 - Event Details → Stock allocation offers Share on WhatsApp. The message starts with the event name in bold and its date in India time, followed by each item with its total allocated quantity. The admin chooses the recipient in WhatsApp.
 - The share option appears when the checklist contains items and all pages are loaded. No API changes or migration are required.
 - Chromium verified allocation and release updates, full checklist pagination, mobile layout, and the prefilled WhatsApp link using a test fixture.
+
+## Remove a driver from an upcoming event (2026-12-01)
+
+- Admins can remove an assigned driver from Event Details → Drivers after confirming the driver will lose event access. Other assigned drivers retain access.
+- The admin-only endpoint checks Upcoming status in the same MongoDB update that removes the assignment. It supports older events whose status is absent and safe retries while the event is Upcoming. Successful requests produce a structured log with the actor, event, driver, and request IDs.
+- OpenAPI documents the endpoint. No data migration is required.
+- Workspace lint, typecheck, tests, and OpenAPI validation passed. An isolated MongoDB check covered legacy records, retries, access revocation, and 16 concurrent removal and activation attempts.
+- Chromium verified cancellation, removal, refreshed assignments, and the absence of removal controls on active events at widths from 360px to 1440px. The Windows OneDrive checkout required a temporary copy of the test file for Playwright discovery.
+
+## Require a driver before event activation (2026-12-01)
+
+- Event Details enables Make active after the first driver is assigned and disables it again if the last assignment is removed.
+- The activation write checks that the event still has at least one assigned driver. Direct creation as Active returns the same `EVENT_DRIVER_REQUIRED` conflict. OpenAPI documents both responses. Existing Active events can still be edited or closed, and no migration is required.
+- Workspace lint, typecheck, tests, and OpenAPI validation passed. An isolated MongoDB check covered older records without assignments, activation with one remaining driver, and 20 attempts to activate an event while removing its last driver.
+- Ten Chromium checks passed across five viewport widths, covering both driver removal and the activation requirement before assignment, after assignment, and after removal of the last driver.
