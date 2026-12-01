@@ -89,7 +89,7 @@ export interface StockUnitOfWork {
   getItemStockTotals(itemIds: string[], locationId: string): Promise<ItemStockTotals[]>;
   listTripsForEvent(eventId: string, limit: number, after?: string): Promise<StockTripPage>;
   listLatestTripsForEvent(eventId: string, limit: number): Promise<StockTrip[]>;
-  listMovementsForEvent(eventId: string, limit: number, after?: string): Promise<StockMovementPage>;
+  listMovementsForEvent(eventId: string, limit: number, after?: string, view?: 'activity'): Promise<StockMovementPage>;
   getRestorationsForEvent(eventId: string, limit: number, after?: StockHistoryPosition): Promise<EventRestorationReport>;
   listMissingReportsForEvent(eventId: string, limit: number, after?: StockHistoryPosition): Promise<MissingReportTrip[]>;
   getBalanceSummary(): Promise<StockBalanceSummary>;

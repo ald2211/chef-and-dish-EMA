@@ -27,6 +27,7 @@ const eventAuditQuery = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(50),
   tripAfter: eventIdSchema.optional(),
   movementAfter: eventIdSchema.optional(),
+  movementView: z.literal('activity').optional(),
   invoiceAfter: eventIdSchema.optional(),
   paymentAfter: eventIdSchema.optional()
 }).strict();
@@ -64,6 +65,7 @@ reportingRouter.get('/events/:eventId/audit', async (request, response) => {
     limit: query.limit,
     ...(query.tripAfter ? { tripAfter: query.tripAfter } : {}),
     ...(query.movementAfter ? { movementAfter: query.movementAfter } : {}),
+    ...(query.movementView ? { movementView: query.movementView } : {}),
     ...(query.invoiceAfter ? { invoiceAfter: query.invoiceAfter } : {}),
     ...(query.paymentAfter ? { paymentAfter: query.paymentAfter } : {})
   }, events, stock, invoices, users, items);

@@ -137,6 +137,7 @@ const tripSchema = z.object({
   operation: z.enum(['LOAD', 'UNLOAD']),
   damageApprovalStatus: z.enum(['PENDING', 'APPROVED']).optional(),
   loadSource: z.literal('RESERVED').optional(),
+  returnCreditTiming: z.literal('EVENT_CLOSE').optional(),
   createdAt: z.string(),
   correctsTripId: z.string().optional(),
   correctionReason: z.string().optional(),
@@ -177,13 +178,14 @@ export const eventAuditResponseSchema = z.object({
   data: z.object({
     event: eventSchema,
     stock: z.object({
+      items: z.array(z.object({ id: z.string(), name: z.string(), unit: z.string() })).default([]),
       trips: tripPageSchema,
       movements: z.object({
-        data: z.array(z.object({ id: z.string(), operation: z.string(), itemId: z.string(), locationId: z.string(), quantityDelta: z.number(), reservedDelta: z.number().optional(), outOnEventDelta: z.number().optional(), reason: z.string(), damagedDelta: z.number().optional(), missingDelta: z.number().optional(), createdAt: z.string() })),
+        data: z.array(z.object({ id: z.string(), operation: z.string(), itemId: z.string(), locationId: z.string(), quantityDelta: z.number(), reservedDelta: z.number().optional(), outOnEventDelta: z.number().optional(), reason: z.string(), damagedDelta: z.number().optional(), missingDelta: z.number().optional(), createdAt: z.string(), actorDisplayName: z.string().nullish() })),
         pagination: paginationSchema
       }),
       reconciliation: z.object({
-        id: z.string(), createdAt: z.string(), lines: z.array(z.object({ itemId: z.string(), itemName: z.string().nullish(), locationId: z.string(), quantity: z.number(), damagedQuantity: z.number(), missingQuantity: z.number() }))
+        id: z.string(), createdAt: z.string(), actorDisplayName: z.string().nullish(), lines: z.array(z.object({ itemId: z.string(), itemName: z.string().nullish(), locationId: z.string(), quantity: z.number(), damagedQuantity: z.number(), missingQuantity: z.number() }))
       }).nullable()
     }),
     invoices: z.object({
@@ -198,5 +200,6 @@ export const eventAuditResponseSchema = z.object({
   })
 });
 
+export type EventAudit = z.infer<typeof eventAuditResponseSchema>['data'];
 export type EventSummary = z.infer<typeof eventSchema>;
 export type InventoryItemOption = z.infer<typeof itemPageSchema>['data'][number];

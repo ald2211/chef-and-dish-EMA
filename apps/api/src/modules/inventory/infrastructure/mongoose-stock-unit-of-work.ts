@@ -917,9 +917,10 @@ export class MongooseStockUnitOfWork implements StockUnitOfWork {
     return rows.map(toTrip);
   }
 
-  async listMovementsForEvent(eventId: string, limit: number, after?: string): Promise<StockMovementPage> {
+  async listMovementsForEvent(eventId: string, limit: number, after?: string, view?: 'activity'): Promise<StockMovementPage> {
     const filter = {
       eventId: new Types.ObjectId(eventId),
+      ...(view === 'activity' ? { $nor: [{ operation: { $in: ['LOAD', 'UNLOAD', 'RECONCILIATION'] as const }, tripId: { $exists: true } }] } : {}),
       ...(after ? { _id: { $gt: new Types.ObjectId(after) } } : {})
     };
     const rows = await StockMovementModel.find(filter).sort({ _id: 1 }).limit(limit + 1).lean<MovementRow[]>().exec();

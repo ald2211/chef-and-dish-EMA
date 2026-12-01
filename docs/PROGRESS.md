@@ -516,3 +516,16 @@ Immediate next slice: continue Phase 20 with isolated API persistence and browse
 - Item balances show payments, waivers, and balance due for issued invoices with a linked shortage line. The amounts apply to the whole invoice. The report refreshes after issuance, payment, and waiver.
 - Workspace lint, typecheck, tests, and OpenAPI validation passed. Five Chromium scenarios covered the history, invoice status, restore flow, and responsive layout.
 - Deploy the API and web together. The updated admin report schema documents history pagination and linked invoice balances.
+
+## Event activity redesign (2026-12-02)
+
+- Stock trips show the recorded item quantities and units, actor and timestamp. Stock updates show allocation, reconciliation, returns released at close, and restorations using plain labels.
+- The overview requests the event audit activity view, which filters linked trip and reconciliation movements before pagination. The audit response supplies catalog names and units for the displayed records. No migration is required.
+- The activity, invoice, and payment lists use two columns on desktop and stack on small screens. Deploy the API and web together for the new activity view.
+- Workspace lint, typecheck, unit tests, and OpenAPI validation passed. Four Chromium checks covered the activity format, pagination, reconciliation, and missing stock. The layout was checked at five viewport widths.
+
+## Compact event activity (2026-12-02)
+
+- Restored bordered cards and use one sentence per item action with quantity, item name, actor, and an inline timestamp. Long entries wrap on smaller screens.
+- The activity report resolves trip, stock movement, and reconciliation display names in one lookup. Existing records supply the actor IDs, so no migration is required.
+- Workspace lint, typecheck, OpenAPI validation, targeted unit tests, and Chromium checks passed.

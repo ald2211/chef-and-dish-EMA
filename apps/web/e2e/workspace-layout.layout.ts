@@ -51,6 +51,7 @@ async function mockWorkspace(page: Page, role: 'ADMIN' | 'DRIVER', options: { em
       return route.fulfill({ json: { data: {
         event: empty ? upcomingEvent : event,
         stock: {
+          items: empty ? [] : [item],
           trips: {
             data: empty ? [] : [{
               id: hasNextTrip ? 'older-trip' : 'layout-trip',
@@ -1309,6 +1310,63 @@ test('operations overview loads activity after choosing an event and resets pagi
   await expect(activity.getByText(/by Dev Rao/)).toBeVisible();
   await picker.selectOption('');
   await expect(balance).toContainText('₹7,500.00');
+});
+
+test('event activity shows compact stock sentences with quantities, actors and dates', async ({ page }, testInfo) => {
+  await mockWorkspace(page, 'ADMIN');
+  const date = '2026-11-30T13:30:00.000Z';
+  const trip = { eventId, locationId, actorClerkUserId: 'layout-user', actorDisplayName: 'Dev Rao', createdAt: date };
+  const movement = { itemId, locationId, createdAt: date, actorDisplayName: 'Jamal Khan' };
+  await page.route(`**/reports/events/${eventId}/audit?*`, (route) => {
+    expect(new URL(route.request().url()).searchParams.get('movementView')).toBe('activity');
+    return route.fulfill({ json: { data: {
+      event,
+      stock: {
+        items: [item, { ...secondItem, unit: 'boxes' }],
+        trips: { data: [
+          { ...trip, id: 'load', operation: 'LOAD', lines: [{ itemId, quantity: 50 }, { itemId: secondItemId, quantity: 1 }] },
+          { ...trip, id: 'unload', operation: 'UNLOAD', returnCreditTiming: 'EVENT_CLOSE', lines: [{ itemId, quantity: 40, missingQuantity: 10 }] }
+        ], pagination },
+        movements: { data: [
+          { ...movement, id: 'reserve', operation: 'RESERVE', quantityDelta: -50, reservedDelta: 50, reason: 'Event stock allocation' },
+          { ...movement, createdAt: '2026-11-30T13:33:00.000Z', id: 'release', operation: 'RETURN_RELEASE', quantityDelta: 40, reason: 'Returned stock released at event close' },
+          { ...movement, createdAt: '2026-11-30T13:39:00.000Z', id: 'restore', operation: 'RESTORE', quantityDelta: 10, reason: 'Found at the venue' }
+        ], pagination },
+        reconciliation: { id: 'reconciliation', actorDisplayName: 'Jamal Khan', createdAt: '2026-11-30T13:31:00.000Z', lines: [{ itemId, locationId, quantity: 10, missingQuantity: 10, damagedQuantity: 0 }] }
+      },
+      invoiceSummary: overview.invoices,
+      invoices: { data: [], pagination },
+      payments: { data: [{ id: 'payment', invoiceId: 'invoice', amountMinor: 50000, paymentMethod: 'BANK_TRANSFER', createdAt: date }], pagination }
+    } } });
+  });
+  await page.setViewportSize({ width: 390, height: 880 });
+  await page.goto('/');
+  await page.getByRole('combobox', { name: 'Choose event' }).selectOption(eventId);
+  const activity = page.getByRole('region', { name: 'Event activity' });
+  const trips = activity.getByRole('region', { name: 'Stock trips' });
+  const updates = activity.getByRole('region', { name: 'Stock updates' });
+  const loaded = trips.getByRole('listitem').filter({ hasText: '50 pieces White dinner plate loaded by Dev Rao' });
+  await expect(loaded).toBeVisible();
+  await expect(loaded.locator('strong')).toHaveText(['50 pieces', item.name, 'Dev Rao']);
+  await expect(loaded.locator('time')).toHaveAttribute('datetime', date);
+  await expect(trips.getByRole('listitem').filter({ hasText: '1 box Glass water jug loaded by Dev Rao' })).toBeVisible();
+  await expect(trips.getByRole('listitem').filter({ hasText: '40 pieces White dinner plate unloaded by Dev Rao' })).toContainText('Held until close');
+  await expect(trips.getByRole('listitem').filter({ hasText: '10 pieces White dinner plate reported missing by Dev Rao' })).toBeVisible();
+  await expect(updates.getByRole('listitem')).toHaveText([
+    /50 pieces White dinner plate allocated by Jamal Khan [(]/,
+    /10 pieces White dinner plate confirmed missing by Jamal Khan [(]/,
+    /40 pieces White dinner plate released at event close by Jamal Khan [(]/,
+    /10 pieces White dinner plate restored by Jamal Khan [(].*Found at the venue/
+  ]);
+  await expect(updates.getByRole('listitem').first().locator('strong')).toHaveText(['50 pieces', item.name, 'Jamal Khan']);
+  await expect(updates.getByRole('listitem').first().locator('time')).toHaveAttribute('datetime', date);
+  await expect(activity.getByText('Bank transfer', { exact: true })).toBeVisible();
+  await expect(activity.getByText(/LOAD · 0|RETURN_RELEASE|-50/)).toHaveCount(0);
+  for (const width of widths) {
+    await page.setViewportSize({ width, height: 900 });
+    await assertNoPageOverflow(page);
+    if (width === 390 || width === 1440) await activity.screenshot({ path: testInfo.outputPath(`event-activity-${width}.png`) });
+  }
 });
 
 test('overview shows event missing items and restoration history and links to Events and Stock management', async ({ page }, testInfo) => {
