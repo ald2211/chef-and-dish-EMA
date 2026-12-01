@@ -439,3 +439,10 @@ Immediate next slice: continue Phase 20 with isolated API persistence and browse
 - The activation write checks that the event still has at least one assigned driver. Direct creation as Active returns the same `EVENT_DRIVER_REQUIRED` conflict. OpenAPI documents both responses. Existing Active events can still be edited or closed, and no migration is required.
 - Workspace lint, typecheck, tests, and OpenAPI validation passed. An isolated MongoDB check covered older records without assignments, activation with one remaining driver, and 20 attempts to activate an event while removing its last driver.
 - Ten Chromium checks passed across five viewport widths, covering both driver removal and the activation requirement before assignment, after assignment, and after removal of the last driver.
+
+## Retire Workforce Ledger (2026-12-01)
+
+- Removed the Workforce Ledger navigation, the Workers & earnings event tab, payroll totals and activity from reports, and the worker and deduction endpoints. Removed the associated OpenAPI schemas and the payroll browser journey.
+- Historical worker and payroll records remain in MongoDB. A read-only lookup protects events linked to those records from deletion. No data migration is required.
+- Workspace lint, typecheck, tests, and OpenAPI validation passed. Isolated MongoDB verified the history lookup and confirmed that a read leaves a missing collection absent.
+- Chromium passed 18 of 24 selected checks, including event activity and driver workflows. Five stock-table checks and one dashboard loading check failed on existing selectors. Both failure types reproduced on the previous revision.

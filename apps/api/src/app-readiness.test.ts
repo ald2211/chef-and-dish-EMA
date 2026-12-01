@@ -49,3 +49,10 @@ it('keeps probes available and skips identity lookup until MongoDB is ready', as
   expect((await fetch(baseUrl + '/me')).status).toBe(401);
   expect(mocks.getAuth).toHaveBeenCalledOnce();
 });
+
+it.each(['GET', 'POST'])('returns 404 for the retired workers endpoint (%s)', async (method) => {
+  mocks.databaseReady.mockReturnValue(true);
+  const response = await fetch(baseUrl + '/workers', { method });
+  expect(response.status).toBe(404);
+  expect(await response.json()).toMatchObject({ error: { code: 'NOT_FOUND' } });
+});

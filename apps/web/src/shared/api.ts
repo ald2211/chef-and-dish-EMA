@@ -71,12 +71,6 @@ export const overviewResponseSchema = z.object({
       currency: z.literal('INR'), issuedCount: z.number().int().nonnegative(),
       totalMinor: z.number().int().nonnegative(), paidMinor: z.number().int().nonnegative(), creditedMinor: z.number().int().nonnegative(),
       dueMinor: z.number().int().nonnegative()
-    }),
-    workforce: z.object({
-      currency: z.literal('INR'), workerCount: z.number().int().nonnegative(),
-      earnedMinor: z.number().int().nonnegative(), additionsMinor: z.number().int().nonnegative(),
-      advancesMinor: z.number().int().nonnegative(), paymentsMinor: z.number().int().nonnegative(),
-      deductionsMinor: z.number().int().nonnegative(), pendingMinor: z.number().int().nonnegative()
     })
   })
 });
@@ -170,10 +164,6 @@ export const eventAuditResponseSchema = z.object({
     }),
     payments: z.object({
       data: z.array(z.object({ id: z.string(), invoiceId: z.string(), amountMinor: z.number(), paymentMethod: z.string(), reference: z.string().optional(), createdAt: z.string() })),
-      pagination: paginationSchema
-    }),
-    workforceLedger: z.object({
-      data: z.array(z.object({ id: z.string(), workerId: z.string(), kind: z.string(), amountMinor: z.number(), reason: z.string(), createdAt: z.string() })),
       pagination: paginationSchema
     })
   })

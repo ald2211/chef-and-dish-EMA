@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   CalendarDays, ClipboardList, LayoutDashboard, Menu, Package,
-  PanelLeftClose, PanelLeftOpen, ReceiptText, ShieldCheck, Truck, Users, X
+  PanelLeftClose, PanelLeftOpen, ReceiptText, ShieldCheck, Truck, X
 } from 'lucide-react';
 import type { AdminSection } from '../features/admin/dashboard.js';
 
@@ -14,7 +14,6 @@ const navigation: { label: string; pages: { id: AdminSection; label: string; ico
   ] },
   { label: 'Business', pages: [
     { id: 'billing', label: 'Customers & billing', icon: ReceiptText },
-    { id: 'workforce', label: 'Workforce ledger', icon: Users },
     { id: 'user-access', label: 'User management', icon: ShieldCheck }
   ] }
 ];

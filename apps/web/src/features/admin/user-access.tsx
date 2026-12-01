@@ -56,7 +56,7 @@ export function AdminUserAccess() {
       <button className="button button-secondary" type="button" onClick={() => void queryClient.invalidateQueries({ queryKey: ['application-users'] })}>Refresh</button>
     </section>
     <section className="panel">
-      <p className="muted">Roles are stored in Chef &amp; Dish. Workers are payroll records and do not have login accounts.</p>
+      <p className="muted">Roles are stored in Chef &amp; Dish.</p>
       {usersQuery.isPending ? <p className="muted">Loading users...</p> : usersQuery.isError ? <p className="error-message">{usersQuery.error.message}</p> : users.length ? <div className="user-access-list">
         {users.map((user) => <UserAccessRow key={user.clerkUserId} user={user} currentUserId={userId ?? ''} pending={changeMutation.isPending} saving={changeMutation.variables?.clerkUserId === user.clerkUserId && changeMutation.isPending} onSave={(role, active, reason) => { setMessage(''); changeMutation.mutate({ clerkUserId: user.clerkUserId, role, active, reason }); }} />)}
       </div> : <p className="muted">No application users found.</p>}

@@ -3,7 +3,6 @@ import { useAuth } from '@clerk/react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiRequest, eventAuditResponseSchema, eventsResponseSchema, itemPageSchema, overviewResponseSchema } from '../../shared/api.js';
 import { AdminBilling } from './billing.js';
-import { AdminWorkforce } from './workforce.js';
 import { AdminDrivers } from './drivers.js';
 import { AdminUserAccess } from './user-access.js';
 
@@ -21,13 +20,13 @@ function dateTime(value: string): string {
   return new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value));
 }
 
-export type AdminSection = 'overview' | 'events' | 'stock-management' | 'drivers' | 'user-access' | 'billing' | 'workforce';
+export type AdminSection = 'overview' | 'events' | 'stock-management' | 'drivers' | 'user-access' | 'billing';
 
 export function AdminDashboard({ section }: { section: AdminSection }) {
   const { getToken } = useAuth();
   const queryClient = useQueryClient();
   const [selectedEventId, setSelectedEventId] = useState('');
-  const [cursors, setCursors] = useState({ tripAfter: '', movementAfter: '', invoiceAfter: '', paymentAfter: '', ledgerAfter: '' });
+  const [cursors, setCursors] = useState({ tripAfter: '', movementAfter: '', invoiceAfter: '', paymentAfter: '' });
 
   const overviewQuery = useQuery({
     queryKey: ['reports', 'overview'],
@@ -60,7 +59,7 @@ export function AdminDashboard({ section }: { section: AdminSection }) {
   return <div className="dashboard-grid">
     {section === 'overview' && <>
     <section className="section-heading">
-      <div><p className="eyebrow">ADMIN WORKSPACE</p><h1>Operations overview</h1><p className="muted">Current stock, invoices, payments, and workforce balances.</p></div>
+      <div><p className="eyebrow">ADMIN WORKSPACE</p><h1>Operations overview</h1><p className="muted">Current stock, invoices, and payments.</p></div>
       <button className="button button-secondary" type="button" onClick={() => void queryClient.invalidateQueries()}>Refresh</button>
     </section>
 
@@ -69,12 +68,11 @@ export function AdminDashboard({ section }: { section: AdminSection }) {
       <Metric label="Available stock" value={String(overview.stock.available)} detail="Units ready to load" />
       <Metric label="Out on event" value={String(overview.stock.outOnEvent)} detail={`${overview.stock.damaged} damaged · ${overview.stock.missing} missing`} />
       <Metric label="Invoice balance due" value={money(overview.invoices.dueMinor)} detail={`${overview.invoices.issuedCount} issued invoices`} />
-      <Metric label="Worker payable" value={money(overview.workforce.pendingMinor)} detail={`${overview.workforce.workerCount} workers · INR`} />
     </section>}
 
-    <section className="panel audit-panel">
-      <div className="panel-heading"><div><p className="eyebrow">AUDIT</p><h2>Event activity</h2></div>
-        <label className="event-picker">Choose event<select value={selectedEventId} onChange={(event) => { setSelectedEventId(event.target.value); setCursors({ tripAfter: '', movementAfter: '', invoiceAfter: '', paymentAfter: '', ledgerAfter: '' }); }}>
+    <section className="panel audit-panel" aria-labelledby="event-activity-heading">
+      <div className="panel-heading"><div><p className="eyebrow">AUDIT</p><h2 id="event-activity-heading">Event activity</h2></div>
+        <label className="event-picker">Choose event<select value={selectedEventId} onChange={(event) => { setSelectedEventId(event.target.value); setCursors({ tripAfter: '', movementAfter: '', invoiceAfter: '', paymentAfter: '' }); }}>
           <option value="">Select an event</option>{events.map((event) => <option key={event.id} value={event.id}>{event.name} · {dateTime(event.startsAt)}</option>)}
         </select></label>
       </div>
@@ -90,7 +88,6 @@ export function AdminDashboard({ section }: { section: AdminSection }) {
         <AuditSection title="Stock movements" entries={audit.stock.movements.data.map((movement) => `${movement.operation} · ${movement.quantityDelta} · ${movement.reason} · ${dateTime(movement.createdAt)}`)} cursor={audit.stock.movements.pagination.nextCursor} onNext={(cursor) => setCursors((value) => ({ ...value, movementAfter: cursor }))} />
         <AuditSection title="Invoices" entries={audit.invoices.data.map((invoice) => `${invoice.invoiceNumber ?? 'Draft'} · ${invoice.paymentStatus} · due ${money(invoice.dueMinor)}`)} cursor={audit.invoices.pagination.nextCursor} onNext={(cursor) => setCursors((value) => ({ ...value, invoiceAfter: cursor }))} />
         <AuditSection title="Payments" entries={audit.payments.data.map((payment) => `${money(payment.amountMinor)} · ${payment.paymentMethod} · ${dateTime(payment.createdAt)}`)} cursor={audit.payments.pagination.nextCursor} onNext={(cursor) => setCursors((value) => ({ ...value, paymentAfter: cursor }))} />
-        <AuditSection title="Workforce ledger" entries={audit.workforceLedger.data.map((entry) => `${entry.kind} · ${money(entry.amountMinor)} · ${entry.reason}`)} cursor={audit.workforceLedger.pagination.nextCursor} onNext={(cursor) => setCursors((value) => ({ ...value, ledgerAfter: cursor }))} />
         <div className="audit-card"><h3>Reconciliation</h3>{audit.stock.reconciliation ? <p>{audit.stock.reconciliation.lines.length} items reviewed · {dateTime(audit.stock.reconciliation.createdAt)}</p> : <p className="muted">Not finalized</p>}</div>
       </div>}
     </section>
@@ -98,7 +95,6 @@ export function AdminDashboard({ section }: { section: AdminSection }) {
     {section === 'drivers' && <AdminDrivers />}
     {section === 'user-access' && <AdminUserAccess />}
     {section === 'billing' && <AdminBilling events={events} />}
-    {section === 'workforce' && <AdminWorkforce events={events} />}
   </div>;
 }
 

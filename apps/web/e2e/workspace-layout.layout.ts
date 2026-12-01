@@ -14,8 +14,7 @@ const overview = {
   generatedAt: '2026-11-26T12:00:00Z',
   events: { count: 2 },
   stock: { balanceCount: 2, available: 84, reserved: 0, outOnEvent: 12, damaged: 0, missing: 0 },
-  invoices: { currency: 'INR', issuedCount: 3, totalMinor: 1200000, paidMinor: 450000, creditedMinor: 0, dueMinor: 750000 },
-  workforce: { currency: 'INR', workerCount: 6, earnedMinor: 500000, additionsMinor: 0, advancesMinor: 0, paymentsMinor: 200000, deductionsMinor: 0, pendingMinor: 300000 }
+  invoices: { currency: 'INR', issuedCount: 3, totalMinor: 1200000, paidMinor: 450000, creditedMinor: 0, dueMinor: 750000 }
 };
 
 function stockBalance(id: string) {
@@ -66,8 +65,7 @@ async function mockWorkspace(page: Page, role: 'ADMIN' | 'DRIVER', options: { em
           id: 'layout-invoice', status: 'ISSUED', invoiceNumber: 'INV-002', totalMinor: 900000,
           paidMinor: 150000, dueMinor: 750000, paymentStatus: 'PARTIALLY_PAID', createdAt: '2026-11-26T13:30:00Z'
         }], pagination },
-        payments: { data: [], pagination },
-        workforceLedger: { data: [], pagination }
+        payments: { data: [], pagination }
       } } });
     }
     if (path === `/api/v1/inventory/events/${eventId}/reservations`) {
@@ -555,6 +553,7 @@ test('admin allocates stock and releases unused quantities from event details', 
   await page.goto('/');
   await page.getByRole('button', { name: 'Events', exact: true }).click();
   await page.getByRole('button', { name: 'Open event' }).click();
+  await expect(page.getByRole('navigation', { name: 'Event details sections' }).getByRole('button', { name: 'Workers & earnings' })).toHaveCount(0);
   await page.getByRole('button', { name: 'Stock allocation' }).click();
   const share = page.getByRole('link', { name: 'Share on WhatsApp' });
   await expect(page.getByText('No stock has been allocated to this event.', { exact: false })).toBeVisible();
@@ -812,7 +811,7 @@ for (const width of widths) {
       await page.goto('/');
       await expect(page.getByRole('heading', { name: 'Operations overview' })).toBeVisible();
       await expect(page.getByRole('region', { name: 'Operations totals' })).toContainText('7,500.00');
-      await expect(page.getByRole('region', { name: 'Operations totals' }).getByRole('article')).toHaveCount(5);
+      await expect(page.getByRole('region', { name: 'Operations totals' }).getByRole('article')).toHaveCount(4);
       await expect(page.getByRole('combobox', { name: 'Choose event' })).toHaveValue('');
       await assertNoPageOverflow(page);
       await page.screenshot({ path: testInfo.outputPath('admin.png'), fullPage: true });
@@ -839,6 +838,7 @@ for (const width of widths) {
         await expect(page.getByRole('button', { name: 'Expand sidebar' })).toBeVisible();
         await expect(menu).toHaveCount(0);
       }
+      await expect(nav.getByRole('button', { name: 'Workforce ledger' })).toHaveCount(0);
       await nav.getByRole('button', { name: 'Stock management', exact: true }).click();
       const itemStock = width < 768 ? page.getByRole('list', { name: 'Item stock' }) : page.getByRole('region', { name: 'Item stock' });
       const itemButton = itemStock.getByRole('button', { name: /White dinner plate/ });
@@ -950,6 +950,7 @@ test('operations overview loads activity after choosing an event and resets pagi
   await picker.selectOption(eventId);
   await expect(activity.getByText(/by Dev Rao/)).toBeVisible();
   await expect(activity.getByText(/INV-002/)).toBeVisible();
+  await expect(activity.getByRole('heading', { name: 'Workforce ledger' })).toHaveCount(0);
   await activity.getByRole('button', { name: 'Load next page', exact: true }).click();
   await expect(activity.getByText(/by Noor Shah/)).toBeVisible();
   await picker.selectOption(upcomingEvent.id);

@@ -43,7 +43,7 @@ The API has no provider-specific deployment adapter or container configuration. 
 - Confirm `/api/v1/health/live` and `/api/v1/health/ready` are reachable through the host's health-check configuration. Readiness must remain unhealthy until MongoDB connects.
 - Production disables Swagger UI and `/api/openapi.json`.
 
-The application depends on MongoDB transactions for stock, invoice issuance, payments, and worker ledger writes. Confirm the production Atlas connection is a replica set and verify transaction behavior before launch. Backups and a restore exercise are also still required.
+The application depends on MongoDB transactions for stock, invoice issuance, and payments. Confirm the production Atlas connection is a replica set and verify transaction behavior before launch. Backups and a restore exercise are also still required.
 
 ## Release checks still requiring production values
 

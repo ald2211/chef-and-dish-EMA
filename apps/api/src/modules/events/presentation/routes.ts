@@ -17,7 +17,7 @@ import { MongooseEventRepository } from '../infrastructure/mongoose-event-reposi
 import { MongooseStockUnitOfWork } from '../../inventory/infrastructure/mongoose-stock-unit-of-work.js';
 import { releaseEventReturns } from '../../inventory/application/release-event-returns.js';
 import { MongooseInvoiceRepository } from '../../billing/infrastructure/mongoose-invoice-repository.js';
-import { MongooseWorkerLedgerRepository } from '../../workforce/infrastructure/mongoose-worker-ledger-repository.js';
+import { hasPayrollHistoryForEvent } from '../../workforce/infrastructure/legacy-payroll-history.js';
 import { eventStatuses } from '../domain/event.js';
 
 export const eventsRouter = Router();
@@ -26,7 +26,6 @@ const users = new MongooseUserRepository();
 const events = new MongooseEventRepository();
 const stock = new MongooseStockUnitOfWork();
 const invoices = new MongooseInvoiceRepository();
-const workforce = new MongooseWorkerLedgerRepository();
 const eventIdSchema = z.string().regex(/^[0-9a-fA-F]{24}$/);
 const createEventSchema = z.object({
   name: z.string().trim().min(1).max(160),
@@ -112,7 +111,7 @@ eventsRouter.delete('/:eventId', async (request, response) => {
   const actor = await authenticatedUser(request);
   requireAdmin(actor);
   const eventId = eventIdSchema.parse(request.params.eventId);
-  await deleteEvent(eventId, actor.clerkUserId, events, stock, invoices, workforce);
+  await deleteEvent(eventId, actor.clerkUserId, events, stock, invoices, hasPayrollHistoryForEvent);
   response.status(204).end();
 });
 

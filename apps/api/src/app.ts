@@ -18,7 +18,6 @@ import { eventsRouter } from './modules/events/presentation/routes.js';
 import { inventoryRouter } from './modules/inventory/presentation/routes.js';
 import { customersRouter } from './modules/customers/presentation/routes.js';
 import { billingRouter } from './modules/billing/presentation/routes.js';
-import { workforceRouter } from './modules/workforce/presentation/routes.js';
 import { reportingRouter } from './modules/reporting/presentation/routes.js';
 
 if (env.SENTRY_DSN) Sentry.init({ dsn: env.SENTRY_DSN, environment: env.NODE_ENV, sendDefaultPii: false, tracesSampleRate: env.NODE_ENV === 'production' ? 0.1 : 0 });
@@ -48,7 +47,6 @@ app.use('/api/v1/events', eventsRouter);
 app.use('/api/v1/inventory', inventoryRouter);
 app.use('/api/v1/customers', customersRouter);
 app.use('/api/v1/invoices', billingRouter);
-app.use('/api/v1/workers', workforceRouter);
 app.use('/api/v1/reports', reportingRouter);
 if (env.NODE_ENV !== 'production') {
   app.get('/api/openapi.json', (_request, response) => response.json(openApiDocument));

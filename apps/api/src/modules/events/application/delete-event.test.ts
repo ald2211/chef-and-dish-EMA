@@ -12,21 +12,30 @@ function dependencies(hasMovement = false) {
     listOutstandingForEvent: vi.fn(async () => [])
   };
   const invoices = { listForEvent: vi.fn(async () => ({ invoices: [], nextCursor: null })) };
-  const workforce = { listForEvent: vi.fn(async () => ({ entries: [], nextCursor: null })) };
-  return { events, stock, invoices, workforce };
+  const hasPayrollHistoryForEvent = vi.fn(async () => false);
+  return { events, stock, invoices, hasPayrollHistoryForEvent };
 }
 
 describe('deleteEvent', () => {
   it('deletes an event that has no stock, invoice or worker ledger history', async () => {
     const deps = dependencies();
-    await deleteEvent(event.id, 'user_admin', deps.events, deps.stock, deps.invoices, deps.workforce);
+    await deleteEvent(event.id, 'user_admin', deps.events, deps.stock, deps.invoices, deps.hasPayrollHistoryForEvent);
     expect(deps.events.delete).toHaveBeenCalledWith(event.id);
   });
 
   it('preserves events with stock history', async () => {
     const deps = dependencies(true);
-    await expect(deleteEvent(event.id, 'user_admin', deps.events, deps.stock, deps.invoices, deps.workforce))
+    await expect(deleteEvent(event.id, 'user_admin', deps.events, deps.stock, deps.invoices, deps.hasPayrollHistoryForEvent))
       .rejects.toMatchObject({ code: 'EVENT_HAS_OPERATIONAL_HISTORY', statusCode: 409 });
+    expect(deps.events.delete).not.toHaveBeenCalled();
+  });
+
+  it('preserves events linked to legacy payroll records', async () => {
+    const deps = dependencies();
+    deps.hasPayrollHistoryForEvent.mockResolvedValue(true);
+    await expect(deleteEvent(event.id, 'user_admin', deps.events, deps.stock, deps.invoices, deps.hasPayrollHistoryForEvent))
+      .rejects.toMatchObject({ code: 'EVENT_HAS_OPERATIONAL_HISTORY', statusCode: 409 });
+    expect(deps.hasPayrollHistoryForEvent).toHaveBeenCalledWith(event.id);
     expect(deps.events.delete).not.toHaveBeenCalled();
   });
 });

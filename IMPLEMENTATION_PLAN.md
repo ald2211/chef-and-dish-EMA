@@ -3,7 +3,7 @@
 Read `AGENTS.md` first. Build a single-company production-minded MERN application. This file defines phase boundaries and acceptance criteria; do not implement future phases prematurely.
 
 ## Phase 0 — Decisions and foundation
-- Confirm currency, stock locations, customer-billable shortage policy, taxes/invoice numbering, wage model, and MongoDB tier transaction support.
+- Confirm currency, stock locations, customer-billable shortage policy, taxes/invoice numbering, and MongoDB tier transaction support.
 - Initialize pnpm workspace, strict TypeScript, ESLint/Prettier, env schema, Docker development option, CI (lint/typecheck/test), Vitest, basic API/web apps.
 - Add architectural decision records and `docs/PROGRESS.md`.
 - Establish API error envelope, Pino request IDs/redaction, OpenAPI 3.1 contract tooling, and basic liveness/readiness endpoints.
@@ -44,11 +44,10 @@ Read `AGENTS.md` first. Build a single-company production-minded MERN applicatio
 **Done:** sample event generates accurate invoice; duplicate payment cannot be recorded; printable PDF works.
 
 ## Phase 7 — Workers and wages
-- Worker profiles, event assignments, agreed rates, attendance, wage ledger, advances, partial payments, pending balances.
-**Done:** worker paid across multiple events shows accurate earned/paid/pending and full audit history.
+- Retired from the application on 2026-12-01. Historical payroll records remain in the database.
 
 ## Phase 8 — Reporting and usability
-- Dashboard: upcoming/active events, stock out, shortages, customer receivables, worker payables.
+- Dashboard: upcoming/active events, stock out, shortages, and customer receivables.
 - Search/filter/pagination, CSV export if needed, mobile usability and accessibility checks.
 **Done:** key reports reconcile with underlying ledgers; indexed queries meet measured performance targets.
 
@@ -60,13 +59,13 @@ Read `AGENTS.md` first. Build a single-company production-minded MERN applicatio
 
 ## API conventions
 - Base `/api/v1`; JSON DTOs; cursor/offset pagination as appropriate; standardized errors; OpenAPI contracts.
-- Example endpoints: `GET /me`, `POST /events`, `POST /events/:id/drivers`, `GET /items`, `POST /stock-movements`, `GET /events/:id/movements`, `POST /events/:id/reconciliation`, `POST /invoices`, `POST /invoices/:id/payments`, `POST /workers`, `POST /worker-payments`.
+- Example endpoints: `GET /me`, `POST /events`, `POST /events/:id/drivers`, `GET /items`, `POST /stock-movements`, `GET /events/:id/movements`, `POST /events/:id/reconciliation`, `POST /invoices`, `POST /invoices/:id/payments`.
 - Client must not send authoritative actor identity, prices, or balances. Derive/revalidate on server.
 
 ## Suggested MongoDB collections (refine before implementation)
-`users`, `customers`, `events`, `event_assignments`, `items`, `item_categories`, `stock_locations`, `stock_balances`, `stock_reservations`, `stock_movements` (embedded item lines), `stock_reconciliations`, `workers`, `event_workers`, `worker_ledger`, `invoices`, `customer_payments`, `audit_logs`.
+`users`, `customers`, `events`, `event_assignments`, `items`, `item_categories`, `stock_locations`, `stock_balances`, `stock_reservations`, `stock_movements` (embedded item lines), `stock_reconciliations`, `invoices`, `customer_payments`, `audit_logs`.
 
-Indexes: unique Clerk user ID, item SKU, invoice number, scoped idempotency key; event/date/status, movement event/time, assignment event/driver, worker ledger worker/time. Create additional indexes only for demonstrated query needs.
+Indexes: unique Clerk user ID, item SKU, invoice number, scoped idempotency key; event/date/status, movement event/time, and assignment event/driver. Create additional indexes only for demonstrated query needs.
 
 ## Sample end-to-end acceptance scenario
 1. Admin creates a wedding event, assigns Driver A and Driver B, reserves 50 plates.
@@ -75,8 +74,7 @@ Indexes: unique Clerk user ID, item SKU, invoice number, scoped idempotency key;
 4. Admin reconciles 10 missing, approves a billable rate of 100 minor/major currency units as defined by configuration.
 5. Invoice totals service charge + approved shortage charge + other charges - discounts + applicable taxes.
 6. Customer makes partial payment; remaining receivable is correct.
-7. Admin assigns two workers, records wages and advances; payable balances remain accurate.
-8. Driver cannot access another event; duplicate loading/payment requests cannot create duplicate records.
+7. Driver cannot access another event; duplicate loading/payment requests cannot create duplicate records.
 
 ## Codex phase prompt template
 ```

@@ -11,7 +11,6 @@ import { MongooseEventRepository } from '../../events/infrastructure/mongoose-ev
 import type { StockUnitOfWork } from '../../inventory/application/stock-unit-of-work.js';
 import { MongooseItemRepository } from '../../inventory/infrastructure/mongoose-item-repository.js';
 import { MongooseInvoiceRepository } from '../../billing/infrastructure/mongoose-invoice-repository.js';
-import { MongooseWorkerLedgerRepository } from '../../workforce/infrastructure/mongoose-worker-ledger-repository.js';
 import { getEventAudit } from '../application/get-event-audit.js';
 import { getOperationsOverview } from '../application/get-operations-overview.js';
 
@@ -21,7 +20,6 @@ const events = new MongooseEventRepository();
 const stock = container.resolve<StockUnitOfWork>('stockUnitOfWork');
 const items = new MongooseItemRepository();
 const invoices = new MongooseInvoiceRepository();
-const workerLedger = new MongooseWorkerLedgerRepository();
 const eventIdSchema = z.string().regex(/^[0-9a-fA-F]{24}$/).transform((id) => id.toLowerCase());
 const overviewQuery = z.object({}).strict();
 const eventAuditQuery = z.object({
@@ -29,8 +27,7 @@ const eventAuditQuery = z.object({
   tripAfter: eventIdSchema.optional(),
   movementAfter: eventIdSchema.optional(),
   invoiceAfter: eventIdSchema.optional(),
-  paymentAfter: eventIdSchema.optional(),
-  ledgerAfter: eventIdSchema.optional()
+  paymentAfter: eventIdSchema.optional()
 }).strict();
 
 async function authenticatedAdmin(request: Request): Promise<IdentityUser> {
@@ -45,7 +42,7 @@ async function authenticatedAdmin(request: Request): Promise<IdentityUser> {
 reportingRouter.get('/overview', async (request, response) => {
   await authenticatedAdmin(request);
   overviewQuery.parse(request.query);
-  const overview = await getOperationsOverview(events, stock, invoices, workerLedger);
+  const overview = await getOperationsOverview(events, stock, invoices);
   response.status(200).json({ data: overview });
 });
 
@@ -60,8 +57,7 @@ reportingRouter.get('/events/:eventId/audit', async (request, response) => {
     ...(query.tripAfter ? { tripAfter: query.tripAfter } : {}),
     ...(query.movementAfter ? { movementAfter: query.movementAfter } : {}),
     ...(query.invoiceAfter ? { invoiceAfter: query.invoiceAfter } : {}),
-    ...(query.paymentAfter ? { paymentAfter: query.paymentAfter } : {}),
-    ...(query.ledgerAfter ? { ledgerAfter: query.ledgerAfter } : {})
-  }, events, stock, invoices, workerLedger, users, items);
+    ...(query.paymentAfter ? { paymentAfter: query.paymentAfter } : {})
+  }, events, stock, invoices, users, items);
   response.status(200).json({ data: audit });
 });
