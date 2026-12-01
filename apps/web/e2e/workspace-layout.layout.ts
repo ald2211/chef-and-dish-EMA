@@ -112,6 +112,31 @@ async function assertNoPageOverflow(page: Page) {
   await expect.poll(() => page.locator('html').evaluate((root) => root.scrollWidth - root.clientWidth)).toBe(0);
 }
 
+for (const width of widths) {
+  test(`page not found provides keyboard recovery at ${width}px`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width, height: 880 });
+    await mockWorkspace(page, 'ADMIN');
+    const missingPath = '/events/old-link';
+    await page.goto(missingPath);
+    const heading = page.getByRole('heading', { name: 'Page not found' });
+    await expect(heading).toBeFocused();
+    await expect(page).toHaveTitle('Page not found | Chef & Dish');
+    await expect(page).toHaveURL(missingPath);
+    await page.reload();
+    await expect(heading).toBeFocused();
+    await assertNoPageOverflow(page);
+    if (width === 390 || width === 1440) await page.screenshot({ path: testInfo.outputPath('page-not-found.png') });
+
+    const workspaceLink = page.getByRole('link', { name: 'Go to workspace' });
+    await page.keyboard.press('Tab');
+    await expect(workspaceLink).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(page).toHaveURL('/');
+    await expect(page).toHaveTitle('Chef & Dish');
+    await expect(page.getByRole('heading', { name: 'Operations overview' })).toBeVisible();
+  });
+}
+
 test('admin adds an item with a generated SKU and a custom unit', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await mockWorkspace(page, 'ADMIN');

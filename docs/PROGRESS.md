@@ -467,3 +467,9 @@ Immediate next slice: continue Phase 20 with isolated API persistence and browse
 - Admins verify before assigning roles. Verify, edit role, block or unblock, and activate or deactivate are audited actions in the account menu. Blocking and activation are independent. Existing roles are treated as verified, and old disabled records are presented as blocked. No bulk data migration is required.
 - The desktop table and mobile list share the same actions and account details. Driver invitations remain in the Drivers screen, while role assignment is handled in User Management.
 - Workspace lint, typecheck, tests, and OpenAPI validation passed. Chromium covered verification, role assignment, access controls, and search at five widths. An isolated MongoDB replica set verified concurrent first sign-ins, legacy access, audit history, and concurrent admin changes. A read-only directory check found five existing Clerk sign-ins with matching local records. The live Clerk browser journey requires the isolated E2E configuration.
+
+## Workspace page not found (2026-12-01)
+
+- Unknown URLs show a branded 404 with a page title, heading focus, and a keyboard-accessible link back to the workspace. The page stays visible until the user follows the link or changes the address. [TanStack Router not-found handling](https://tanstack.com/router/latest/docs/guide/not-found-errors)
+- Direct links use the existing Cloudflare Pages SPA fallback. [Cloudflare Pages serving behavior](https://developers.cloudflare.com/pages/configuration/serving-pages/)
+- Web lint, typecheck, unit tests, and production build passed. Chromium verified direct links, reloads, and keyboard recovery without horizontal overflow at five viewport widths.

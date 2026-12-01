@@ -604,6 +604,12 @@ input::placeholder { color: #abb4ac; }
 .access-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; }
 .access-actions .button { min-height: 44px; }
 .access-actions .button:focus-visible { outline: 2px solid #45634b; outline-offset: 2px; }
+.not-found-screen { background: #f4f6f2; }
+.not-found-card { border-radius: 12px; box-shadow: none; }
+.not-found-card .eyebrow, .not-found-card .muted { color: #58655c; }
+.not-found-card h1 { margin: 0 0 8px; font-size: clamp(22px, 4vw, 28px); }
+.not-found-card h1:focus { outline: none; }
+.not-found-card .access-actions > a { display: inline-flex; align-items: center; text-decoration: none; }
 @keyframes access-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .access-spinner, .access-actions .button { animation: none; transition: none; } }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; }
