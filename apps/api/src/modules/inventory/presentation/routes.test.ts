@@ -11,6 +11,8 @@ const mocks = vi.hoisted(() => ({
   resolveIdentity: vi.fn(),
   getWarehouseId: vi.fn(),
   getEvent: vi.fn(),
+  listOutstanding: vi.fn(),
+  hasUnloadForEvent: vi.fn(),
   listReservations: vi.fn(),
   recordUnloadTrip: vi.fn(),
   insertItem: vi.fn<(row: { sku: string }) => Promise<unknown>>()
@@ -18,7 +20,15 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('@clerk/express', () => ({ getAuth: mocks.getAuth }));
 vi.mock('../../../shared/config/env.js', () => ({ env: { clerkConfigured: true, initialAdminClerkUserIds: [] } }));
-vi.mock('../../../container/register.js', () => ({ container: { resolve: () => ({ listReservationsForEvent: mocks.listReservations }) } }));
+vi.mock('../../../container/register.js', () => ({
+  container: {
+    resolve: () => ({
+      listReservationsForEvent: mocks.listReservations,
+      listOutstandingForEvent: mocks.listOutstanding,
+      hasUnloadForEvent: mocks.hasUnloadForEvent
+    })
+  }
+}));
 vi.mock('../../identity/application/resolve-identity.js', () => ({ resolveIdentity: mocks.resolveIdentity }));
 vi.mock('../../events/application/get-event.js', () => ({ getEvent: mocks.getEvent }));
 vi.mock('../infrastructure/location-model.js', () => ({ getStockWarehouseId: mocks.getWarehouseId }));
@@ -54,6 +64,22 @@ function submit(path: string, body: object, method = 'POST'): Promise<Response> 
     body: JSON.stringify(body)
   });
 }
+
+describe('event outstanding stock', () => {
+  it.each([false, true])('returns whether the event has a recorded unload (%s)', async (hasRecordedUnload) => {
+    vi.resetAllMocks();
+    mocks.getAuth.mockReturnValue({ userId: 'user_test' });
+    mocks.resolveIdentity.mockResolvedValue({ clerkUserId: 'user_test', role: 'ADMIN' });
+    mocks.getEvent.mockResolvedValue({ status: 'ACTIVE' });
+    mocks.hasUnloadForEvent.mockResolvedValue(hasRecordedUnload);
+    mocks.listOutstanding.mockResolvedValue([]);
+
+    const response = await fetch(`${baseUrl}/events/${eventId}/outstanding`);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ data: [], hasRecordedUnload });
+    expect(mocks.hasUnloadForEvent).toHaveBeenCalledWith(eventId);
+  });
+});
 
 describe('catalog item creation', () => {
   const item = { name: '8 feet counter', unit: 'feets' };

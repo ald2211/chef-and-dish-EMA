@@ -666,10 +666,71 @@ test('driver records partial and completed checklist loads and reports missing i
   await assertNoPageOverflow(page);
 });
 
+for (const width of [390, 1440]) {
+  test(`reconciliation refreshes stock and distinguishes allocations from loads at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 880 });
+    await mockWorkspace(page, 'ADMIN');
+    let quantity = 0;
+    let awaitingCloseQuantity = 0;
+    let stockGate: Promise<void> | undefined;
+    await page.route(`**/events/${eventId}/outstanding`, async (route) => {
+      await stockGate;
+      await route.fulfill({ json: { hasRecordedUnload: awaitingCloseQuantity > 0, data: quantity || awaitingCloseQuantity ? [{
+        itemId, locationId, quantity, remainingToReturnQuantity: quantity,
+        reportedMissingQuantity: 0, reportedDamagedQuantity: 0, awaitingCloseQuantity
+      }] : [] } });
+    });
+    await page.goto('/');
+    if (width < 1024) await page.getByRole('button', { name: 'Open navigation' }).click();
+    await page.getByRole('button', { name: 'Events', exact: true }).click();
+    await page.getByRole('button', { name: 'Open event' }).click();
+    const tabs = page.getByRole('navigation', { name: 'Event details sections' });
+    const overviewTab = tabs.getByRole('button', { name: 'Overview' });
+    const reconciliationTab = tabs.getByRole('button', { name: 'Reconciliation' });
+    const finalize = page.getByRole('button', { name: 'Finalize event stock', exact: true });
+    await reconciliationTab.click();
+    const waitingForUnload = page.getByText('Record an unload trip before finalizing reconciliation.', { exact: false });
+    await expect(waitingForUnload).toBeVisible();
+    await expect(finalize).toHaveCount(0);
+    await assertNoPageOverflow(page);
+
+    await overviewTab.click();
+    quantity = 6;
+    let releaseStock = () => {};
+    stockGate = new Promise<void>((resolve) => { releaseStock = resolve; });
+    try {
+      await reconciliationTab.click();
+      await expect(page.getByRole('status').filter({ hasText: 'Checking outstanding stock' })).toBeVisible();
+      await expect(finalize).toHaveCount(0);
+      await expect(waitingForUnload).toHaveCount(0);
+    } finally {
+      releaseStock();
+    }
+    await expect(page.getByText('6 still to return', { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Approve and finalize stock' })).toBeDisabled();
+
+    await overviewTab.click();
+    quantity = 4;
+    awaitingCloseQuantity = 2;
+    await reconciliationTab.click();
+    await expect(page.getByText('4 still to return', { exact: true })).toBeVisible();
+    await expect(page.getByRole('spinbutton', { name: 'Missing quantity to finalize' })).toBeDisabled();
+    await expect(page.getByRole('button', { name: 'Approve and finalize stock' })).toBeDisabled();
+
+    await overviewTab.click();
+    quantity = 0;
+    awaitingCloseQuantity = 6;
+    await reconciliationTab.click();
+    await expect(page.getByText('No stock remains to reconcile.', { exact: false })).toBeVisible();
+    await expect(finalize).toBeEnabled();
+    await assertNoPageOverflow(page);
+  });
+}
+
 test('event overview and reconciliation separate missing reports from returns', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await mockWorkspace(page, 'ADMIN');
-  await page.route(`**/events/${eventId}/outstanding`, (route) => route.fulfill({ json: { data: [{
+  await page.route(`**/events/${eventId}/outstanding`, (route) => route.fulfill({ json: { hasRecordedUnload: true, data: [{
     itemId, locationId, quantity: 10, remainingToReturnQuantity: 0, reportedMissingQuantity: 10, reportedDamagedQuantity: 0, awaitingCloseQuantity: 4
   }] } }));
   await page.goto('/');
@@ -682,6 +743,7 @@ test('event overview and reconciliation separate missing reports from returns', 
   await expect(page.getByRole('columnheader', { name: /damaged/i })).toHaveCount(0);
   await page.getByRole('button', { name: 'Reconciliation', exact: true }).click();
   await expect(page.getByRole('spinbutton', { name: 'Missing quantity to finalize' })).toHaveValue('10');
+  await expect(page.getByRole('button', { name: 'Approve and finalize stock' })).toBeEnabled();
   await expect(page.getByRole('spinbutton', { name: /damaged/i })).toHaveCount(0);
   await assertNoPageOverflow(page);
 });

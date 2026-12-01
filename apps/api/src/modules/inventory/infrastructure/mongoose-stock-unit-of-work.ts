@@ -96,6 +96,26 @@ interface OutstandingRow {
 
 interface ReservationRow extends OutstandingRow { _id: Types.ObjectId; loadedQuantity?: number }
 
+function toOutstandingProgress(row: OutstandingRow): OutstandingStockProgress {
+  const reportedDamagedQuantity = row.reportedDamagedQuantity ?? 0;
+  const reportedMissingQuantity = row.reportedMissingQuantity ?? 0;
+  return {
+    itemId: row.itemId.toHexString(),
+    locationId: row.locationId.toHexString(),
+    quantity: row.quantity,
+    awaitingCloseQuantity: row.awaitingCloseQuantity ?? 0,
+    reportedDamagedQuantity,
+    reportedMissingQuantity,
+    remainingToReturnQuantity: Math.max(0, row.quantity - reportedDamagedQuantity - reportedMissingQuantity)
+  };
+}
+
+async function hasUnloadForEvent(eventId: string, session?: ClientSession): Promise<boolean> {
+  const trip = await StockTripModel.exists({ eventId: new Types.ObjectId(eventId), operation: 'UNLOAD' })
+    .session(session ?? null).exec();
+  return trip !== null;
+}
+
 interface ReconciliationRow {
   _id: Types.ObjectId;
   eventId: Types.ObjectId;
@@ -543,12 +563,9 @@ export class MongooseStockUnitOfWork implements StockUnitOfWork {
                 .session(session)
                 .lean<OutstandingRow[]>()
                 .exec();
-              return rows.map((row) => ({
-                itemId: row.itemId.toHexString(),
-                locationId: row.locationId.toHexString(),
-                quantity: row.quantity
-              }));
+              return rows.map(toOutstandingProgress);
             },
+            hasUnloadForEvent: (eventId) => hasUnloadForEvent(eventId, session),
             listEventReservations: async (eventId) => {
               const rows = await EventReservationModel.find({ eventId: new Types.ObjectId(eventId), quantity: { $gt: 0 } })
                 .session(session).lean<OutstandingRow[]>().exec();
@@ -782,19 +799,11 @@ export class MongooseStockUnitOfWork implements StockUnitOfWork {
       .sort({ _id: 1 })
       .lean<OutstandingRow[]>()
       .exec();
-    return rows.map((row) => {
-      const reportedDamagedQuantity = row.reportedDamagedQuantity ?? 0;
-      const reportedMissingQuantity = row.reportedMissingQuantity ?? 0;
-      return {
-        itemId: row.itemId.toHexString(),
-        locationId: row.locationId.toHexString(),
-        quantity: row.quantity,
-        awaitingCloseQuantity: row.awaitingCloseQuantity ?? 0,
-        reportedDamagedQuantity,
-        reportedMissingQuantity,
-        remainingToReturnQuantity: Math.max(0, row.quantity - reportedDamagedQuantity - reportedMissingQuantity)
-      };
-    });
+    return rows.map(toOutstandingProgress);
+  }
+
+  hasUnloadForEvent(eventId: string): Promise<boolean> {
+    return hasUnloadForEvent(eventId);
   }
 
   async listReservationsForEvent(eventId: string, limit: number, after?: string): Promise<{ reservations: EventReservation[]; nextCursor: string | null }> {

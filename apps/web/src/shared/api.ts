@@ -124,7 +124,7 @@ export const tripPageSchema = z.object({
 
 export const tripListSchema = z.object({ data: tripPageSchema.shape.data });
 
-export const eventStockLinesSchema = z.object({ data: z.array(z.object({
+export const eventStockLinesSchema = z.object({ hasRecordedUnload: z.boolean().default(false), data: z.array(z.object({
   itemId: z.string(),
   locationId: z.string(),
   quantity: z.number().int().nonnegative(),

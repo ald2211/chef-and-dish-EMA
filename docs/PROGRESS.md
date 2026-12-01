@@ -446,3 +446,16 @@ Immediate next slice: continue Phase 20 with isolated API persistence and browse
 - Historical worker and payroll records remain in MongoDB. A read-only lookup protects events linked to those records from deletion. No data migration is required.
 - Workspace lint, typecheck, tests, and OpenAPI validation passed. Isolated MongoDB verified the history lookup and confirmed that a read leaves a missing collection absent.
 - Chromium passed 18 of 24 selected checks, including event activity and driver workflows. Five stock-table checks and one dashboard loading check failed on existing selectors. Both failure types reproduced on the previous revision.
+
+## Clarify event reconciliation stock status (2026-12-01)
+
+- A read-only check found 105 units reserved for Event Four and no recorded load, return, or reconciliation. Reservations hold stock for a later driver load.
+- Reconciliation waits for a fresh outstanding-stock response when opened, shows the quantity still to return, and explains why an event with allocations but no recorded trips has an empty reconciliation. Finalization stays disabled during stock refresh. Existing stock rules and API contracts apply without a migration.
+- Web lint, typecheck, and unit tests passed, along with 12 stock workflow and reconciliation API tests and five Chromium checks for allocation, loads, returns, and reconciliation.
+
+## Require a completed unload before reconciliation (2026-12-01)
+
+- Event Four was finalized under the earlier rules with no trips. That finalization released its 105 reserved units. The existing reconciliation record was inspected read-only.
+- Finalization checks for a recorded unload and blocks while any dispatched units are still due back. A driver can record shortages in an unload for admin review. Rejected attempts roll back without releasing reservations or locking stock movement.
+- The Reconciliation tab uses the outstanding-stock response to guide admins and block approval until both conditions are met. OpenAPI documents the unload indicator and conflict responses. No migration is required.
+- Workspace lint, typecheck, tests, and OpenAPI validation passed. Five Chromium scenarios covered stock operations and the new gating. A local MongoDB replica set verified rollback, shortage approval, idempotency, and a concurrent unload and reconciliation.

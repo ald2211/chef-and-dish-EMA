@@ -19,10 +19,21 @@ function makeStockBalance(itemId: string, locationId: string): StockBalance {
   return { itemId, locationId, available: 0, reserved: 0, outOnEvent: 0, damaged: 0, missing: 0 };
 }
 
-function makeUnitOfWork(outstanding: OutstandingStock[], reservations: OutstandingStock[] = []) {
+function makeUnitOfWork(
+  outstanding: OutstandingStock[],
+  reservations: OutstandingStock[] = [],
+  { hasRecordedUnload = true, remainingToReturnQuantity = 0 } = {}
+) {
   let reconciliation: StockReconciliation | null = null;
   const movements: StockMovement[] = [];
   let insertedReconciliations = 0;
+  const progress = outstanding.map((line) => ({
+    ...line,
+    remainingToReturnQuantity,
+    reportedMissingQuantity: line.quantity - remainingToReturnQuantity,
+    reportedDamagedQuantity: 0,
+    awaitingCloseQuantity: 0
+  }));
 
   const transaction: StockTransaction = {
     findMovement: async () => null,
@@ -47,7 +58,8 @@ function makeUnitOfWork(outstanding: OutstandingStock[], reservations: Outstandi
     reverseLoadForEvent: async (_eventId, itemId, locationId, quantity) => ({ balance: makeStockBalance(itemId, locationId), outstandingBefore: quantity, outstandingAfter: 0 }),
     reverseUnloadForEvent: async (_eventId, itemId, locationId, quantity) => ({ balance: makeStockBalance(itemId, locationId), outstandingBefore: 0, outstandingAfter: quantity }),
     beginEventReconciliation: async () => true,
-    listOutstanding: async () => outstanding,
+    listOutstanding: async () => progress,
+    hasUnloadForEvent: async () => hasRecordedUnload,
     listEventReservations: async () => reservations,
     finalizeOutstanding: async (_requestedEventId: string, line: ReconciliationLine) => makeStockBalance(line.itemId, line.locationId),
     listReturnsAwaitingClose: async () => [],
@@ -81,7 +93,8 @@ function makeUnitOfWork(outstanding: OutstandingStock[], reservations: Outstandi
     findTripById: async () => null,
     findReconciliation: async (key) => reconciliation?.idempotencyKey === key ? reconciliation : null,
     findReconciliationByEvent: async (requestedEventId) => reconciliation?.eventId === requestedEventId ? reconciliation : null,
-    listOutstandingForEvent: async () => outstanding.map((line) => ({ ...line, remainingToReturnQuantity: line.quantity, reportedMissingQuantity: 0, reportedDamagedQuantity: 0, awaitingCloseQuantity: 0 })),
+    listOutstandingForEvent: async () => progress,
+    hasUnloadForEvent: transaction.hasUnloadForEvent,
     listRecoverableMissing: async () => ({ sources: [], nextCursor: null }),
     listLoadedItemsForEvent: async () => ({ items: [], nextCursor: null }),
     listReservationsForEvent: async () => ({ reservations: [], nextCursor: null }),
@@ -98,6 +111,28 @@ function makeUnitOfWork(outstanding: OutstandingStock[], reservations: Outstandi
 }
 
 describe('reconcileEventStock', () => {
+  it('blocks finalizing a reservation-only event without releasing reservations', async () => {
+    const stock = makeUnitOfWork([], [{ itemId: firstItemId, locationId: firstLocationId, quantity: 4 }], { hasRecordedUnload: false });
+
+    await expect(reconcileEventStock({ eventId, idempotencyKey: 'reconcile-no-unload', actorClerkUserId: 'user_admin', lines: [] }, stock.unitOfWork))
+      .rejects.toMatchObject({ code: 'EVENT_UNLOAD_REQUIRED', statusCode: 409 });
+    expect(stock.getInsertedCount()).toBe(0);
+    expect(stock.movements).toHaveLength(0);
+  });
+
+  it('blocks finalizing after a partial unload even when allocations cover all remaining units', async () => {
+    const stock = makeUnitOfWork([{ itemId: firstItemId, locationId: firstLocationId, quantity: 4 }], [], { remainingToReturnQuantity: 3 });
+
+    await expect(reconcileEventStock({
+      eventId,
+      idempotencyKey: 'reconcile-partial-unload',
+      actorClerkUserId: 'user_admin',
+      lines: [{ itemId: firstItemId, locationId: firstLocationId, damagedQuantity: 0, missingQuantity: 4 }]
+    }, stock.unitOfWork)).rejects.toMatchObject({ code: 'EVENT_STOCK_STILL_TO_RETURN', statusCode: 409 });
+    expect(stock.getInsertedCount()).toBe(0);
+    expect(stock.movements).toHaveLength(0);
+  });
+
   it('automatically releases legacy unused reservations during event closeout', async () => {
     const stock = makeUnitOfWork([], [{ itemId: firstItemId, locationId: firstLocationId, quantity: 4 }]);
 

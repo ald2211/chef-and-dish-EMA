@@ -82,7 +82,13 @@ function buildLines(
         'Damaged and missing quantities must account for all outstanding stock.'
       );
     }
-    return { ...entry, damagedQuantity: allocation.damagedQuantity, missingQuantity: allocation.missingQuantity };
+    return {
+      itemId: entry.itemId,
+      locationId: entry.locationId,
+      quantity: entry.quantity,
+      damagedQuantity: allocation.damagedQuantity,
+      missingQuantity: allocation.missingQuantity
+    };
   });
 }
 
@@ -100,6 +106,14 @@ export async function reconcileEventStock(
       if (!(await transaction.beginEventReconciliation(request.eventId))) {
         throw new AppError(409, 'EVENT_ALREADY_RECONCILED', 'This event stock has already been reconciled.');
       }
+      const outstanding = await transaction.listOutstanding(request.eventId);
+      if (outstanding.some((line) => line.remainingToReturnQuantity > 0)) {
+        throw new AppError(409, 'EVENT_STOCK_STILL_TO_RETURN', 'Record the remaining returns or report shortages in an unload trip before reconciling.');
+      }
+      if (!(await transaction.hasUnloadForEvent(request.eventId))) {
+        throw new AppError(409, 'EVENT_UNLOAD_REQUIRED', 'Record an unload trip before reconciling this event.');
+      }
+      const lines = buildLines(outstanding, request.lines);
       const unusedReservations = await transaction.listEventReservations(request.eventId);
       for (const [index, reservation] of unusedReservations.entries()) {
         const balance = await transaction.changeEventReservation(
@@ -126,8 +140,6 @@ export async function reconcileEventStock(
         });
       }
 
-      const outstanding = await transaction.listOutstanding(request.eventId);
-      const lines = buildLines(outstanding, request.lines);
       const reconciliation = await transaction.insertReconciliation({
         eventId: request.eventId,
         idempotencyKey: request.idempotencyKey,

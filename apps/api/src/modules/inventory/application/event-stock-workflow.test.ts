@@ -25,6 +25,10 @@ function makeUnitOfWork(available = 10, reconciliation?: StockReconciliation) {
   let awaitingCloseQuantity = 0;
   const movements: StockMovement[] = [];
   const trips: StockTrip[] = [];
+  const stockProgress = () => ({
+    itemId, locationId, quantity: outstanding, remainingToReturnQuantity: outstanding - reportedMissing - reportedDamaged,
+    reportedMissingQuantity: reportedMissing, reportedDamagedQuantity: reportedDamaged, awaitingCloseQuantity
+  });
 
   const transaction: StockTransaction = {
     findMovement: async (key, operation) => movements.find((entry) => entry.idempotencyKey === key && (!operation || entry.operation === operation)) ?? null,
@@ -96,7 +100,8 @@ function makeUnitOfWork(available = 10, reconciliation?: StockReconciliation) {
       return { balance: { ...balance }, outstandingBefore: outstanding - quantity - damageAlreadyApplied, outstandingAfter: outstanding };
     },
     beginEventReconciliation: async () => true,
-    listOutstanding: async () => outstanding > 0 ? [{ itemId, locationId, quantity: outstanding }] : [],
+    listOutstanding: async () => outstanding > 0 ? [stockProgress()] : [],
+    hasUnloadForEvent: async () => trips.some((trip) => trip.operation === 'UNLOAD'),
     listEventReservations: async () => reservation > 0 ? [{ itemId, locationId, quantity: reservation }] : [],
     finalizeOutstanding: async (_eventId, line) => {
       outstanding -= line.quantity;
@@ -165,7 +170,8 @@ function makeUnitOfWork(available = 10, reconciliation?: StockReconciliation) {
     findReconciliationByEvent: transaction.findReconciliationByEvent,
     listRecoverableMissing: async () => ({ sources: [], nextCursor: null }),
     listLoadedItemsForEvent: async () => ({ items: [], nextCursor: null }),
-    listOutstandingForEvent: async () => outstanding || awaitingCloseQuantity ? [{ itemId, locationId, quantity: outstanding, remainingToReturnQuantity: outstanding - reportedMissing - reportedDamaged, reportedMissingQuantity: reportedMissing, reportedDamagedQuantity: reportedDamaged, awaitingCloseQuantity }] : [],
+    listOutstandingForEvent: async () => outstanding || awaitingCloseQuantity ? [stockProgress()] : [],
+    hasUnloadForEvent: transaction.hasUnloadForEvent,
     listReservationsForEvent: async () => ({ reservations: reservation + loadedQuantity > 0 ? [{ itemId, locationId, quantity: reservation, loadedQuantity }] : [], nextCursor: null }),
     listBalances: async () => ({ balances: [{ ...balance }], nextCursor: null }),
     listMovements: async () => ({ movements: [...movements], nextCursor: null }),

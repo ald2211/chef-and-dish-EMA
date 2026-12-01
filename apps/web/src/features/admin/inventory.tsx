@@ -33,6 +33,8 @@ export function AdminEventReconciliation({ eventId, finalized }: { eventId: stri
   });
   const outstandingQuery = useQuery({
     queryKey: ['inventory', 'outstanding', eventId],
+    enabled: !finalized,
+    refetchOnMount: 'always',
     queryFn: async () => apiRequest(`/inventory/events/${eventId}/outstanding`, requireToken(await getToken()), eventStockLinesSchema)
   });
   const reconcile = useMutation({
@@ -50,7 +52,12 @@ export function AdminEventReconciliation({ eventId, finalized }: { eventId: stri
       ]);
     }
   });
-  const outstanding = outstandingQuery.data?.data.filter((line) => line.quantity > 0) ?? [];
+  const stockChecked = outstandingQuery.isSuccess && outstandingQuery.isFetchedAfterMount;
+  const outstanding = stockChecked ? outstandingQuery.data.data.filter((line) => line.quantity > 0) : [];
+  const hasRecordedUnload = stockChecked && outstandingQuery.data.hasRecordedUnload;
+  const stillToReturn = outstanding.some((line) => line.remainingToReturnQuantity > 0);
+  const canReview = hasRecordedUnload && !stillToReturn;
+  const canSubmit = !finalized && canReview && !outstandingQuery.isFetching && !reconcile.isPending;
   const showLegacyDamage = outstanding.some((line) => line.reportedDamagedQuantity > 0);
   const items = new Map((itemsQuery.data?.data ?? []).map((item) => [item.id, `${item.sku} · ${item.name}`]));
   function allocationFor(line: (typeof outstanding)[number]): AllocationInput {
@@ -70,6 +77,7 @@ export function AdminEventReconciliation({ eventId, finalized }: { eventId: stri
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!canSubmit) return;
     const lines = outstanding.map((line) => {
       const value = allocationFor(line);
       return { itemId: line.itemId, damagedQuantity: Number(value.damaged), missingQuantity: Number(value.missing) };
@@ -85,11 +93,22 @@ export function AdminEventReconciliation({ eventId, finalized }: { eventId: stri
 
   return <section className="panel">
     <div className="panel-heading"><div><p className="eyebrow">EVENT CLOSEOUT</p><h2>Approve reports and reconcile stock</h2><p className="muted">Review the reported counts and confirm the final shortages. Returned stock becomes available when the event closes.</p></div></div>
-    {finalized && <p className="success-message">Reconciliation has already been finalized for this event.</p>}
-    {!finalized && outstandingQuery.isPending && <p className="muted">Loading outstanding stock…</p>}
-    {outstandingQuery.isError && <p className="error-message">{outstandingQuery.error.message}</p>}
+    {finalized && (!feedback || feedback.error) && <p className="success-message">Reconciliation has already been finalized for this event.</p>}
+    {!finalized && !stockChecked && !outstandingQuery.isError && <p className="muted" role="status">Checking outstanding stock…</p>}
+    {!finalized && outstandingQuery.isError && <div role="alert">
+      <p className="error-message">{outstandingQuery.error.message}</p>
+      <button className="button button-secondary button-small" type="button" disabled={outstandingQuery.isFetching} onClick={() => void outstandingQuery.refetch()}>Check stock again</button>
+    </div>}
     {itemsQuery.isError && <p className="error-message">{itemsQuery.error.message}</p>}
-    {!finalized && outstandingQuery.isSuccess && outstanding.length === 0 && <form onSubmit={submit} className="empty-reconciliation"><p className="muted">All dispatched items have been returned. Finalize reconciliation to enable event close.</p><button className="button" type="submit" disabled={reconcile.isPending}>{reconcile.isPending ? 'Finalizing…' : 'Finalize event stock'}</button></form>}
+    {!finalized && stockChecked && !canReview && <p className="muted" role="status">
+      {stillToReturn
+        ? 'Record the remaining returns or report shortages in an unload trip before finalizing.'
+        : 'Record an unload trip before finalizing reconciliation. Allocated stock is reserved for a load.'}
+    </p>}
+    {!finalized && canReview && outstanding.length === 0 && <form onSubmit={submit} className="empty-reconciliation">
+      <p className="muted">No stock remains to reconcile. Finalize reconciliation to enable event close.</p>
+      <button className="button" type="submit" disabled={!canSubmit}>{reconcile.isPending ? 'Finalizing…' : 'Finalize event stock'}</button>
+    </form>}
     {!finalized && outstanding.length > 0 && <form className={`reconciliation-form${showLegacyDamage ? '' : ' reconciliation-missing-only'}`} onSubmit={submit}>
       <div className="reconciliation-table-head"><span>Item</span><span>To reconcile</span>{showLegacyDamage && <span>Previously reported damage</span>}<span>Confirm missing</span></div>
       {outstanding.map((line) => {
@@ -98,16 +117,20 @@ export function AdminEventReconciliation({ eventId, finalized }: { eventId: stri
         const allocation = allocationFor(line);
         const remaining = line.quantity - Number(allocation.damaged || 0) - Number(allocation.missing || 0);
         return <div className="reconciliation-row" key={key}>
-          <small className={remaining === 0 ? 'success-message reconciliation-allocation-status' : 'error-message reconciliation-allocation-status'} aria-live="polite">{remaining === 0 ? 'Ready to reconcile' : `${remaining} unit${remaining === 1 ? '' : 's'} still to account for`}</small>
-          <div><strong>{items.get(line.itemId) ?? line.itemId}</strong>{missingReport > 0 && <small className="reported-missing-note">{missingReport} reported missing · review and confirm</small>}</div>
+          {canReview && <small className={remaining === 0 ? 'success-message reconciliation-allocation-status' : 'error-message reconciliation-allocation-status'} aria-live="polite">{remaining === 0 ? 'Ready to reconcile' : `${remaining} unit${remaining === 1 ? '' : 's'} still to account for`}</small>}
+          <div>
+            <strong>{items.get(line.itemId) ?? line.itemId}</strong>
+            {line.remainingToReturnQuantity > 0 && <small>{line.remainingToReturnQuantity} still to return</small>}
+            {missingReport > 0 && <small className="reported-missing-note">{missingReport} reported missing · review and confirm</small>}
+          </div>
           <span>{line.quantity}</span>
-          {showLegacyDamage && (line.reportedDamagedQuantity > 0 ? <><label className="sr-only" htmlFor={`damaged-${key}`}>Previously reported damaged quantity</label><input id={`damaged-${key}`} type="number" min="0" max={line.quantity} step="1" value={allocation.damaged} disabled={reconcile.isPending} onChange={(event) => { setAllocations((current) => ({ ...current, [key]: { ...allocation, damaged: event.target.value } })); setReconciliationKey(newKey()); setFeedback(null); }} required /></> : <span />)}
-          <label className="sr-only" htmlFor={`missing-${key}`}>Missing quantity to finalize</label><input id={`missing-${key}`} type="number" min="0" max={line.quantity} step="1" value={allocation.missing} disabled={reconcile.isPending} onChange={(event) => { setAllocations((current) => ({ ...current, [key]: { ...allocation, missing: event.target.value } })); setReconciliationKey(newKey()); setFeedback(null); }} required />
+          {showLegacyDamage && (line.reportedDamagedQuantity > 0 ? <><label className="sr-only" htmlFor={`damaged-${key}`}>Previously reported damaged quantity</label><input id={`damaged-${key}`} type="number" min="0" max={line.quantity} step="1" value={allocation.damaged} disabled={!canReview || reconcile.isPending} onChange={(event) => { setAllocations((current) => ({ ...current, [key]: { ...allocation, damaged: event.target.value } })); setReconciliationKey(newKey()); setFeedback(null); }} required /></> : <span />)}
+          <label className="sr-only" htmlFor={`missing-${key}`}>Missing quantity to finalize</label><input id={`missing-${key}`} type="number" min="0" max={line.quantity} step="1" value={allocation.missing} disabled={!canReview || reconcile.isPending} onChange={(event) => { setAllocations((current) => ({ ...current, [key]: { ...allocation, missing: event.target.value } })); setReconciliationKey(newKey()); setFeedback(null); }} required />
         </div>;
       })}
-      {feedback && <p className={feedback.error ? 'error-message' : 'success-message'} role="status">{feedback.text}</p>}
-      {reconcile.isError && <p className="error-message" role="alert">{reconcile.error.message}</p>}
-      <button className="button" type="submit" disabled={reconcile.isPending || outstandingQuery.isError || invalidAllocation}>{reconcile.isPending ? 'Finalizing…' : 'Approve and finalize stock'}</button>
+      <button className="button" type="submit" disabled={!canSubmit || invalidAllocation}>{reconcile.isPending ? 'Finalizing…' : 'Approve and finalize stock'}</button>
     </form>}
+    {feedback && (!finalized || !feedback.error) && <p className={feedback.error ? 'error-message' : 'success-message'} role="status">{feedback.text}</p>}
+    {!finalized && reconcile.isError && <p className="error-message" role="alert">{reconcile.error.message}</p>}
   </section>;
 }

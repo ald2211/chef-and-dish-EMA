@@ -402,7 +402,7 @@ export const openApiDocument = {
     '/inventory/events/{eventId}/outstanding': { get: { summary: 'List authoritative outstanding stock by item and location for an accessible event', security: [{ bearerAuth: [] }], parameters: [
       { name: 'eventId', in: 'path', required: true, schema: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' } }
     ], responses: {
-      '200': { description: 'Current outstanding event stock', content: { 'application/json': { schema: { type: 'object', required: ['data'], properties: { data: { type: 'array', items: { $ref: '#/components/schemas/OutstandingStock' } } } } } } },
+      '200': { description: 'Current outstanding event stock and whether an unload has been recorded', content: { 'application/json': { schema: { type: 'object', required: ['data', 'hasRecordedUnload'], properties: { data: { type: 'array', items: { $ref: '#/components/schemas/OutstandingStock' } }, hasRecordedUnload: { type: 'boolean' } } } } } },
       '400': { description: 'Invalid event ID', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
       '401': { description: 'Authentication is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
       '403': { description: 'Event is not assigned to this driver', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
@@ -469,7 +469,7 @@ export const openApiDocument = {
         '422': { description: 'Insufficient available stock or event reservation', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
       } }
     },
-    '/inventory/events/{eventId}/reconciliation': { post: { summary: 'Finalize event stock reconciliation (admin only; idempotency required)', security: [{ bearerAuth: [] }], parameters: [
+    '/inventory/events/{eventId}/reconciliation': { post: { summary: 'Finalize event stock reconciliation (admin only; idempotency required)', description: 'Requires a recorded unload and every dispatched unit to be recorded as returned, missing, or damaged before finalization.', security: [{ bearerAuth: [] }], parameters: [
       { name: 'eventId', in: 'path', required: true, schema: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' } },
       { name: 'Idempotency-Key', in: 'header', required: true, schema: { type: 'string', minLength: 8, maxLength: 128 } }
     ], requestBody: { required: true, content: { 'application/json': { schema: { $ref: '#/components/schemas/EventReconciliationRequest' } } } }, responses: {
@@ -479,7 +479,7 @@ export const openApiDocument = {
       '401': { description: 'Authentication is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
       '403': { description: 'Administrator access is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
       '404': { description: 'Event or supplied warehouse not found', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
-      '409': { description: 'Event already reconciled or idempotency key reused', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+      '409': { description: 'EVENT_UNLOAD_REQUIRED, EVENT_STOCK_STILL_TO_RETURN, event already reconciled, or idempotency key reused', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
       '422': { description: 'Allocations do not match outstanding quantities', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
       '503': { description: 'Authentication or WH-ARK is not configured', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
     } } },

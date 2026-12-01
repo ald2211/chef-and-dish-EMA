@@ -332,8 +332,9 @@ inventoryRouter.get('/events/:eventId/outstanding', async (request, response) =>
   const actor = await authenticatedUser(request);
   const eventId = eventIdSchema.parse(request.params.eventId);
   await getEvent(eventId, actor.role, actor.clerkUserId, events);
+  const hasRecordedUnload = await stockUnitOfWork.hasUnloadForEvent(eventId);
   const outstanding = await stockUnitOfWork.listOutstandingForEvent(eventId);
-  response.status(200).json({ data: outstanding });
+  response.status(200).json({ data: outstanding, hasRecordedUnload });
 });
 
 inventoryRouter.get('/events/:eventId/available-stock', async (request, response) => {
