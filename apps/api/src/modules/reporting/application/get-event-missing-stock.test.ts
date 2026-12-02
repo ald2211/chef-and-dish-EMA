@@ -59,7 +59,13 @@ function reportFixtures() {
       { clerkUserId: 'admin', displayName: 'Dev Rao', role: 'DRIVER', verified: true, active: true, blocked: false },
       { clerkUserId: 'driver', displayName: 'Noor Shah', role: 'ADMIN', verified: true, active: true, blocked: false }
     ]) },
-    invoices: { listIssuedShortageInvoices: vi.fn(async () => [invoice]) }
+    invoices: {
+      listIssuedShortageInvoices: vi.fn(async () => [invoice]),
+      listInvoiceActivity: vi.fn(async () => ({
+        payments: [{ id: 'pay-1', invoiceId: invoice.id, amountMinor: 200, paymentMethod: 'UPI', idempotencyKey: 'payment-key', recordedByClerkUserId: 'admin', createdAt: '2026-12-02T11:00:00.000Z' }],
+        creditNotes: [{ id: 'note-1', invoiceId: invoice.id, amountMinor: 100, creditNoteNumber: 'CN-001', reason: 'Approved', idempotencyKey: 'waiver-key', recordedByClerkUserId: 'missing-profile', createdAt: '2026-12-02T12:00:00.000Z' }]
+      }))
+    }
   };
 }
 
@@ -71,7 +77,11 @@ describe('event missing stock report', () => {
       status: 'CONFIRMED', remainingQuantity: 4, restoredQuantity: 4,
       items: [
         { itemName: 'Dinner plate', missingQuantity: 7, restoredQuantity: 3, remainingQuantity: 4,
-          invoices: [{ invoiceNumber: 'INV-001', paidMinor: 200, creditedMinor: 100, dueMinor: 200 }] },
+          invoices: [{ invoiceNumber: 'INV-001', totalMinor: 500, paidMinor: 200, creditedMinor: 100, dueMinor: 200,
+            createdAt: invoice.createdAt, createdByDisplayName: 'Dev Rao', activity: [
+              { id: 'pay-1', type: 'PAYMENT', amountMinor: 200, actorDisplayName: 'Dev Rao', createdAt: '2026-12-02T11:00:00.000Z' },
+              { id: 'note-1', type: 'WAIVER', amountMinor: 100, actorDisplayName: null, createdAt: '2026-12-02T12:00:00.000Z' }
+            ] }] },
         { itemName: null, missingQuantity: 1, restoredQuantity: 1, remainingQuantity: 0, invoices: [] }
       ],
       history: {
@@ -82,6 +92,7 @@ describe('event missing stock report', () => {
     });
     expect(events.findAccessibleById).toHaveBeenCalledWith(event.id, 'ADMIN', 'admin');
     expect(stock.getRestorationsForEvent).toHaveBeenCalledWith(event.id, 2, undefined);
+    expect(invoices.listInvoiceActivity).toHaveBeenCalledWith([invoice.id], 100);
   });
 
   it('keeps a reconciliation and an unload report in date order and preserves the recorded role', async () => {
@@ -107,6 +118,7 @@ describe('event missing stock report', () => {
     });
     expect(stock.getRestorationsForEvent).not.toHaveBeenCalled();
     expect(invoices.listIssuedShortageInvoices).not.toHaveBeenCalled();
+    expect(invoices.listInvoiceActivity).not.toHaveBeenCalled();
   });
 
   it('shows a correction that cleared a shortage even when no units are currently missing', async () => {

@@ -10,6 +10,14 @@ export interface EventCloseout {
 export async function updateEvent(id: string, event: NewEvent, events: EventRepository, closeout: EventCloseout) {
   const current = await events.findById(id);
   if (!current) throw new AppError(404, 'EVENT_NOT_FOUND', 'Event not found.');
+  const startChanged = event.startsAt.getTime() !== Date.parse(current.startsAt);
+  if (current.status !== 'UPCOMING' && (startChanged || event.name !== current.name || event.location !== current.location)) {
+    throw new AppError(409, 'EVENT_EDIT_LOCKED', 'Only upcoming events can be edited.');
+  }
+  if (startChanged && event.startsAt.getTime() < Date.now()) {
+    throw new AppError(400, 'EVENT_START_IN_PAST', 'Choose a start date and time in the future.');
+  }
+  if (current.status === event.status && current.status !== 'UPCOMING') return current;
   if (event.status !== current.status) {
     const canStart = current.status === 'UPCOMING' && event.status === 'ACTIVE';
     const canClose = current.status === 'ACTIVE' && event.status === 'CLOSED';

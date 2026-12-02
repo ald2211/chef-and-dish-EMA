@@ -84,7 +84,7 @@ export const openApiDocument = {
       } },
       post: { summary: 'Create an event (admin only)', security: [{ bearerAuth: [] }], requestBody: { required: true, content: { 'application/json': { schema: { $ref: '#/components/schemas/CreateEventRequest' } } } }, responses: {
         '201': { description: 'Event created', content: { 'application/json': { schema: { type: 'object', required: ['data'], properties: { data: { $ref: '#/components/schemas/Event' } } } } } },
-        '400': { description: 'Request validation failed', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+        '400': { description: 'Request validation failed or EVENT_START_IN_PAST', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
         '401': { description: 'Authentication is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
         '403': { description: 'Account is not provisioned or is not an administrator', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
         '409': { description: 'EVENT_DRIVER_REQUIRED — Create the event as Upcoming and assign a driver before activating it.', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
@@ -93,11 +93,12 @@ export const openApiDocument = {
     },
     '/events/manage': { get: { summary: 'Search and filter events for administrators', security: [{ bearerAuth: [] }], parameters: [
       { name: 'search', in: 'query', required: false, schema: { type: 'string', maxLength: 100 } },
-      { name: 'status', in: 'query', required: false, schema: { type: 'string', enum: ['UPCOMING', 'ACTIVE', 'CLOSED'] } },
+      { name: 'status', in: 'query', required: false, description: 'Upcoming includes legacy events that have no stored status.', schema: { type: 'string', enum: ['UPCOMING', 'ACTIVE', 'CLOSED'] } },
       { name: 'limit', in: 'query', required: false, schema: { type: 'integer', minimum: 1, maximum: 100, default: 50 } },
-      { name: 'after', in: 'query', required: false, schema: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' } }
+      { name: 'after', in: 'query', required: false, description: 'Use the previous page’s nextCursor with the same search and status filters. Omit when using page.', schema: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' } },
+      { name: 'page', in: 'query', required: false, description: 'One-based page number. Returns page and totalPages for the current filters. Requests beyond the last page return the last page.', schema: { type: 'integer', minimum: 1 } }
     ], responses: {
-      '200': { description: 'Filtered event page', content: { 'application/json': { schema: { $ref: '#/components/schemas/EventPage' } } } },
+      '200': { description: 'Filtered event page, ordered by newest event ID first', content: { 'application/json': { schema: { $ref: '#/components/schemas/EventPage' } } } },
       '400': { description: 'Invalid search, status, or pagination query', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
       '401': { description: 'Authentication is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
       '403': { description: 'Administrator access is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
@@ -271,10 +272,10 @@ export const openApiDocument = {
       '503': { description: 'Authentication is not configured', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
     } } , patch: { summary: 'Update event details or move it Upcoming → Active → Closed (admin only)', description: 'Activation requires at least one assigned driver. Closing requires finalized reconciliation and makes held returns available in the same transaction.', security: [{ bearerAuth: [] }], parameters: [{ name: 'eventId', in: 'path', required: true, schema: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' } }], requestBody: { required: true, content: { 'application/json': { schema: { $ref: '#/components/schemas/UpdateEventRequest' } } } }, responses: {
       '200': { description: 'Updated event', content: { 'application/json': { schema: { type: 'object', required: ['data'], properties: { data: { $ref: '#/components/schemas/Event' } } } } } },
-      '400': { description: 'Invalid event details', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+      '400': { description: 'Invalid event details or EVENT_START_IN_PAST when rescheduling', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
       '403': { description: 'Administrator access is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
       '404': { description: 'Event not found', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
-      '409': { description: 'Invalid status transition, event changed, EVENT_DRIVER_REQUIRED before activation, or event stock reconciliation must be finalized before close', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
+      '409': { description: 'EVENT_EDIT_LOCKED for active or closed event details, invalid status transition, event changed, EVENT_DRIVER_REQUIRED before activation, or event stock reconciliation must be finalized before close', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
     } }, delete: { summary: 'Delete an event without operational history (admin only)', security: [{ bearerAuth: [] }], parameters: [{ name: 'eventId', in: 'path', required: true, schema: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' } }], responses: {
       '204': { description: 'Event deleted' }, '403': { description: 'Administrator access is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }, '404': { description: 'Event not found', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }, '409': { description: 'Event has stock, invoice, or payroll history', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
     } } },
@@ -537,10 +538,10 @@ export const openApiDocument = {
         required: ['id', 'actorClerkUserId', 'targetClerkUserId', 'previousRole', 'newRole', 'previousVerified', 'newVerified', 'previousActive', 'newActive', 'previousBlocked', 'newBlocked', 'reason', 'createdAt'],
         properties: { id: { type: 'string' }, actorClerkUserId: { type: 'string' }, targetClerkUserId: { type: 'string' }, previousRole: nullableUserRole, newRole: nullableUserRole, previousVerified: { type: 'boolean' }, newVerified: { type: 'boolean' }, previousActive: { type: 'boolean' }, newActive: { type: 'boolean' }, previousBlocked: { type: 'boolean' }, newBlocked: { type: 'boolean' }, reason: { type: 'string' }, createdAt: { type: 'string', format: 'date-time' } } } } } },
       UserAccessResponse: { type: 'object', required: ['data'], properties: { data: { $ref: '#/components/schemas/UserAccess' } } },
-      CreateEventRequest: { type: 'object', additionalProperties: false, required: ['name', 'startsAt', 'location'], properties: { name: { type: 'string', minLength: 1, maxLength: 160 }, startsAt: { type: 'string', format: 'date-time' }, location: { type: 'string', minLength: 1, maxLength: 240 }, status: { type: 'string', enum: ['UPCOMING', 'ACTIVE', 'CLOSED'], default: 'UPCOMING' } } },
+      CreateEventRequest: { type: 'object', additionalProperties: false, required: ['name', 'startsAt', 'location'], properties: { name: { type: 'string', minLength: 1, maxLength: 160 }, startsAt: { type: 'string', format: 'date-time', description: 'The start date and time must not be in the past.' }, location: { type: 'string', minLength: 1, maxLength: 240 }, status: { type: 'string', enum: ['UPCOMING', 'ACTIVE', 'CLOSED'], default: 'UPCOMING' } } },
       UpdateEventRequest: { type: 'object', additionalProperties: false, required: ['name', 'startsAt', 'location', 'status'], properties: { name: { type: 'string', minLength: 1, maxLength: 160 }, startsAt: { type: 'string', format: 'date-time' }, location: { type: 'string', minLength: 1, maxLength: 240 }, status: { type: 'string', enum: ['UPCOMING', 'ACTIVE', 'CLOSED'] } } },
       Event: { type: 'object', required: ['id', 'name', 'startsAt', 'location', 'status', 'assignedDriverClerkUserIds'], properties: { id: { type: 'string' }, name: { type: 'string' }, startsAt: { type: 'string', format: 'date-time' }, location: { type: 'string' }, status: { type: 'string', enum: ['UPCOMING', 'ACTIVE', 'CLOSED'] }, assignedDriverClerkUserIds: { type: 'array', items: { type: 'string' } } } },
-      EventPage: { type: 'object', required: ['data', 'pagination'], properties: { data: { type: 'array', items: { $ref: '#/components/schemas/Event' } }, pagination: { type: 'object', required: ['nextCursor'], properties: { nextCursor: { type: ['string', 'null'] } } } } },
+      EventPage: { type: 'object', required: ['data', 'pagination'], properties: { data: { type: 'array', items: { $ref: '#/components/schemas/Event' } }, pagination: { type: 'object', required: ['nextCursor'], dependentRequired: { page: ['totalPages'], totalPages: ['page'] }, properties: { nextCursor: { type: ['string', 'null'] }, page: { type: 'integer', minimum: 1 }, totalPages: { type: 'integer', minimum: 1 } } } } },
       CreateCustomerRequest: { type: 'object', additionalProperties: false, required: ['name'], properties: { name: { type: 'string', minLength: 1, maxLength: 160 }, billingEmail: { type: 'string', format: 'email', maxLength: 254 }, phone: { type: 'string', minLength: 3, maxLength: 40 }, billingAddress: { type: 'string', minLength: 1, maxLength: 500 } } },
       Customer: { type: 'object', required: ['id', 'name'], properties: { id: { type: 'string' }, name: { type: 'string' }, billingEmail: { type: 'string', format: 'email' }, phone: { type: 'string' }, billingAddress: { type: 'string' } } },
       CustomerPage: { type: 'object', required: ['data', 'pagination'], properties: { data: { type: 'array', items: { $ref: '#/components/schemas/Customer' } }, pagination: { type: 'object', required: ['nextCursor'], properties: { nextCursor: { type: ['string', 'null'] } } } } },
@@ -557,8 +558,17 @@ export const openApiDocument = {
             properties: {
               itemId: { type: 'string' }, itemName: { type: ['string', 'null'] }, missingQuantity: { type: 'integer', minimum: 0 }, restoredQuantity: { type: 'integer', minimum: 0 }, remainingQuantity: { type: 'integer', minimum: 0 },
               invoices: { type: 'array', description: 'Amounts cover the whole issued invoice for a linked shortage line.', items: {
-                type: 'object', required: ['id', 'invoiceNumber', 'paidMinor', 'creditedMinor', 'dueMinor'],
-                properties: { id: { type: 'string' }, invoiceNumber: { type: ['string', 'null'] }, paidMinor: { type: 'integer', minimum: 0 }, creditedMinor: { type: 'integer', minimum: 0 }, dueMinor: { type: 'integer', minimum: 0 } }
+                type: 'object', required: ['id', 'invoiceNumber', 'totalMinor', 'paidMinor', 'creditedMinor', 'dueMinor', 'createdAt', 'createdByDisplayName', 'activity'],
+                properties: {
+                  id: { type: 'string' }, invoiceNumber: { type: ['string', 'null'] }, totalMinor: { type: 'integer', minimum: 0 }, paidMinor: { type: 'integer', minimum: 0 }, creditedMinor: { type: 'integer', minimum: 0 }, dueMinor: { type: 'integer', minimum: 0 },
+                  createdAt: { type: 'string', format: 'date-time' }, createdByDisplayName: { type: ['string', 'null'] },
+                  activity: { type: 'array', description: 'Recent linked invoice activity ordered oldest first. Paid and credited totals include all transactions.', items: {
+                    type: 'object', required: ['id', 'type', 'amountMinor', 'createdAt', 'actorDisplayName'], properties: {
+                      id: { type: 'string' }, type: { type: 'string', enum: ['PAYMENT', 'WAIVER'] }, amountMinor: { type: 'integer', minimum: 0 },
+                      createdAt: { type: 'string', format: 'date-time' }, actorDisplayName: { type: ['string', 'null'] }
+                    }
+                  } }
+                }
               } }
             }
           } },

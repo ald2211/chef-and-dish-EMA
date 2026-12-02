@@ -5,6 +5,7 @@ import { createRoute } from '@tanstack/react-router';
 import { LogIn } from 'lucide-react';
 import { BrandMark } from '../app/brand.js';
 import { LoadingState } from '../shared/components/data-state.js';
+import { ThemeToggle } from '../shared/components/theme-toggle.js';
 import { AdminLayout, DriverLayout } from '../app/workspace-layout.js';
 import { ApiError, apiRequest, identityResponseSchema } from '../shared/api.js';
 import { AdminDashboard, type AdminSection } from '../features/admin/dashboard.js';
@@ -54,7 +55,7 @@ function AccessNotice({ state, onRetry }: { state: keyof typeof accessNoticeCopy
 
   return <main className="auth-screen">
     <section className="access-card" aria-labelledby="access-title">
-      <div className="access-brand"><BrandMark /><span>Chef &amp; Dish</span></div>
+      <div className="access-brand"><BrandMark /><span>Chef &amp; Dish</span><ThemeToggle /></div>
       <div className={checking ? 'access-notice' : 'access-notice access-notice-attention'} role="status">
         <span className={checking ? 'access-spinner' : 'access-notice-icon'} aria-hidden="true">{checking ? null : '!'}</span>
         <div><h1 id="access-title">{title}</h1><p>{message}</p></div>
@@ -69,7 +70,7 @@ function AccessNotice({ state, onRetry }: { state: keyof typeof accessNoticeCopy
 
 function HomePage() {
   const { getToken, isLoaded, isSignedIn, sessionId } = useAuth();
-  const [adminSection, setAdminSection] = useState<AdminSection>('overview');
+  const [{ section: adminSection, invoiceEventId }, setAdminView] = useState<{ section: AdminSection; invoiceEventId?: string }>({ section: 'overview' });
   const identityQuery = useQuery({
     queryKey: ['identity', sessionId],
     enabled: !frontendPreview && isLoaded && Boolean(isSignedIn),
@@ -82,11 +83,12 @@ function HomePage() {
   });
 
   if (!isLoaded) return <main className="auth-screen"><div className="access-card">
-    <div className="access-brand"><BrandMark /><span>Chef &amp; Dish</span></div>
+    <div className="access-brand"><BrandMark /><span>Chef &amp; Dish</span><ThemeToggle /></div>
     <LoadingState label="Loading account" count={2} />
   </div></main>;
   if (!isSignedIn) return <main className="auth-screen"><section className="login-card">
-    <BrandMark /><p className="eyebrow">EVENT OPERATIONS</p>
+    <div className="login-brand"><BrandMark /><ThemeToggle /></div>
+    <p className="eyebrow">EVENT OPERATIONS</p>
     <h1>Chef &amp; Dish</h1><p className="muted">{frontendPreview ? `Frontend preview. ${accessNoticeCopy.preview.message}` : 'Sign in to manage event stock and operations.'}</p>
     <SignInButton mode="modal"><button className="button" type="button"><LogIn aria-hidden="true" size={17} />Sign in</button></SignInButton>
   </section></main>;
@@ -105,10 +107,10 @@ function HomePage() {
   }
   if (!role) return <AccessNotice state="checking" />;
 
-  if (role === 'ADMIN') return <AdminLayout active={adminSection} onSelect={setAdminSection} account={<UserButton />}>
-    {adminSection === 'events' ? <AdminEvents /> : adminSection === 'stock-management' ? <AdminStockManagement /> : <AdminDashboard section={adminSection} onSelect={(section) => {
-      setAdminSection(section);
-      window.requestAnimationFrame(() => document.getElementById('workspace-main')?.focus());
+  if (role === 'ADMIN') return <AdminLayout active={adminSection} onSelect={(section) => setAdminView((current) => current.section === section ? current : { section })} account={<UserButton />}>
+    {adminSection === 'events' ? <AdminEvents /> : adminSection === 'stock-management' ? <AdminStockManagement /> : <AdminDashboard section={adminSection} invoiceEventId={invoiceEventId} onSelect={(section, eventId) => {
+      setAdminView(eventId === undefined ? { section } : { section, invoiceEventId: eventId });
+      if (eventId === undefined) window.requestAnimationFrame(() => document.getElementById('workspace-main')?.focus());
     }} />}
   </AdminLayout>;
 

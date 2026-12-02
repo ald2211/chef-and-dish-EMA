@@ -6,6 +6,7 @@ import {
 import type { AdminSection } from '../features/admin/dashboard.js';
 import { getPublicWorkspaceUrl } from '../shared/workspace-url.js';
 import { Tooltip } from '../shared/components/tooltip.js';
+import { ThemeToggle } from '../shared/components/theme-toggle.js';
 import { BrandMark } from './brand.js';
 
 const navigation: { label: string; pages: { id: AdminSection; label: string; icon: LucideIcon }[] }[] = [
@@ -140,7 +141,7 @@ export function AdminLayout({ active, onSelect, account, children }: { active: A
           <div className="workspace-mobile-brand"><BrandMark /></div>
           <div><span className="topbar-label">CHEF &amp; DISH</span><span className="topbar-separator">/</span><span>Admin</span></div>
         </div>
-        <div className="workspace-account">{account}</div>
+        <div className="workspace-header-actions"><ThemeToggle /><div className="workspace-account">{account}</div></div>
       </header>
       <main ref={mainRef} id="workspace-main" tabIndex={-1} className="workspace-content">{children}</main>
     </div>
@@ -186,7 +187,7 @@ export function DriverLayout({ account, children }: { account: ReactNode; childr
     <header className="driver-topbar">
       <div className="driver-topbar-inner">
         <WorkspaceBrand />
-        <div className="driver-topbar-account"><span className="driver-header-label"><ClipboardList aria-hidden="true" size={16} />Driver</span><div className="workspace-account">{account}</div></div>
+        <div className="workspace-header-actions"><span className="driver-header-label"><ClipboardList aria-hidden="true" size={16} />Driver</span><ThemeToggle /><div className="workspace-account">{account}</div></div>
       </div>
     </header>
     <main id="workspace-main" tabIndex={-1} className="driver-main workspace-content">{children}</main>

@@ -90,7 +90,12 @@ export const eventMissingStockResponseSchema = z.object({
       restoredQuantity: stockCountSchema, remainingQuantity: stockCountSchema,
       invoices: z.array(z.object({
         id: z.string(), invoiceNumber: z.string().nullable(), paidMinor: stockCountSchema,
-        creditedMinor: stockCountSchema, dueMinor: stockCountSchema
+        creditedMinor: stockCountSchema, dueMinor: stockCountSchema,
+        totalMinor: stockCountSchema.optional(), createdAt: z.string().optional(), createdByDisplayName: z.string().nullable().optional(),
+        activity: z.array(z.object({
+          id: z.string(), type: z.enum(['PAYMENT', 'WAIVER']), amountMinor: stockCountSchema,
+          createdAt: z.string(), actorDisplayName: z.string().nullable()
+        })).default([])
       }))
     })),
     history: z.object({
@@ -104,6 +109,7 @@ export const eventMissingStockResponseSchema = z.object({
     })
   })
 });
+export type EventMissingStock = z.infer<typeof eventMissingStockResponseSchema>['data'];
 
 export const itemPageSchema = z.object({
   data: z.array(z.object({ id: z.string(), sku: z.string(), name: z.string(), unit: z.string() })),

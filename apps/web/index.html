@@ -4,6 +4,15 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#f8f4ef" />
+    <script>
+      (() => {
+        let saved;
+        try { saved = localStorage.getItem('chef-and-dish-theme'); } catch { /* Use the device preference. */ }
+        document.documentElement.dataset.theme = saved === 'light' || saved === 'dark'
+          ? saved
+          : window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+      })();
+    </script>
     <link rel="icon" href="/brand/chef-and-dish-logo.ico" />
     <link rel="apple-touch-icon" href="/brand/app-icon-192.png" />
     <link rel="manifest" href="/manifest.webmanifest" />

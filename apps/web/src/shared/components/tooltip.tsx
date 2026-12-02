@@ -23,9 +23,9 @@ export function RefreshButton({ label, refreshing, onRefresh }: {
   label: string; refreshing: boolean; onRefresh: () => void
 }) {
   return <Tooltip label={label}>
-    <Button variant="outline" size="icon" aria-label={label} aria-busy={refreshing} aria-disabled={refreshing}
+    <Button variant="ghost" size="icon" aria-label={label} aria-busy={refreshing} aria-disabled={refreshing}
       onClick={() => { if (!refreshing) onRefresh(); }}>
-      <RefreshCw size={17} aria-hidden="true" className={refreshing ? 'refresh-spinning' : undefined} />
+      <RefreshCw size={16} aria-hidden="true" className={refreshing ? 'refresh-spinning' : undefined} />
     </Button>
   </Tooltip>;
 }

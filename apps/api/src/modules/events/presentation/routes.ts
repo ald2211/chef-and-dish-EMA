@@ -27,24 +27,20 @@ const events = new MongooseEventRepository();
 const stock = new MongooseStockUnitOfWork();
 const invoices = new MongooseInvoiceRepository();
 const eventIdSchema = z.string().regex(/^[0-9a-fA-F]{24}$/);
-const createEventSchema = z.object({
+const eventFieldsSchema = z.object({
   name: z.string().trim().min(1).max(160),
-  startsAt: z.string().datetime({ offset: true }).transform((value) => new Date(value)),
-  location: z.string().trim().min(1).max(240),
-  status: z.enum(eventStatuses).default('UPCOMING')
+  startsAt: z.string().trim().datetime({ offset: true }).transform((value) => new Date(value)),
+  location: z.string().trim().min(1).max(240)
 }).strict();
-const updateEventSchema = z.object({
-  name: z.string().trim().min(1).max(160),
-  startsAt: z.string().datetime({ offset: true }).transform((value) => new Date(value)),
-  location: z.string().trim().min(1).max(240),
-  status: z.enum(eventStatuses)
-}).strict();
+const createEventSchema = eventFieldsSchema.extend({ status: z.enum(eventStatuses).default('UPCOMING') });
+const updateEventSchema = eventFieldsSchema.extend({ status: z.enum(eventStatuses) });
 const listAdminEventsSchema = z.object({
   search: z.string().trim().max(100).optional(),
   status: z.enum(eventStatuses).optional(),
   limit: z.coerce.number().int().min(1).max(100).default(50),
-  after: z.string().regex(/^[0-9a-fA-F]{24}$/).optional()
-}).strict();
+  after: z.string().regex(/^[0-9a-fA-F]{24}$/).optional(),
+  page: z.coerce.number().int().min(1).optional()
+}).strict().refine(({ after, page }) => after === undefined || page === undefined, 'Choose either page or after.');
 const clerkUserIdSchema = z.string().regex(/^user_[A-Za-z0-9]+$/);
 const assignDriverSchema = z.object({ clerkUserId: clerkUserIdSchema }).strict();
 const unassignDriverParamsSchema = z.object({ eventId: eventIdSchema, clerkUserId: clerkUserIdSchema }).strict();
@@ -82,9 +78,13 @@ eventsRouter.get('/manage', async (request, response) => {
     limit: query.limit,
     ...(query.search ? { search: query.search } : {}),
     ...(query.status ? { status: query.status } : {}),
-    ...(query.after ? { after: query.after } : {})
+    ...(query.after ? { after: query.after } : {}),
+    ...(query.page === undefined ? {} : { page: query.page })
   });
-  response.status(200).json({ data: page.events, pagination: { nextCursor: page.nextCursor } });
+  response.status(200).json({ data: page.events, pagination: {
+    nextCursor: page.nextCursor,
+    ...(page.page === undefined ? {} : { page: page.page, totalPages: page.totalPages })
+  } });
 });
 
 eventsRouter.get('/:eventId', async (request, response) => {

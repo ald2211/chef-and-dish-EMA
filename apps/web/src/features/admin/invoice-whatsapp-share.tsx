@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState, type MouseEvent } from 'react';
+import { ModalCloseButton } from '../../shared/components/modal.js';
 import { createInvoicePdf, invoicePdfFileName, saveInvoicePdf, type InvoiceDocument } from './invoice-pdf.js';
 
 function internationalNumber(value: string): string | null {
@@ -71,7 +72,7 @@ export function InvoiceWhatsAppShare({ invoice, fileName, phone, onClose }: {
   return <dialog className="modal-card invoice-whatsapp-dialog" ref={dialog} aria-labelledby={title} onClose={onClose}>
     <div className="modal-heading">
       <h2 id={title}>Share invoice on WhatsApp</h2>
-      <button className="icon-button" type="button" aria-label="Close" onClick={() => dialog.current?.close()}>×</button>
+      <ModalCloseButton onClick={() => dialog.current?.close()} />
     </div>
     <p className="muted">{invoice.number} · {invoice.customerName}</p>
     <label>Customer WhatsApp number

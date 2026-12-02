@@ -9,6 +9,8 @@ const mocks = vi.hoisted(() => ({
   create: vi.fn(),
   getAuth: vi.fn(),
   resolveIdentity: vi.fn(),
+  find: vi.fn(),
+  countDocuments: vi.fn(),
   findById: vi.fn(),
   findOneAndUpdate: vi.fn()
 }));
@@ -17,7 +19,7 @@ vi.mock('@clerk/express', () => ({ getAuth: mocks.getAuth }));
 vi.mock('../../../shared/config/env.js', () => ({ env: { clerkConfigured: true, initialAdminClerkUserIds: [] } }));
 vi.mock('../../identity/application/resolve-identity.js', () => ({ resolveIdentity: mocks.resolveIdentity }));
 vi.mock('../infrastructure/event-model.js', () => ({
-  EventModel: { create: mocks.create, findById: mocks.findById, findOneAndUpdate: mocks.findOneAndUpdate }
+  EventModel: { create: mocks.create, find: mocks.find, countDocuments: mocks.countDocuments, findById: mocks.findById, findOneAndUpdate: mocks.findOneAndUpdate }
 }));
 
 const app = express();
@@ -61,6 +63,63 @@ beforeEach(() => {
   mocks.findById.mockReturnValue({ lean: () => ({ exec: async () => null }) });
 });
 
+describe('GET /manage', () => {
+  it('accepts the initial numbered request with a two-event test limit', async () => {
+    const query = {
+      getFilter: vi.fn(() => ({})), sort: vi.fn().mockReturnThis(), skip: vi.fn().mockReturnThis(),
+      limit: vi.fn().mockReturnThis(), lean: vi.fn().mockReturnThis(), exec: vi.fn(async () => [eventRow('ACTIVE')])
+    };
+    mocks.find.mockReturnValue(query);
+    mocks.countDocuments.mockReturnValue({ exec: async () => 3 });
+    const response = await fetch(`${baseUrl}/manage?limit=2&page=1`);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ pagination: { page: 1, totalPages: 2 } });
+    expect(query.skip).toHaveBeenCalledWith(0);
+    expect(query.limit).toHaveBeenCalledWith(2);
+  });
+
+  it('jumps directly to the last filtered page and clamps a page beyond the current results', async () => {
+    const filter = { status: 'ACTIVE' };
+    const query = {
+      where: vi.fn().mockReturnThis(), equals: vi.fn().mockReturnThis(), getFilter: vi.fn(() => filter),
+      skip: vi.fn().mockReturnThis(), sort: vi.fn().mockReturnThis(), limit: vi.fn().mockReturnThis(),
+      lean: vi.fn().mockReturnThis(), exec: vi.fn(async () => [eventRow('ACTIVE')])
+    };
+    mocks.find.mockReturnValue(query);
+    mocks.countDocuments.mockReturnValue({ exec: async () => 101 });
+    const response = await fetch(`${baseUrl}/manage?status=ACTIVE&page=9&limit=50`);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ pagination: { page: 3, totalPages: 3, nextCursor: null } });
+    expect(mocks.countDocuments).toHaveBeenCalledWith(filter);
+    expect(query.skip).toHaveBeenCalledWith(100);
+    expect(query.limit).toHaveBeenCalledWith(50);
+  });
+
+  it('returns 50 filtered records and uses the last visible record as the cursor', async () => {
+    const rows = Array.from({ length: 51 }, (_, index) => ({
+      ...eventRow(), _id: { toHexString: () => (100 - index).toString(16).padStart(24, '0') }
+    }));
+    const query = {
+      and: vi.fn().mockReturnThis(), or: vi.fn().mockReturnThis(), merge: vi.fn().mockReturnThis(),
+      sort: vi.fn().mockReturnThis(), limit: vi.fn().mockReturnThis(), lean: vi.fn().mockReturnThis(), exec: vi.fn(async () => rows)
+    };
+    mocks.find.mockReturnValue(query);
+    const after = (101).toString(16).padStart(24, '0');
+    const response = await fetch(`${baseUrl}/manage?status=UPCOMING&search=Hall%2B&after=${after}`);
+    expect(response.status).toBe(200);
+    expect(query.and).toHaveBeenCalledWith([{ $or: [{ status: 'UPCOMING' }, { status: { $exists: false } }] }]);
+    expect(query.or).toHaveBeenCalledWith(['name', 'location'].map((key) => ({ [key]: { $regex: 'Hall\\+', $options: 'i' } })));
+    expect(query.merge).toHaveBeenCalledWith({ _id: { $lt: expect.anything() } });
+    expect(query.sort).toHaveBeenCalledWith({ _id: -1 });
+    expect(query.limit).toHaveBeenCalledWith(51);
+    expect(await response.json()).toEqual({
+      data: rows.slice(0, 50).map((row) => ({ id: row._id.toHexString(), name: row.name, location: row.location,
+        startsAt: row.startsAt.toISOString(), status: 'UPCOMING', assignedDriverClerkUserIds: row.assignedDriverClerkUserIds })),
+      pagination: { nextCursor: rows[49]?._id.toHexString() }
+    });
+  });
+});
+
 describe('DELETE /:eventId/drivers/:clerkUserId', () => {
   it('removes only the selected driver with one status-conditional write, including legacy upcoming events', async () => {
     mocks.findOneAndUpdate.mockReturnValue({ lean: () => ({ exec: async () => eventRow() }) });
@@ -101,6 +160,61 @@ describe('DELETE /:eventId/drivers/:clerkUserId', () => {
   it('rejects malformed driver IDs before attempting the write', async () => {
     expect((await removeDriver('invalid')).status).toBe(400);
     expect(mocks.findOneAndUpdate).not.toHaveBeenCalled();
+  });
+});
+
+describe('event input validation', () => {
+  function sendEvent(path: string, method: 'POST' | 'PATCH', body: Record<string, string>) {
+    return fetch(baseUrl + path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  }
+
+  it('rejects a past start on create before writing to the repository', async () => {
+    const yesterday = new Date(Date.now() - 86_400_000).toISOString();
+    const response = await sendEvent('/', 'POST', { name: 'Dinner', location: 'Hall', startsAt: yesterday });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ error: { code: 'EVENT_START_IN_PAST' } });
+    expect(mocks.create).not.toHaveBeenCalled();
+  });
+
+  it('trims event fields before saving a new event', async () => {
+    const startsAt = new Date(Date.now() + 86_400_000);
+    mocks.create.mockResolvedValue({ ...eventRow('UPCOMING', []), startsAt });
+    const response = await sendEvent('/', 'POST', { name: '  Dinner  ', location: '  Hall\t ', startsAt: ` ${startsAt.toISOString()} ` });
+    expect(response.status).toBe(201);
+    expect(mocks.create).toHaveBeenCalledWith({ name: 'Dinner', location: 'Hall', status: 'UPCOMING', startsAt, assignedDriverClerkUserIds: [] });
+  });
+
+  it('trims an edit to an existing event with a historical start', async () => {
+    const startsAt = new Date('2024-02-29T12:00:00Z');
+    const existing = { ...eventRow('UPCOMING'), startsAt };
+    mocks.findById.mockReturnValue({ lean: () => ({ exec: async () => existing }) });
+    mocks.findOneAndUpdate.mockReturnValue({ lean: () => ({ exec: async () => existing }) });
+    const response = await sendEvent(`/${eventId}`, 'PATCH', { name: '  Dinner  ', location: '  Updated hall  ', status: 'UPCOMING', startsAt: ` ${startsAt.toISOString()} ` });
+    expect(response.status).toBe(200);
+    expect(mocks.findOneAndUpdate).toHaveBeenCalledWith(expect.anything(), { $set: { name: 'Dinner', location: 'Updated hall', status: 'UPCOMING', startsAt } }, { returnDocument: 'after', runValidators: true });
+  });
+
+  it('rejects moving an upcoming event to a different past start', async () => {
+    mocks.findById.mockReturnValue({ lean: () => ({ exec: async () => eventRow('UPCOMING') }) });
+    const response = await sendEvent(`/${eventId}`, 'PATCH', { name: 'Dinner', location: 'Hall', status: 'UPCOMING', startsAt: '2024-02-29T12:00:00Z' });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ error: { code: 'EVENT_START_IN_PAST' } });
+    expect(mocks.findOneAndUpdate).not.toHaveBeenCalled();
+  });
+
+  it.each(['ACTIVE', 'CLOSED'] as const)('rejects editing a %s event', async (status) => {
+    const existing = eventRow(status);
+    mocks.findById.mockReturnValue({ lean: () => ({ exec: async () => existing }) });
+    const response = await sendEvent(`/${eventId}`, 'PATCH', { name: 'Dinner', location: 'Updated hall', status, startsAt: existing.startsAt.toISOString() });
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ error: { code: 'EVENT_EDIT_LOCKED' } });
+    expect(mocks.findOneAndUpdate).not.toHaveBeenCalled();
+  });
+
+  it('rejects names and locations that contain only whitespace', async () => {
+    const response = await sendEvent('/', 'POST', { name: '  ', location: ' \t ', startsAt: new Date(Date.now() + 86_400_000).toISOString() });
+    expect(response.status).toBe(400);
+    expect(mocks.create).not.toHaveBeenCalled();
   });
 });
 

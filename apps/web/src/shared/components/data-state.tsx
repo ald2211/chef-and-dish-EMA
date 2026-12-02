@@ -20,8 +20,8 @@ export function LoadingState({ label, layout = 'list', count = 3, className = ''
   </div>;
 }
 
-export function EmptyState({ title, message, action }: { title: string; message?: string; action?: ReactNode }) {
-  return <div className="data-empty">
+export function EmptyState({ title, message, action, centered = false }: { title: string; message?: string; action?: ReactNode; centered?: boolean }) {
+  return <div className={centered ? 'data-empty data-empty-centered' : 'data-empty'}>
     <Inbox aria-hidden="true" size={20} />
     <div><p>{title}</p>{message && <p className="muted">{message}</p>}{action && <div className="data-state-action">{action}</div>}</div>
   </div>;

@@ -3,6 +3,7 @@ import { createRootRouteWithContext, Link, Outlet } from '@tanstack/react-router
 import type { QueryClient } from '@tanstack/react-query';
 import { ArrowLeft } from 'lucide-react';
 import { BrandMark } from '../app/brand.js';
+import { ThemeToggle } from '../shared/components/theme-toggle.js';
 
 export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()({
   component: Outlet,
@@ -21,7 +22,7 @@ function NotFoundPage() {
 
   return <main className="auth-screen not-found-screen" aria-labelledby="not-found-title">
     <div className="access-card not-found-card">
-      <div className="access-brand"><BrandMark /><span>Chef &amp; Dish</span></div>
+      <div className="access-brand"><BrandMark /><span>Chef &amp; Dish</span><ThemeToggle /></div>
       <p className="eyebrow">404</p>
       <h1 id="not-found-title" ref={heading} tabIndex={-1}>Page not found</h1>
       <p className="muted">Check the address or return to the workspace.</p>

@@ -417,6 +417,15 @@ export class MongooseInvoiceRepository implements InvoiceRepository {
     return rows.map(toInvoice);
   }
 
+  async listInvoiceActivity(invoiceIds: string[], limit: number) {
+    const filter = { invoiceId: { $in: invoiceIds.map((id) => new Types.ObjectId(id)) } };
+    const [payments, creditNotes] = await Promise.all([
+      InvoicePaymentModel.find(filter).sort({ _id: -1 }).limit(limit).lean<PaymentRow[]>().exec(),
+      InvoiceCreditNoteModel.find(filter).sort({ _id: -1 }).limit(limit).lean().exec()
+    ]);
+    return { payments: payments.map(toPayment), creditNotes: creditNotes.map(toCreditNote) };
+  }
+
   async getFinancialSummary(eventId?: string): Promise<InvoiceFinancialSummary> {
     const [summary] = await InvoiceModel.aggregate<{
       issuedCount: number;

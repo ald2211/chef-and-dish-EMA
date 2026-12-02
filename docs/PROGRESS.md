@@ -545,3 +545,88 @@ Immediate next slice: continue Phase 20 with isolated API persistence and browse
 - Refresh controls use labelled icon buttons with Radix tooltips and a busy state. Background refreshes keep current data visible. Compact sidebar controls also have hover and keyboard tooltips.
 - Web lint, typecheck, 12 unit tests, the production build, and 35 fixture-based Chromium checks passed at five viewport widths.
 - This is a web-only update. Deploy the frontend build with the updated dependency lockfile.
+
+## Light and dark appearance (2026-12-02)
+
+- Added an animated theme button to the admin and driver headers, sign-in, workspace access, and recovery screens. The app uses the device setting on first visit and saves an explicit choice in the browser.
+- Applied shared appearance tokens to workspace surfaces, status indicators, Clerk components, and Sonner. The switch respects reduced motion and updates the mobile browser theme color. No API or migration changes are required.
+- Web lint, typecheck, 12 unit tests, the production build, and 18 fixture-based Chromium checks passed at five viewport widths. Reviewed the 390px and 1440px dark-mode screenshots. Live Clerk dialogs still need visual verification.
+- Follow-up uses borderless 16px icons for theme and refresh, with 32px desktop controls and 44px touch targets. Workspace dialogs share an accessible close icon. Web lint, typecheck, unit tests, build, and targeted Chromium checks passed. Reviewed the controls and dialogs at 390px and 1440px.
+- The Missing items browser test now checks that the Close control renders as a borderless icon across all five widths and returns focus to the Missing items card when clicked.
+
+## Missing items history formatting (2026-12-02)
+
+- Missing items history shares the Event activity sentence layout, with quantity, item and actor emphasized. It retains roles, timestamps, correction and restoration notes, and linked invoice payment details. It displays generic units when the event activity has no unit for an item.
+- Web lint, typecheck, 12 unit tests, and two targeted Chromium tests passed. Reviewed the Missing items dialog at 390px and 1440px. No API or migration changes.
+
+## Missing item balances and billing activity (2026-12-02)
+
+- Each item shows its original shortage, total restored, and pending quantity in three badges, followed by restoration and linked invoice entries. Payment and waiver entries use the recorded actor and timestamp when available.
+- The existing missing-stock report adds invoice metadata and batches up to 100 recent payment records and 100 recent waiver records across linked invoices. Any amount outside the detailed entries remains visible in the invoice totals. No data migration is required.
+- Web and API lint and typecheck, seven targeted API tests, OpenAPI validation, and two Chromium tests passed. Reviewed the dialog at 390px and 1440px and checked badge alignment across five widths.
+- The overview card now shows Total missing, Restored, and Pending restore in an icon-led row. The dialog hides its scrollbar, supports keyboard scrolling, and dismisses on a backdrop click. Web lint, typecheck, 12 unit tests, and seven Chromium tests passed. Reviewed the card at 390px and 1440px.
+
+## Invoice balance shortcut (2026-12-02)
+
+- The overview balance card opens the invoice register with Pending payment selected. It carries over the selected event, or shows pending invoices across the workspace when no event is selected. The normal Customers & billing entry still opens with its default filters.
+- Web lint, typecheck, 12 unit tests, and four targeted Chromium tests passed. Reviewed the invoice register at 390px and 1440px. No API or migration changes.
+- The balance shortcut now opens the full invoice when one matches the filters. Multiple matches show an invoice picker. The open invoice refreshes by ID so it stays visible after settlement, and Back to invoices restores the prior filters. Chromium covers direct opening, choosing between invoices, and settling a balance while the invoice stays open.
+- For a selected event with no pending-payment matches, the shortcut checks all linked invoices. A single settled invoice or draft opens directly. Web lint, typecheck, 12 unit tests, and six targeted Chromium tests passed. No API or migration changes.
+
+## Overview event picker (2026-12-02)
+
+- Replaced the native event select with a searchable picker inspired by shadcn/ui. Results show event name, date, venue, and status. All events clears the filter, and the picker supports keyboard navigation and touch-sized targets.
+- Web lint, typecheck, 12 unit tests, and 14 targeted Chromium tests passed. Checked five viewport widths and reviewed the open picker at 390px and 1440px. Existing filters and API contracts are unchanged. No migration is required.
+- Simplified the picker to event names and search within a 280px-wide control, with 44px touch targets. Web lint, typecheck, and four Chromium tests passed. Reviewed the compact picker at 390px and 1440px.
+- Narrowed the picker to 248px, rounded the field and dropdown corners, and retained 44px touch targets. The picker browser test passed across five viewport widths.
+
+## Events list redesign (2026-12-02)
+
+- Split search and status into separate controls. Event cards open from anywhere on the card and provide labelled icon actions with tooltips. Inline driver assignment remains available through its icon, and deletion still requires confirmation.
+- The list requests up to 50 events per server page, with Previous and Next controls using the existing cursor. Search and status changes reset pagination. The Upcoming filter includes legacy events without a stored status. No migration is required.
+- Web and API lint and typecheck, 30 targeted unit and API tests, OpenAPI validation, and 20 Chromium checks passed. Reviewed the Events list at 390px and 1440px and checked overflow at five viewport widths.
+- Moved search to the left and grouped the icon-only status filter and Add event on the right. Kept the 300ms search debounce and request cancellation, cached identical pages for 15 seconds, and disabled pagination during requests or an unapplied search. Web lint, typecheck, 12 unit tests, and six browser checks passed.
+- The status filter now opens a 176px shadcn-style dropdown independent of the icon button width. It marks the selected status and supports arrow keys and Escape. Web lint, typecheck, 12 unit tests, and six Chromium checks passed across five viewport widths.
+- Centered the Events empty message and Clear filters action in the results panel. Added skeleton cards matching the event list and respecting reduced motion. Web lint, typecheck, 12 unit tests, and six Chromium checks passed across five widths.
+- Added a reset icon to the labelled Clear filters button in the Events empty state.
+- Add and Edit Event now use inline Zod errors for the name, local start date and time, and location. Invalid submits focus the first error. A failed save leaves the entered values available for retry. Past dates remain valid, new events start as Upcoming, and edits preserve the event status. Web lint, typecheck, 12 unit tests, and 12 targeted Chromium checks passed. No API or migration changes.
+- Checked valid and invalid leap dates and preserved stored start-time precision when an edit leaves the date untouched. Added pending spinners and arrow-and-number pagination. The event list sorts by newest event ID, and a successful creation returns to page 1 with filters cleared. The `AdminEvents` request uses `eventPageSize = 50`. No migration is required.
+- Web and API lint and typecheck, 12 web unit tests, 18 Events API tests, and 17 targeted Chromium checks passed.
+- New events now reject any start time earlier than the current time in both Add Event and the API. Historical records can still be edited. Create and edit requests trim the name, location, and timestamp at the API boundary. No migration is required.
+- Web and API lint and typecheck, 12 web unit tests, 22 Events API tests, six targeted Chromium checks, and OpenAPI validation passed.
+- Returned Events pagination to the bottom-right and added direct First and Last page controls. The admin endpoint supports numbered pages and returns a page count for the active filters. Existing cursor requests remain supported. No migration is required.
+- Web and API lint and typecheck, 12 web unit tests, 23 Events API tests, 18 targeted Chromium checks, and OpenAPI validation passed.
+- Confirmed the local API advertises numbered pagination and added a regression check for the dashboard’s initial `limit=2&page=1` request. The targeted API check and Events browser check passed.
+
+## Event details (2026-12-02)
+
+- Added a top-left breadcrumb with the current event highlighted, a responsive summary with touch-sized actions, and horizontally scrollable section navigation on small screens. Activation uses a play icon and a tooltip, with the assigned-driver requirement shown beside the action.
+- The Edit dialog stays on the details page and updates the header after saving. Upcoming events can retain their existing historical start, but a reschedule requires a future start. Active and Closed event details are locked in the UI and API. Updated OpenAPI. No migration is required.
+- Web and API lint and typecheck, 12 web unit tests, 27 Events API tests, OpenAPI validation, and 15 targeted Chromium checks passed. Checked five viewport widths and reviewed the page at 390px and 1440px.
+- Add and Edit use a DD/MM/YYYY date field with a native calendar button and separate time input. Event dates in the admin list and detail header use the same format. The existing validation and ISO timestamp request contract still apply.
+- Boxed the details Edit icon, adapted shadcn's line tabs with section icons and keyboard navigation, and centered the empty states. Web lint, typecheck, 12 unit tests, and 19 Chromium checks passed. No migration is required.
+
+## Event details on phones (2026-12-03)
+
+- Event Details opens at the top of the page. On phones, the summary sits closer to the breadcrumb, with Edit beside the title and the event status action below the date, venue, and driver details.
+- Hid the tab scrollbar and the scrollbar on mobile event-detail tables while keeping horizontal scrolling available. No migration is required.
+- Web lint, typecheck, 12 unit tests, and nine targeted Chromium tests passed. Checked five widths and visually reviewed the event summary at 390px and 1440px.
+
+## Event overview and section refinements (2026-12-03)
+
+- Added smooth tab scrolling with reduced-motion support. Overview counters reflow for narrow screens, and Closeout explains what to do next and shows when stock was reviewed.
+- Redesigned stock allocation and driver assignment. Allocation history uses the existing event audit cursor to show recorded allocation and release times. Driver activity uses compact, keyboard-operable disclosures styled after shadcn's accordion.
+- Allocation sharing and event invoice actions use accessible icon buttons with tooltips. Event invoice cards omit the invoice line count and repeated event name. No API or database migration is required.
+- Web lint, typecheck, 12 unit tests, and 14 targeted Chromium tests passed. Checked the event tabs across five widths and reviewed the overview and stock allocation at 390px and 1440px.
+
+## Mobile event stock summary (2026-12-03)
+
+- Below 768px, event stock uses an expandable item list with loaded and returned counts and a visible missing-item indicator. Each item expands to show the awaiting-close, reported missing, confirmed missing, and still-to-return counts. The wide layout retains the summary table.
+- Used matching loading states and added a retry action for stock lookup errors. The summary uses existing event and inventory data. No API or database migration is required.
+- Web lint, typecheck, 12 unit tests, and eight targeted Chromium checks passed. Checked a long item name and all six counts across five widths, and reviewed screenshots at 390px and 1440px.
+
+## Allocation history wording (2026-12-03)
+
+- Allocation and release entries read as sentences with quantity, unit, item, actor when available, and a date and time. The dashboard and allocation history share the same unit formatting.
+- Allocated Items labels the reservation quantity as **remaining to load**, or **unused** for read-only allocations. The count comes from the existing reservation data. No API or database migration is required.
+- Web lint, typecheck, 12 unit tests, and three Chromium checks passed. Reviewed allocation history at 390px and 1440px.

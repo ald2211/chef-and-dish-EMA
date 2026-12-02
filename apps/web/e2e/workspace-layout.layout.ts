@@ -10,6 +10,7 @@ const upcomingEvent = { ...event, id: '64b000000000000000000006', name: 'Garden 
 const item = { id: itemId, name: 'White dinner plate', sku: 'PLATE-001', unit: 'piece' };
 const secondItem = { id: secondItemId, name: 'Glass water jug', sku: 'JUG-001', unit: 'piece' };
 const pagination = { nextCursor: null };
+const eventPagination = { ...pagination, page: 1, totalPages: 1 };
 const overview = {
   generatedAt: '2026-11-26T12:00:00Z',
   events: { count: 2 },
@@ -23,6 +24,7 @@ function stockBalance(id: string) {
 
 async function mockWorkspace(page: Page, role: 'ADMIN' | 'DRIVER', options: { empty?: boolean; missingStock?: number; reconciled?: boolean } = {}) {
   const trips: Array<Record<string, unknown>> = [];
+  const allocationChanges: Array<Record<string, unknown>> = [];
   const balance = { ...stockBalance(itemId), missing: options.missingStock ?? 0 };
   let remaining = role === 'DRIVER' ? 50 : 0;
   let loadedQuantity = 0;
@@ -33,7 +35,7 @@ async function mockWorkspace(page: Page, role: 'ADMIN' | 'DRIVER', options: { em
     if (path === '/api/v1/me') return route.fulfill({ json: { data: { clerkUserId: 'layout-user', role } } });
     if (path === '/api/v1/reports/overview') return route.fulfill({ json: { data: overview } });
     if (path === '/api/v1/events') return route.fulfill({ json: { data: options.empty ? [] : role === 'ADMIN' ? [upcomingEvent, event] : [event] } });
-    if (path === '/api/v1/events/manage') return route.fulfill({ json: { data: [event], pagination } });
+    if (path === '/api/v1/events/manage') return route.fulfill({ json: { data: [event], pagination: eventPagination } });
     if (path === '/api/v1/drivers') return route.fulfill({ json: { data: [] } });
     if (path === '/api/v1/inventory/items') return route.fulfill({ json: { data: [item, secondItem], pagination } });
     if (path === '/api/v1/inventory/items/stock-summary') return route.fulfill({ json: {
@@ -61,7 +63,7 @@ async function mockWorkspace(page: Page, role: 'ADMIN' | 'DRIVER', options: { em
             }],
             pagination: { nextCursor: empty || hasNextTrip ? null : '64b000000000000000000007' }
           },
-          movements: { data: [], pagination },
+          movements: { data: empty ? [] : allocationChanges, pagination },
           reconciliation: options.reconciled ? { id: 'reconciliation', createdAt: event.startsAt, lines: [
             { itemId, itemName: item.name, locationId, quantity: 2, damagedQuantity: 0, missingQuantity: 2 }
           ] } : null
@@ -82,7 +84,11 @@ async function mockWorkspace(page: Page, role: 'ADMIN' | 'DRIVER', options: { em
       if (route.request().method() === 'POST') {
         const body: unknown = route.request().postDataJSON();
         if (typeof body === 'object' && body !== null && 'quantity' in body && typeof body.quantity === 'number') {
-          remaining += 'action' in body && body.action === 'RELEASE' ? -body.quantity : body.quantity;
+          const release = 'action' in body && body.action === 'RELEASE';
+          remaining += release ? -body.quantity : body.quantity;
+          allocationChanges.unshift({ id: `allocation-${allocationChanges.length}`, operation: release ? 'RELEASE' : 'RESERVE',
+            itemId, locationId, quantityDelta: release ? body.quantity : -body.quantity, reason: 'Event stock update',
+            actorDisplayName: 'Dev Rao', createdAt: '2026-11-26T13:00:00Z' });
         }
         return route.fulfill({ status: 201, json: { data: { id: 'layout-allocation' } } });
       }
@@ -120,6 +126,56 @@ async function mockWorkspace(page: Page, role: 'ADMIN' | 'DRIVER', options: { em
 
 async function assertNoPageOverflow(page: Page) {
   await expect.poll(() => page.locator('html').evaluate((root) => root.scrollWidth - root.clientWidth)).toBe(0);
+}
+
+async function selectOverviewEvent(page: Page, name: string) {
+  await page.getByRole('button', { name: /^Choose event/ }).click();
+  await page.getByRole('option').filter({ has: page.getByText(name, { exact: true }) }).click();
+}
+
+for (const width of widths) {
+  test(`dark mode follows the device and remembers the toggle at ${width}px`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width, height: 880 });
+    await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'no-preference' });
+    await mockWorkspace(page, 'ADMIN');
+    await page.goto('/');
+
+    const root = page.locator('html');
+    const toggle = page.getByRole('button', { name: 'Dark mode' });
+    const surface = page.locator('.metric-card').first();
+    await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    await expect(toggle).toHaveCSS('min-height', width < 1024 ? '44px' : '32px');
+    await expect(toggle).toHaveCSS('border-top-width', '0px');
+    await expect(toggle).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    await expect(root).toHaveCSS('color-scheme', 'dark');
+    await expect(surface).toHaveCSS('background-color', 'rgb(34, 28, 24)');
+    await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#171310');
+    await expect(toggle.locator('.theme-moon')).toHaveCSS('opacity', '1');
+    await expect(toggle.locator('.theme-moon')).toHaveCSS('transition-duration', '0.18s, 0.22s');
+    await assertNoPageOverflow(page);
+    if (width === 390 || width === 1440) await page.screenshot({ path: testInfo.outputPath('dark-mode.png'), fullPage: true });
+
+    await page.emulateMedia({ colorScheme: 'light' });
+    await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+
+    await toggle.focus();
+    await expect(page.getByRole('tooltip')).toHaveText('Switch to light mode');
+    await toggle.press('Enter');
+    await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    await expect(surface).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+    await expect(toggle.locator('.theme-sun')).toHaveCSS('opacity', '1');
+    await page.reload();
+    await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    await expect(root).toHaveCSS('color-scheme', 'light');
+
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await expect(toggle.locator('.theme-sun')).toHaveCSS('transition-duration', '0s');
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    await assertNoPageOverflow(page);
+  });
 }
 
 test('branded mobile workspace supports quick navigation and serves home-screen assets', async ({ page }, testInfo) => {
@@ -191,6 +247,306 @@ for (const width of widths) {
     await expect(page.getByRole('heading', { name: 'Operations overview' })).toBeVisible();
   });
 }
+
+test('events list opens cards, separates search and status, and jumps to the first and last pages', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mockWorkspace(page, 'ADMIN');
+  const requests: URLSearchParams[] = [];
+  let finishLastPage = () => {};
+  const lastPageReady = new Promise<void>((resolve) => { finishLastPage = resolve; });
+  await page.route('**/api/v1/events/manage?*', async (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    requests.push(params);
+    const limit = Number(params.get('limit'));
+    const requestedPage = Number(params.get('page'));
+    expect(limit).toBeGreaterThan(0);
+    expect(requestedPage).toBeGreaterThan(0);
+    const allEvents = [{ ...event, status: 'UPCOMING' }, ...Array.from({ length: limit * 2 - 1 }, (_, index) => ({
+      ...event, id: (index + 32).toString(16).padStart(24, '0'), name: `Catering event ${index + 2}`
+    })), upcomingEvent];
+    const search = params.get('search')?.toLowerCase() ?? '';
+    const status = params.get('status');
+    if (requestedPage === 3) await lastPageReady;
+    const matching = allEvents.filter((entry) => (!status || entry.status === status) && `${entry.name} ${entry.location}`.toLowerCase().includes(search));
+    const totalPages = Math.max(1, Math.ceil(matching.length / limit));
+    const pageNumber = Math.min(requestedPage, totalPages);
+    const start = (pageNumber - 1) * limit;
+    return route.fulfill({ json: { data: matching.slice(start, start + limit), pagination: { page: pageNumber, totalPages } } });
+  });
+  await page.goto('/');
+  await page.getByRole('navigation', { name: 'Quick navigation' }).getByRole('button', { name: 'Events', exact: true }).click();
+  const results = page.getByRole('region', { name: 'Event results' });
+  const pages = page.getByRole('navigation', { name: 'Events pagination' });
+  const cards = results.getByRole('article');
+  const card = cards.filter({ has: page.getByRole('heading', { name: event.name, exact: true }) });
+  await expect.poll(() => requests.length).toBeGreaterThan(0);
+  const pageSize = Number(requests[0]?.get('limit'));
+  await expect(cards).toHaveCount(pageSize);
+  const previous = pages.getByRole('button', { name: 'Previous page' });
+  const next = pages.getByRole('button', { name: 'Next page' });
+  const first = pages.getByRole('button', { name: 'First page' });
+  const last = pages.getByRole('button', { name: 'Last page' });
+  const currentPage = pages.locator('[aria-current="page"]');
+  await expect(previous).toBeDisabled();
+  await expect(first).toBeDisabled();
+  await expect(last).toBeEnabled();
+  await expect(previous).toHaveText('');
+  await expect(next).toHaveText('');
+  await expect(currentPage).toHaveText('1');
+  const searchBox = page.getByRole('searchbox', { name: 'Search events' });
+  const filter = page.getByRole('button', { name: 'Filter by status' });
+  const statusMenu = page.getByRole('menu', { name: 'Event status' });
+  const add = page.getByRole('button', { name: 'Add event' });
+  await expect(filter).toHaveText('');
+
+  for (const width of widths) {
+    await page.setViewportSize({ width, height: 844 });
+    await assertNoPageOverflow(page);
+    const [resultsBounds, pageBounds] = await Promise.all([results.boundingBox(), pages.boundingBox()]);
+    if (!resultsBounds || !pageBounds) throw new Error('Pagination is missing.');
+    expect(Math.abs(resultsBounds.x + resultsBounds.width - (pageBounds.x + pageBounds.width))).toBeLessThan(2);
+    const [searchBounds, filterBounds, addBounds] = await Promise.all([searchBox.boundingBox(), filter.boundingBox(), add.boundingBox()]);
+    if (!searchBounds || !filterBounds || !addBounds) throw new Error('Events toolbar controls are missing.');
+    expect(searchBounds.x + searchBounds.width).toBeLessThan(filterBounds.x);
+    expect(filterBounds.x + filterBounds.width).toBeLessThan(addBounds.x);
+    expect(Math.abs(filterBounds.y + filterBounds.height / 2 - (addBounds.y + addBounds.height / 2))).toBeLessThan(2);
+    await filter.click();
+    await expect(statusMenu).toHaveCSS('width', '176px');
+    await expect(statusMenu.getByRole('menuitemradio')).toHaveText(['Any status', 'Upcoming', 'Active', 'Closed']);
+    await expect(statusMenu).toBeInViewport({ ratio: 1 });
+    if (width === 390 || width === 1440) await page.screenshot({ path: testInfo.outputPath(`events-list-${width}.png`) });
+    await page.getByRole('heading', { name: 'Events', exact: true }).click();
+    await expect(statusMenu).toHaveCount(0);
+  }
+  await filter.hover();
+  await expect(page.getByRole('tooltip')).toHaveText('Filter by status');
+  await page.mouse.move(500, 120, { steps: 10 });
+  await expect(page.getByRole('tooltip')).toHaveCount(0);
+  await expect(add).toHaveText('');
+  await add.hover();
+  await expect(page.getByRole('tooltip')).toHaveText('Add event');
+  const edit = card.getByRole('button', { name: `Edit ${event.name}` });
+  await expect(edit).toHaveText('');
+  await edit.focus();
+  await expect(page.getByRole('tooltip')).toHaveText('Edit event');
+  await edit.press('Enter');
+  await expect(page.getByRole('dialog', { name: 'Edit event' })).toBeVisible();
+  await page.getByRole('dialog', { name: 'Edit event' }).getByRole('button', { name: 'Cancel' }).click();
+  const remove = card.getByRole('button', { name: `Delete ${event.name}` });
+  await expect(remove).toHaveText('');
+  await remove.click();
+  await expect(page.getByRole('dialog', { name: 'Delete event?' })).toContainText(event.name);
+  await page.getByRole('dialog', { name: 'Delete event?' }).getByRole('button', { name: 'Cancel' }).click();
+
+  const venue = await card.getByText(event.location, { exact: true }).boundingBox();
+  if (!venue) throw new Error('Event location is missing from the card.');
+  await page.mouse.click(venue.x + 10, venue.y + venue.height / 2);
+  await expect(page.getByRole('heading', { name: event.name, exact: true })).toBeFocused();
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
+  await page.getByRole('button', { name: 'All events' }).click();
+  await expect(card.getByRole('button', { name: event.name, exact: true })).toBeFocused();
+
+  const lastRequest = page.waitForRequest((request) => new URL(request.url()).searchParams.get('page') === '3');
+  await last.click();
+  try {
+    await lastRequest;
+    expect(requests.some((request) => request.get('page') === '2')).toBe(false);
+    const loading = results.getByRole('status').filter({ hasText: 'Loading events' });
+    await expect(loading.locator('.event-card-skeleton')).toHaveCount(3);
+    await expect(loading.locator('.event-skeleton-name').first()).toHaveCSS('animation-name', 'none');
+    await expect(results.getByText('No events found')).toHaveCount(0);
+    await expect(previous).toBeDisabled();
+    await expect(next).toBeDisabled();
+    await expect(first).toBeDisabled();
+  } finally { finishLastPage(); }
+  await expect(cards).toHaveCount(1);
+  await expect(cards.getByRole('heading', { name: upcomingEvent.name })).toBeVisible();
+  await expect(currentPage).toHaveText('3');
+  await expect(next).toBeDisabled();
+  await expect(last).toBeDisabled();
+  await previous.click();
+  await expect(currentPage).toHaveText('2');
+  await expect(cards).toHaveCount(pageSize);
+  await first.click();
+  await expect(currentPage).toHaveText('1');
+  await pages.getByRole('button', { name: 'Page 2', exact: true }).click();
+  await expect(cards).toHaveCount(pageSize);
+  await next.click();
+  await expect(cards).toHaveCount(1);
+  expect(requests.filter((request) => request.get('page') === '3')).toHaveLength(1);
+
+  await searchBox.pressSequentially('Garden', { delay: 25 });
+  await expect(currentPage).toHaveText('1');
+  await expect(cards).toHaveCount(1);
+  expect(requests.flatMap((request) => request.get('search') ?? [])).toEqual(['Garden']);
+  await filter.press('ArrowDown');
+  const anyStatus = statusMenu.getByRole('menuitemradio', { name: 'Any status' });
+  const activeStatus = statusMenu.getByRole('menuitemradio', { name: 'Active' });
+  await expect(anyStatus).toBeFocused();
+  await anyStatus.press('ArrowDown');
+  await statusMenu.getByRole('menuitemradio', { name: 'Upcoming' }).press('ArrowDown');
+  await expect(activeStatus).toBeFocused();
+  await activeStatus.press('Enter');
+  await expect(filter).toBeFocused();
+  await expect(results.getByText('No events found')).toBeVisible();
+  await filter.click();
+  await expect(activeStatus).toHaveAttribute('aria-checked', 'true');
+  await activeStatus.press('Escape');
+  await expect(filter).toBeFocused();
+  const empty = results.getByRole('status').filter({ hasText: 'No events found' });
+  const clear = results.getByRole('button', { name: 'Clear filters' });
+  await expect(empty.getByText('Try another name, location, or status.')).toBeVisible();
+  for (const width of widths) {
+    await page.setViewportSize({ width, height: 844 });
+    await assertNoPageOverflow(page);
+    const [resultsBounds, messageBounds, actionBounds] = await Promise.all([results.boundingBox(), empty.boundingBox(), clear.boundingBox()]);
+    if (!resultsBounds || !messageBounds || !actionBounds) throw new Error('Events empty state is missing.');
+    const center = resultsBounds.x + resultsBounds.width / 2;
+    expect(Math.abs(messageBounds.x + messageBounds.width / 2 - center)).toBeLessThan(2);
+    expect(Math.abs(actionBounds.x + actionBounds.width / 2 - center)).toBeLessThan(2);
+    expect(actionBounds.y).toBeGreaterThan(messageBounds.y + messageBounds.height);
+    if (width === 390 || width === 1440) await page.screenshot({ path: testInfo.outputPath(`events-empty-${width}.png`) });
+  }
+  await clear.click();
+  await expect(searchBox).toBeFocused();
+  await expect(cards).toHaveCount(pageSize);
+});
+
+test('add and edit event validate each field and preserve values after a failed save', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mockWorkspace(page, 'ADMIN');
+  const { pastStart, futureStart, futureDate, futureTime, startIso } = await page.evaluate(() => {
+    function localTime(date: Date) {
+      return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+    }
+    const dateField = (value: string) => value.slice(0, 10).split('-').reverse().join('/');
+    const pastStart = dateField(localTime(new Date(Date.now() - 86_400_000)));
+    const futureStart = localTime(new Date(Date.now() + 86_400_000));
+    return { pastStart, futureStart: dateField(futureStart), futureDate: futureStart.slice(0, 10),
+      futureTime: futureStart.slice(11), startIso: new Date(futureStart).toISOString() };
+  });
+  const created = { ...upcomingEvent, name: 'Archive dinner', startsAt: startIso, location: 'City hall' };
+  const existing = { ...event, status: 'UPCOMING', startsAt: '2024-02-29T12:00:17.456Z' };
+  let createRequests = 0;
+  let editRequests = 0;
+  let rejectSave = () => {};
+  const firstSave = new Promise<void>((resolve) => { rejectSave = resolve; });
+  await page.route('**/api/v1/events/manage?*', (route) => {
+    const status = new URL(route.request().url()).searchParams.get('status');
+    const events = createRequests >= 2 ? [created, existing] : [existing];
+    return route.fulfill({ json: { data: status ? events.filter((entry) => entry.status === status) : events, pagination: eventPagination } });
+  });
+  await page.route(/\/api\/v1\/events$/, async (route) => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    createRequests += 1;
+    expect(route.request().postDataJSON()).toEqual({ name: created.name, startsAt: startIso, location: created.location, status: 'UPCOMING' });
+    if (createRequests === 1) {
+      await firstSave;
+      return route.fulfill({ status: 503, json: { error: { code: 'TEMPORARY_FAILURE', message: 'Event could not be saved. Try again.', requestId: 'layout-request' } } });
+    }
+    return route.fulfill({ status: 201, json: { data: created } });
+  });
+  await page.route(`**/api/v1/events/${event.id}`, async (route) => {
+    expect(route.request().method()).toBe('PATCH');
+    editRequests += 1;
+    expect(route.request().postDataJSON()).toEqual({ name: existing.name, startsAt: existing.startsAt, location: 'Updated hall', status: 'UPCOMING' });
+    return route.fulfill({ json: { data: { ...existing, location: 'Updated hall' } } });
+  });
+
+  await page.goto('/');
+  await page.getByRole('navigation', { name: 'Quick navigation' }).getByRole('button', { name: 'Events', exact: true }).click();
+  const filter = page.getByRole('button', { name: 'Filter by status' });
+  await filter.click();
+  await page.getByRole('menuitemradio', { name: 'Active' }).click();
+  await page.getByRole('button', { name: 'Add event' }).click();
+  const add = page.getByRole('dialog', { name: 'Add event' });
+  const name = add.getByLabel('Event name');
+  const start = add.getByLabel('Start date', { exact: true });
+  const time = add.getByLabel('Start time', { exact: true });
+  const location = add.getByLabel('Location');
+  await name.fill('   ');
+  await add.getByRole('button', { name: 'Save event' }).click();
+  await expect(name).toBeFocused();
+  await expect(name).toHaveAccessibleDescription('Enter an event name.');
+  await expect(start).toHaveAccessibleDescription('Enter a valid start date and time.');
+  await expect(location).toHaveAccessibleDescription('Enter a venue or address.');
+  expect(createRequests).toBe(0);
+  for (const width of widths) {
+    await page.setViewportSize({ width, height: 844 });
+    await assertNoPageOverflow(page);
+    if (width === 390 || width === 1440) await add.screenshot({ path: testInfo.outputPath(`event-validation-${width}.png`) });
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+
+  await name.fill('  Archive dinner  ');
+  await location.fill('  City hall  ');
+  await expect(name).not.toHaveAttribute('aria-invalid', 'true');
+  await add.getByRole('button', { name: 'Save event' }).click();
+  await expect(start).toBeFocused();
+  await expect(location).toHaveValue('  City hall  ');
+  await start.fill(futureStart);
+  await add.getByRole('button', { name: 'Save event' }).click();
+  await expect(time).toBeFocused();
+  await time.fill(futureTime);
+  await start.fill('29/02/2025');
+  await add.getByRole('button', { name: 'Save event' }).click();
+  await expect(start).toHaveAccessibleDescription('Enter a valid start date and time.');
+  expect(createRequests).toBe(0);
+  await start.fill(pastStart);
+  await add.getByRole('button', { name: 'Save event' }).click();
+  await expect(start).toHaveAccessibleDescription('Choose a start date and time in the future.');
+  expect(createRequests).toBe(0);
+  await add.locator('input[type="date"]').evaluate((input, date) => {
+    Object.defineProperty(input, 'showPicker', { value: () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, date);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    } });
+  }, futureDate);
+  await add.getByRole('button', { name: 'Open calendar' }).click();
+  await expect(start).toHaveValue(futureStart);
+  await add.getByRole('button', { name: 'Save event' }).click();
+  try {
+    const saving = add.getByRole('button', { name: 'Saving…' });
+    await expect(saving).toBeDisabled();
+    await expect(saving.locator('[data-slot="spinner"]')).toBeVisible();
+    await expect(add.getByRole('button', { name: 'Close', exact: true })).toBeDisabled();
+  } finally { rejectSave(); }
+  await expect(add.getByRole('alert')).toHaveText('Event could not be saved. Try again.');
+  await expect(name).toHaveValue('  Archive dinner  ');
+  await expect(start).toHaveValue(futureStart);
+  await expect(time).toHaveValue(futureTime);
+  await expect(location).toHaveValue('  City hall  ');
+  await add.getByRole('button', { name: 'Save event' }).click();
+  await expect(add).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'Event results' }).getByRole('article').first().getByRole('heading')).toHaveText(created.name);
+  expect(createRequests).toBe(2);
+
+  await page.getByRole('button', { name: event.name, exact: true }).click();
+  await page.getByRole('button', { name: 'Edit event', exact: true }).click();
+  const edit = page.getByRole('dialog', { name: 'Edit event' });
+  const editStart = edit.getByLabel('Start date', { exact: true });
+  const originalStart = await editStart.inputValue();
+  expect(originalStart).toBe('29/02/2024');
+  const editLocation = edit.getByLabel('Location');
+  await editLocation.fill('   ');
+  await edit.getByRole('button', { name: 'Save event' }).click();
+  await expect(editLocation).toBeFocused();
+  await expect(editLocation).toHaveAccessibleDescription('Enter a venue or address.');
+  await expect(edit.getByLabel('Event name')).toHaveValue(event.name);
+  expect(editRequests).toBe(0);
+  await editLocation.fill('  Updated hall  ');
+  await editStart.fill(pastStart);
+  await edit.getByRole('button', { name: 'Save event' }).click();
+  await expect(editStart).toHaveAccessibleDescription('Choose a start date and time in the future.');
+  expect(editRequests).toBe(0);
+  await editStart.fill(originalStart);
+  await edit.getByRole('button', { name: 'Save event' }).click();
+  await expect(edit).toHaveCount(0);
+  await expect(page.locator('.event-detail-meta').getByText('Updated hall')).toBeVisible();
+  await expect(page.locator('.event-detail-meta time')).toContainText(originalStart);
+  expect(editRequests).toBe(1);
+});
 
 test('admin adds an item with a generated SKU and a custom unit', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
@@ -568,6 +924,14 @@ test('admin confirms a balance waiver and sees waiver history in Billing and Eve
   await expect(review).toBeFocused();
   expect(attempts).toBe(0);
   await review.click();
+  const close = confirmation.getByRole('button', { name: 'Close', exact: true });
+  await expect(close).toHaveText('');
+  await expect(close).toHaveCSS('border-top-width', '0px');
+  await close.click();
+  await expect(confirmation).toHaveCount(0);
+  await expect(review).toBeFocused();
+  expect(attempts).toBe(0);
+  await review.click();
   for (const width of widths) {
     await page.setViewportSize({ width, height: 844 });
     await assertNoPageOverflow(page);
@@ -583,8 +947,13 @@ test('admin confirms a balance waiver and sees waiver history in Billing and Eve
 
   await page.getByRole('navigation', { name: 'Workspace navigation' }).getByRole('button', { name: 'Events', exact: true }).click();
   await page.locator('article').filter({ has: page.getByRole('heading', { name: event.name }) })
-    .getByRole('button', { name: 'Open event' }).click();
-  await page.getByRole('button', { name: 'Invoices', exact: true }).click();
+    .getByRole('button', { name: event.name, exact: true }).click();
+  await page.getByRole('tab', { name: 'Invoices', exact: true }).click();
+  const eventInvoice = page.locator('.event-invoice-card').first();
+  for (const label of ['Print', 'Save to PDF', 'Share on WhatsApp']) {
+    await expect(eventInvoice.getByRole('button', { name: label, exact: true })).toHaveText('');
+  }
+  await expect(eventInvoice.getByText(/\d+ lines? ·/)).toHaveCount(0);
   await expect(page.getByText('Waived ₹400.00', { exact: true })).toBeVisible();
   await expect(page.getByText(/₹350.00 waived · Approved final waiver/)).toBeVisible();
 });
@@ -598,7 +967,7 @@ for (const width of widths) {
     const assigned = { ...upcomingEvent, assignedDriverClerkUserIds: [driver.clerkUserId, otherDriver.clerkUserId] };
     let removalRequests = 0;
     await page.route('**/api/v1/drivers', (route) => route.fulfill({ json: { data: [driver, otherDriver] } }));
-    await page.route('**/api/v1/events/manage?*', (route) => route.fulfill({ json: { data: [assigned, event], pagination } }));
+    await page.route('**/api/v1/events/manage?*', (route) => route.fulfill({ json: { data: [assigned, event], pagination: eventPagination } }));
     await page.route(`**/api/v1/events/${assigned.id}/drivers/${driver.clerkUserId}`, async (route) => {
       expect(route.request().method()).toBe('DELETE');
       removalRequests += 1;
@@ -609,8 +978,8 @@ for (const width of widths) {
     if (width < 1024) await page.getByRole('button', { name: 'Open navigation' }).click();
     await page.getByRole('navigation', { name: 'Workspace navigation' }).getByRole('button', { name: 'Events', exact: true }).click();
     const card = (name: string) => page.locator('article').filter({ has: page.getByRole('heading', { name, exact: true }) });
-    const driversTab = page.getByRole('navigation', { name: 'Event details sections' }).getByRole('button', { name: 'Drivers', exact: true });
-    await card(assigned.name).getByRole('button', { name: 'Open event' }).click();
+    const driversTab = page.getByRole('tablist', { name: 'Event details sections' }).getByRole('tab', { name: 'Drivers', exact: true });
+    await card(assigned.name).getByRole('button', { name: assigned.name, exact: true }).click();
     await driversTab.click();
 
     const remove = page.getByRole('button', { name: 'Remove Dev Rao', exact: true });
@@ -630,8 +999,9 @@ for (const width of widths) {
 
     await page.getByRole('button', { name: 'All events' }).click();
     await expect(card(assigned.name).getByText('Drivers: Noor Shah', { exact: true })).toBeVisible();
+    await card(assigned.name).getByRole('button', { name: `Assign driver for ${assigned.name}` }).click();
     await expect(card(assigned.name).getByRole('option', { name: 'Dev Rao', exact: true })).toHaveCount(1);
-    await card(event.name).getByRole('button', { name: 'Open event' }).click();
+    await card(event.name).getByRole('button', { name: event.name, exact: true }).click();
     await driversTab.click();
     await expect(page.getByText('Assigned', { exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: /^Remove / })).toHaveCount(0);
@@ -639,13 +1009,14 @@ for (const width of widths) {
 }
 
 for (const width of widths) {
-  test(`admin can activate an event after assigning its first driver at ${width}px`, async ({ page }) => {
+  test(`admin can activate an event after assigning its first driver at ${width}px`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width, height: 880 });
     await mockWorkspace(page, 'ADMIN');
     const driver = { clerkUserId: 'user_driver', displayName: 'Dev Rao', emailAddress: null };
     const scheduledEvent: typeof upcomingEvent = { ...upcomingEvent, assignedDriverClerkUserIds: [] };
     await page.route('**/api/v1/drivers', (route) => route.fulfill({ json: { data: [driver] } }));
-    await page.route('**/api/v1/events/manage?*', (route) => route.fulfill({ json: { data: [scheduledEvent], pagination } }));
+    await page.route('**/api/v1/events/manage?*', (route) => route.fulfill({ json: { data: [scheduledEvent], pagination: eventPagination } }));
+    await page.route(`**/api/v1/inventory/events/${scheduledEvent.id}/outstanding`, (route) => route.fulfill({ json: { data: [] } }));
     await page.route(`**/api/v1/events/${scheduledEvent.id}/drivers`, async (route) => {
       expect(route.request().method()).toBe('POST');
       expect(route.request().postDataJSON()).toEqual({ clerkUserId: driver.clerkUserId });
@@ -667,14 +1038,46 @@ for (const width of widths) {
     await page.goto('/');
     if (width < 1024) await page.getByRole('button', { name: 'Open navigation' }).click();
     await page.getByRole('navigation', { name: 'Workspace navigation' }).getByRole('button', { name: 'Events', exact: true }).click();
-    await page.getByRole('button', { name: 'Open event' }).click();
+    await page.getByRole('button', { name: scheduledEvent.name, exact: true }).click();
+    const breadcrumb = page.getByRole('navigation', { name: 'Breadcrumb' });
+    await expect(breadcrumb.locator('[aria-current="page"]')).toHaveText(scheduledEvent.name);
+    const sections = page.getByRole('tablist', { name: 'Event details sections' });
+    const overview = sections.getByRole('tab', { name: 'Overview', exact: true });
+    const header = page.locator('.event-detail-hero');
+    expect((await breadcrumb.boundingBox())?.x).toBe((await header.boundingBox())?.x);
     const activate = page.getByRole('button', { name: 'Make active' });
+    await expect(sections).toHaveCSS('scrollbar-width', 'none');
     const guidance = page.getByText('Assign at least one driver in the Drivers tab to make this event active.');
     await expect(activate).toBeDisabled();
     await expect(guidance).toBeVisible();
     await assertNoPageOverflow(page);
 
-    await page.getByRole('navigation', { name: 'Event details sections' }).getByRole('button', { name: 'Drivers', exact: true }).click();
+    if (width <= 600) {
+      const editBounds = await header.getByRole('button', { name: 'Edit event', exact: true }).boundingBox();
+      const detailsBounds = await header.locator('.event-detail-meta').boundingBox();
+      const actionBounds = await activate.boundingBox();
+      if (!editBounds || !detailsBounds || !actionBounds) throw new Error('Event actions or details are missing.');
+      expect(editBounds.y + editBounds.height).toBeLessThan(detailsBounds.y);
+      expect(actionBounds.y).toBeGreaterThan(detailsBounds.y + detailsBounds.height);
+      expect(actionBounds.width).toBeCloseTo(detailsBounds.width, 0);
+    }
+    if (width === 390 || width === 1440) {
+      const empty = page.getByRole('tabpanel', { name: 'Overview' }).locator('.data-empty-centered');
+      await expect(empty).toContainText('No items have been recorded for this event yet.');
+      await expect(empty).toHaveCSS('text-align', 'center');
+      await overview.focus();
+      await overview.press('ArrowRight');
+      const allocation = sections.getByRole('tab', { name: 'Stock allocation' });
+      await expect(allocation).toBeFocused();
+      await expect(allocation).toHaveAttribute('aria-selected', 'true');
+      await expect(page.getByRole('tabpanel', { name: 'Stock allocation' })).toBeVisible();
+      await allocation.press('End');
+      await expect(sections.getByRole('tab', { name: 'Reconciliation' })).toBeFocused();
+      if (width === 390) expect(await sections.evaluate((element) => element.scrollLeft)).toBeGreaterThan(0);
+      await sections.getByRole('tab', { name: 'Reconciliation' }).press('Home');
+      await expect(overview).toBeFocused();
+    }
+    await sections.getByRole('tab', { name: 'Drivers', exact: true }).click();
     const assign = async () => {
       await page.getByRole('combobox', { name: 'Driver', exact: true }).selectOption(driver.clerkUserId);
       await page.getByRole('button', { name: 'Assign driver' }).click();
@@ -689,19 +1092,43 @@ for (const width of widths) {
     await assign();
     await expect(activate).toBeEnabled();
     await expect(guidance).toHaveCount(0);
+    if (width === 390 || width === 1440) {
+      await overview.click();
+      await expect(page.getByRole('status').filter({ hasText: 'Loading event stock' })).toHaveCount(0);
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await page.screenshot({ path: testInfo.outputPath(`event-details-${width}.png`), style: '[data-sonner-toaster] { visibility: hidden; }' });
+      await activate.focus();
+      await expect(page.getByRole('tooltip')).toHaveText('Make this event active');
+    }
     await activate.click();
     await expect(page.locator('.event-detail-hero').getByText('Active', { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Edit event', exact: true })).toBeDisabled();
   });
 }
+
+test('active and closed event edit controls are locked in the list and details', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await mockWorkspace(page, 'ADMIN');
+  const closed = { ...upcomingEvent, status: 'CLOSED' };
+  await page.route('**/api/v1/events/manage?*', (route) => route.fulfill({ json: { data: [event, closed], pagination: eventPagination } }));
+  await page.goto('/');
+  await page.getByRole('navigation', { name: 'Workspace navigation' }).getByRole('button', { name: 'Events', exact: true }).click();
+  for (const entry of [event, closed]) {
+    await expect(page.getByRole('button', { name: `Edit ${entry.name}`, exact: true })).toBeDisabled();
+    await page.getByRole('button', { name: entry.name, exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Edit event', exact: true })).toBeDisabled();
+    await page.getByRole('navigation', { name: 'Breadcrumb' }).getByRole('button', { name: 'All events' }).click();
+  }
+});
 
 test('admin allocates stock and releases unused quantities from event details', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await mockWorkspace(page, 'ADMIN');
   await page.goto('/');
   await page.getByRole('navigation', { name: 'Workspace navigation' }).getByRole('button', { name: 'Events', exact: true }).click();
-  await page.getByRole('button', { name: 'Open event' }).click();
-  await expect(page.getByRole('navigation', { name: 'Event details sections' }).getByRole('button', { name: 'Workers & earnings' })).toHaveCount(0);
-  await page.getByRole('button', { name: 'Stock allocation' }).click();
+  await page.getByRole('button', { name: event.name, exact: true }).click();
+  await expect(page.getByRole('tablist', { name: 'Event details sections' }).getByRole('tab', { name: 'Workers & earnings' })).toHaveCount(0);
+  await page.getByRole('tab', { name: 'Stock allocation' }).click();
   const share = page.getByRole('link', { name: 'Share on WhatsApp' });
   await expect(page.getByText('No stock has been allocated to this event.', { exact: false })).toBeVisible();
   await expect(share).toHaveCount(0);
@@ -717,6 +1144,12 @@ test('admin allocates stock and releases unused quantities from event details', 
   await page.getByRole('button', { name: 'Release stock', exact: true }).click();
   await expect(page.getByRole('list', { name: 'Allocated items' })).toContainText('0 loaded · 20 remaining');
   await expect(share).toBeVisible();
+  await expect(share).toHaveText('');
+  await share.focus();
+  await expect(page.getByRole('tooltip')).toHaveText('Share on WhatsApp');
+  await expect(page.locator('.event-allocation-history')).toContainText(`25 pieces of ${item.name} allocated by Dev Rao (`);
+  await expect(page.locator('.event-allocation-history')).toContainText(`5 pieces of ${item.name} released by Dev Rao (`);
+  await expect(page.locator('.event-allocation-history time').first()).toHaveAttribute('datetime', '2026-11-26T13:00:00Z');
   const shareUrl = new URL((await share.getAttribute('href')) ?? '');
   expect(shareUrl.origin).toBe('https://wa.me');
   expect(shareUrl.searchParams.get('text')).toBe(
@@ -726,7 +1159,7 @@ test('admin allocates stock and releases unused quantities from event details', 
   await page.screenshot({ path: testInfo.outputPath('allocation.png'), fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(share).toBeVisible();
-  await expect(page.getByRole('list', { name: 'Allocated items' })).toContainText('20 remaining');
+  await expect(page.getByRole('list', { name: 'Allocated items' })).toContainText('20 remaining to load');
   await assertNoPageOverflow(page);
   await page.screenshot({ path: testInfo.outputPath('allocation-mobile.png'), fullPage: true });
 });
@@ -735,7 +1168,7 @@ test('WhatsApp stock allocation sharing formats quantities from every checklist 
   await page.setViewportSize({ width: 390, height: 844 });
   await mockWorkspace(page, 'ADMIN');
   await page.route('**/events/manage?*', (route) => route.fulfill({ json: {
-    data: [{ ...event, startsAt: '2026-11-26T20:00:00Z' }], pagination
+    data: [{ ...event, startsAt: '2026-11-26T20:00:00Z' }], pagination: eventPagination
   } }));
   await page.route('**/reservations?*', (route) => {
     const next = new URL(route.request().url()).searchParams.has('after');
@@ -749,8 +1182,8 @@ test('WhatsApp stock allocation sharing formats quantities from every checklist 
   await page.goto('/');
   await page.getByRole('button', { name: 'Open navigation' }).click();
   await page.getByRole('navigation', { name: 'Workspace navigation' }).getByRole('button', { name: 'Events', exact: true }).click();
-  await page.getByRole('button', { name: 'Open event' }).click();
-  await page.getByRole('button', { name: 'Stock allocation' }).click();
+  await page.getByRole('button', { name: event.name, exact: true }).click();
+  await page.getByRole('tab', { name: 'Stock allocation' }).click();
   const share = page.getByRole('link', { name: 'Share on WhatsApp' });
   await expect(page.getByRole('list', { name: 'Allocated items' })).toContainText('25 loaded · 25 remaining');
   await expect(share).toHaveCount(0);
@@ -830,10 +1263,10 @@ for (const width of [390, 1440]) {
     await page.goto('/');
     if (width < 1024) await page.getByRole('button', { name: 'Open navigation' }).click();
     await page.getByRole('navigation', { name: 'Workspace navigation' }).getByRole('button', { name: 'Events', exact: true }).click();
-    await page.getByRole('button', { name: 'Open event' }).click();
-    const tabs = page.getByRole('navigation', { name: 'Event details sections' });
-    const overviewTab = tabs.getByRole('button', { name: 'Overview' });
-    const reconciliationTab = tabs.getByRole('button', { name: 'Reconciliation' });
+    await page.getByRole('button', { name: event.name, exact: true }).click();
+    const tabs = page.getByRole('tablist', { name: 'Event details sections' });
+    const overviewTab = tabs.getByRole('tab', { name: 'Overview' });
+    const reconciliationTab = tabs.getByRole('tab', { name: 'Reconciliation' });
     const finalize = page.getByRole('button', { name: 'Finalize event stock', exact: true });
     await reconciliationTab.click();
     const waitingForUnload = page.getByText('Record an unload trip before finalizing reconciliation.', { exact: false });
@@ -874,21 +1307,59 @@ for (const width of [390, 1440]) {
   });
 }
 
-test('event overview and reconciliation separate missing reports from returns', async ({ page }) => {
+test('event overview and reconciliation separate missing reports from returns', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await mockWorkspace(page, 'ADMIN');
+  const longName = `${item.name} with an extra-wide rim for the outdoor catering service`;
+  await page.route('**/api/v1/inventory/items?*', (route) => route.fulfill({ json: { data: [{ ...item, name: longName }], pagination } }));
   await page.route(`**/events/${eventId}/outstanding`, (route) => route.fulfill({ json: { hasRecordedUnload: true, data: [{
     itemId, locationId, quantity: 10, remainingToReturnQuantity: 0, reportedMissingQuantity: 10, reportedDamagedQuantity: 0, awaitingCloseQuantity: 4
   }] } }));
   await page.goto('/');
   await page.getByRole('button', { name: 'Open navigation' }).click();
   await page.getByRole('navigation', { name: 'Workspace navigation' }).getByRole('button', { name: 'Events', exact: true }).click();
-  await page.getByRole('button', { name: 'Open event' }).click();
-  const itemRow = page.getByRole('row', { name: /White dinner plate/ });
-  await expect(itemRow.getByRole('cell').last()).toHaveText('0');
-  await expect(page.getByText('10 reported missing', { exact: true })).toBeVisible();
-  await expect(page.getByRole('columnheader', { name: /damaged/i })).toHaveCount(0);
-  await page.getByRole('button', { name: 'Reconciliation', exact: true }).click();
+  await page.getByRole('button', { name: event.name, exact: true }).click();
+  const summary = page.getByRole('region', { name: 'Event Stock Summary' });
+  const mobileList = summary.getByRole('list', { name: 'Event stock items' });
+  const itemDetails = mobileList.locator('details').first();
+  const table = summary.getByRole('table');
+  for (const width of widths) {
+    await page.setViewportSize({ width, height: 844 });
+    if (width < 768) {
+      await expect(table).toBeHidden();
+      await expect(itemDetails.locator('summary')).toContainText(longName);
+      await expect(mobileList.getByText('10 reported missing', { exact: true })).toBeVisible();
+      await expect(itemDetails.locator('summary')).toContainText('12 Loaded');
+      await expect(itemDetails.locator('summary')).toContainText('0 Returned');
+      await expect(itemDetails.getByText('Still to return', { exact: true })).toBeHidden();
+      await itemDetails.locator('summary').press('Enter');
+      const breakdown = itemDetails.locator('dl > div');
+      await expect(breakdown).toHaveText(['Awaiting close4', 'Reported missing10', 'Confirmed missing0', 'Still to return0']);
+      if (width === 390) await summary.screenshot({ path: testInfo.outputPath('stock-summary-mobile.png') });
+      await itemDetails.locator('summary').click();
+      await expect(itemDetails.getByText('Still to return', { exact: true })).toBeHidden();
+    } else {
+      await expect(mobileList).toBeHidden();
+      await expect(table.getByRole('row', { name: new RegExp(longName) }).getByRole('cell')).toHaveText(['12', '0', '4', '10', '0', '0']);
+      await expect(table.getByRole('columnheader', { name: /damaged/i })).toHaveCount(0);
+      if (width === 1440) await summary.screenshot({ path: testInfo.outputPath('stock-summary-desktop.png') });
+    }
+    await assertNoPageOverflow(page);
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  const closeout = page.locator('.event-closeout');
+  await expect(closeout).toContainText('Review driver returns');
+  expect((await closeout.boundingBox())?.width).toBe((await page.locator('.event-detail-metrics').boundingBox())?.width);
+  await page.getByRole('tab', { name: 'Driver activity' }).click();
+  const trip = page.locator('.event-trip').first();
+  await expect(trip.locator('summary')).toContainText('Dev Rao');
+  await expect(trip.getByText(item.name)).toBeHidden();
+  await trip.locator('summary').press('Enter');
+  await expect(trip.getByText(item.name)).toBeVisible();
+  await trip.locator('summary').click();
+  await expect(trip.getByText(item.name)).toBeHidden();
+  await page.getByRole('tab', { name: 'Overview', exact: true }).click();
+  await closeout.getByRole('button', { name: 'Reconciliation' }).click();
   await expect(page.getByRole('spinbutton', { name: 'Missing quantity to finalize' })).toHaveValue('10');
   await expect(page.getByRole('button', { name: 'Approve and finalize stock' })).toBeEnabled();
   await expect(page.getByRole('spinbutton', { name: /damaged/i })).toHaveCount(0);
@@ -1209,7 +1680,7 @@ for (const width of widths) {
       await expect(page.getByRole('heading', { name: 'Operations overview' })).toBeVisible();
       await expect(page.getByRole('region', { name: 'Operations totals' })).toContainText('7,500.00');
       await expect(page.getByRole('region', { name: 'Operations totals' }).locator('.metric-card')).toHaveCount(5);
-      await expect(page.getByRole('combobox', { name: 'Choose event' })).toHaveValue('');
+      await expect(page.getByRole('button', { name: 'Choose event All events' })).toBeVisible();
       await assertNoPageOverflow(page);
       await page.screenshot({ path: testInfo.outputPath('admin.png'), fullPage: true });
       const skip = page.getByRole('link', { name: 'Skip to content' });
@@ -1360,7 +1831,10 @@ test('icon-only refresh shows a tooltip on hover and keyboard focus and keeps ex
   const refresh = page.getByRole('button', { name: 'Refresh overview' });
   await expect(refresh).toBeEnabled();
   await expect(refresh).toHaveText('');
+  await expect(refresh).toHaveCSS('width', '32px');
+  await expect(refresh).toHaveCSS('border-top-width', '0px');
   await refresh.hover();
+  await expect(refresh).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   const tooltip = page.getByRole('tooltip');
   await expect(tooltip).toHaveText('Refresh overview');
   await page.getByRole('heading', { name: 'Operations overview' }).hover();
@@ -1383,16 +1857,59 @@ test('icon-only refresh shows a tooltip on hover and keyboard focus and keeps ex
   expect(requests).toBe(2);
 });
 
+test('overview event picker searches, supports keyboard selection, and fits mobile and desktop', async ({ page }, testInfo) => {
+  await mockWorkspace(page, 'ADMIN');
+  await page.goto('/');
+  const trigger = page.getByRole('button', { name: /^Choose event/ });
+  const search = page.getByRole('combobox', { name: 'Search events' });
+  const results = page.getByRole('listbox', { name: 'Events' });
+  await expect(trigger).toBeEnabled();
+  await trigger.press('ArrowDown');
+  await expect(search).toBeFocused();
+  await search.fill('no matching event');
+  await expect(page.getByText('No events match your search.')).toBeVisible();
+  await search.fill('riverside reception');
+  const option = results.getByRole('option', { name: /Riverside reception/ });
+  await expect(results.getByRole('option')).toHaveCount(1);
+  await search.press('ArrowDown');
+  await expect(search).toHaveAttribute('aria-activedescendant', (await option.getAttribute('id')) ?? '');
+  await search.press('Enter');
+  await expect(trigger).toHaveAccessibleName(`Choose event ${event.name}`);
+  await expect(trigger).toBeFocused();
+
+  for (const width of widths) {
+    await page.setViewportSize({ width, height: 864 });
+    await trigger.click();
+    await expect(option).toHaveAttribute('aria-selected', 'true');
+    await expect(option).toHaveAccessibleName(event.name);
+    await expect(option).toBeInViewport();
+    await expect(trigger).toHaveCSS('min-height', width < 768 ? '44px' : '34px');
+    await expect(trigger).toHaveCSS('width', '248px');
+    await expect(trigger).toHaveCSS('border-radius', '13px');
+    await assertNoPageOverflow(page);
+    if (width === 390 || width === 1440) await page.screenshot({ path: testInfo.outputPath(`event-picker-${width}.png`) });
+    await search.press('Escape');
+    await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+    await expect(trigger).toBeFocused();
+  }
+
+  await trigger.click();
+  await page.getByRole('heading', { name: 'Operations overview' }).click();
+  await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  await selectOverviewEvent(page, 'All events');
+  await expect(trigger).toHaveAccessibleName('Choose event All events');
+});
+
 test('operations overview loads activity after choosing an event and resets pagination on change', async ({ page }) => {
   await mockWorkspace(page, 'ADMIN');
   await page.goto('/');
   const activity = page.getByRole('region', { name: 'Event activity' });
-  const picker = page.getByRole('combobox', { name: 'Choose event' });
-  const balance = page.getByRole('region', { name: 'Operations totals' }).getByRole('article').filter({ hasText: 'Invoice balance due' });
-  await expect(picker).toHaveValue('');
+  const picker = page.getByRole('button', { name: /^Choose event/ });
+  const balance = page.getByRole('button', { name: /^Invoice balance due/ });
+  await expect(picker).toContainText('All events');
   await expect(balance).toContainText('₹7,500.00');
   await expect(activity.getByRole('heading', { name: 'Stock trips' })).toHaveCount(0);
-  await picker.selectOption(eventId);
+  await selectOverviewEvent(page, event.name);
   await expect(activity.getByText(/by Dev Rao/)).toBeVisible();
   await expect(activity.getByText(/INV-002/)).toBeVisible();
   await expect(activity.getByText(/Waived ₹1,000.00/)).toBeVisible();
@@ -1405,14 +1922,128 @@ test('operations overview loads activity after choosing an event and resets pagi
     .getByRole('button', { name: 'Load next page', exact: true }).click();
   await expect(activity.getByText(/INV-003/)).toBeVisible();
   await expect(balance).toContainText('₹7,000.00');
-  await picker.selectOption(upcomingEvent.id);
+  await selectOverviewEvent(page, upcomingEvent.name);
   await expect(activity.getByText('No records yet.').first()).toBeVisible();
   await expect(balance).toContainText('₹0.00');
-  await picker.selectOption(eventId);
+  await selectOverviewEvent(page, event.name);
   await expect(activity.getByText(/by Dev Rao/)).toBeVisible();
-  await picker.selectOption('');
+  await selectOverviewEvent(page, 'All events');
   await expect(balance).toContainText('₹7,500.00');
 });
+
+for (const width of [390, 1440]) {
+  test(`invoice balance card opens one invoice directly or offers a choice at ${width}px`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width, height: 844 });
+    await mockWorkspace(page, 'ADMIN');
+    const customerId = '64b000000000000000000009';
+    const invoice = {
+      id: '64b000000000000000000008', eventId, customerId, currency: 'INR', status: 'ISSUED', invoiceNumber: 'INV-2026-002',
+      lines: [{ description: item.name, quantity: 1, lineSubtotalMinor: 700000, discountMinor: 0 }],
+      subtotalMinor: 700000, discountMinor: 0, taxRateBps: 0, taxMinor: 0, totalMinor: 700000,
+      paidMinor: 0, creditedMinor: 0, dueMinor: 700000, paymentStatus: 'UNPAID', createdAt: event.startsAt
+    };
+    const otherInvoice = { ...invoice, id: '64b000000000000000000013', eventId: upcomingEvent.id, invoiceNumber: 'INV-2026-003' };
+    const payment = { id: 'shortcut-payment', amountMinor: 700000, paymentMethod: 'UPI', createdAt: event.startsAt };
+    await page.route('**/customers?*', (route) => route.fulfill({ json: { data: [{ id: customerId, name: 'Riverside' }], pagination } }));
+    await page.route('**/invoices?*', (route) => {
+      const params = new URL(route.request().url()).searchParams;
+      const matches = params.has('eventId') ? [invoice] : [invoice, otherInvoice];
+      return route.fulfill({ json: { data: matches.filter((row) => params.get('balance') !== 'PENDING' || row.dueMinor > 0), pagination } });
+    });
+    await page.route(`**/invoices/${invoice.id}`, (route) => route.fulfill({ json: { data: invoice } }));
+    await page.route(`**/invoices/${otherInvoice.id}`, (route) => route.fulfill({ json: { data: otherInvoice } }));
+    await page.route('**/invoices/*/payments?*', (route) => route.fulfill({ json: { data: [], pagination } }));
+    await page.route(`**/invoices/${invoice.id}/payments`, (route) => {
+      expect(route.request().postDataJSON()).toMatchObject({ amountMinor: payment.amountMinor });
+      Object.assign(invoice, { paidMinor: invoice.totalMinor, dueMinor: 0, paymentStatus: 'PAID' });
+      return route.fulfill({ status: 201, json: { data: payment, invoice } });
+    });
+    await page.route('**/invoices/*/credit-notes?*', (route) => route.fulfill({ json: { data: [], pagination } }));
+    await page.goto('/');
+
+    const balance = page.getByRole('button', { name: /^Invoice balance due/ });
+    const register = page.getByRole('region', { name: 'Invoices and payments' });
+    const overviewNav = width === 390
+      ? page.getByRole('navigation', { name: 'Quick navigation' }).getByRole('button', { name: 'Overview', exact: true })
+      : page.getByRole('navigation', { name: 'Workspace navigation' }).getByRole('button', { name: 'Operations overview', exact: true });
+
+    for (const selectedEvent of ['', eventId]) {
+      if (selectedEvent) await selectOverviewEvent(page, event.name);
+      const requested = page.waitForRequest((request) => new URL(request.url()).pathname === '/api/v1/invoices');
+      if (selectedEvent) await balance.click();
+      else await balance.press('Enter');
+      const params = new URL((await requested).url()).searchParams;
+      expect(params.get('eventId')).toBe(selectedEvent || null);
+      expect(params.get('balance')).toBe('PENDING');
+      if (!selectedEvent) {
+        await expect(register.getByRole('heading', { name: 'Invoices and payments' })).toBeFocused();
+        await expect(register.getByRole('button', { name: new RegExp(`Open invoice ${invoice.invoiceNumber}`) })).toBeVisible();
+        await register.getByRole('button', { name: new RegExp(`Open invoice ${otherInvoice.invoiceNumber}`) }).click();
+      }
+      const detailName = `Invoice ${selectedEvent ? invoice.invoiceNumber : otherInvoice.invoiceNumber}`;
+      const detail = page.getByRole('region', { name: detailName, exact: true });
+      const heading = detail.getByRole('heading', { name: detailName, exact: true });
+      await expect(heading).toBeFocused();
+      await expect(heading).toBeInViewport();
+      await expect(detail.getByRole('button', { name: 'Record payment' })).toBeVisible();
+      await expect(detail.getByRole('button', { name: /Back to invoices/ })).toBeInViewport();
+      await assertNoPageOverflow(page);
+      if (selectedEvent) await page.screenshot({ path: testInfo.outputPath('invoice-balance-shortcut.png') });
+      if (selectedEvent && width === 390) {
+        await detail.getByRole('spinbutton', { name: 'Payment (INR)' }).fill('7000');
+        await detail.getByRole('button', { name: 'Record payment' }).click();
+        await expect(detail.getByText(/Due ₹0.00/)).toBeVisible();
+      }
+      await detail.getByRole('button', { name: /Back to invoices/ }).click();
+      await expect(register.getByRole('combobox', { name: 'Event', exact: true })).toHaveValue(selectedEvent);
+      await expect(register.getByRole('combobox', { name: 'Balance', exact: true })).toHaveValue('PENDING');
+      await overviewNav.click();
+    }
+
+    if (width === 390) await page.getByRole('button', { name: 'Open navigation' }).click();
+    await page.getByRole('button', { name: 'Customers & billing', exact: true }).click();
+    await expect(register.getByRole('combobox', { name: 'Event', exact: true })).toHaveValue('');
+    await expect(register.getByRole('combobox', { name: 'Balance', exact: true })).toHaveValue('');
+  });
+}
+
+for (const invoiceKind of ['settled', 'draft', 'none'] as const) {
+  test(`invoice balance shortcut checks all invoices for an event with no pending balance (${invoiceKind})`, async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await mockWorkspace(page, 'ADMIN');
+    const selectedEvent = { ...upcomingEvent, name: 'Event 5' };
+    const invoice = {
+      id: '64b000000000000000000014', eventId: selectedEvent.id, customerId: 'customer-5', currency: 'INR',
+      status: invoiceKind === 'draft' ? 'DRAFT' : 'ISSUED', invoiceNumber: invoiceKind === 'draft' ? undefined : 'INV-2026-005',
+      lines: [{ description: item.name, quantity: 1, lineSubtotalMinor: 50000, discountMinor: 0 }],
+      subtotalMinor: 50000, discountMinor: 0, taxRateBps: 0, taxMinor: 0, totalMinor: 50000,
+      paidMinor: invoiceKind === 'draft' ? 0 : 50000, creditedMinor: 0, dueMinor: invoiceKind === 'draft' ? 50000 : 0,
+      paymentStatus: invoiceKind === 'draft' ? 'NOT_PAYABLE' : 'PAID', createdAt: event.startsAt
+    };
+    await page.route(/\/api\/v1\/events$/, (route) => route.fulfill({ json: { data: [selectedEvent] } }));
+    await page.route('**/customers?*', (route) => route.fulfill({ json: { data: [], pagination } }));
+    const requestedBalances: (string | null)[] = [];
+    await page.route('**/invoices?*', (route) => {
+      const params = new URL(route.request().url()).searchParams;
+      expect(params.get('eventId')).toBe(selectedEvent.id);
+      requestedBalances.push(params.get('balance'));
+      return route.fulfill({ json: { data: params.has('balance') || invoiceKind === 'none' ? [] : [invoice], pagination } });
+    });
+    await page.route(`**/invoices/${invoice.id}`, (route) => route.fulfill({ json: { data: invoice } }));
+    await page.route('**/invoices/*/payments?*', (route) => route.fulfill({ json: { data: [], pagination } }));
+    await page.route('**/invoices/*/credit-notes?*', (route) => route.fulfill({ json: { data: [], pagination } }));
+    await page.goto('/');
+    await selectOverviewEvent(page, selectedEvent.name);
+    const card = page.getByRole('button', { name: /^Invoice balance due/ });
+    await expect(card).toContainText('₹0.00');
+    await card.click();
+
+    if (invoiceKind === 'none') await expect(page.getByText('No invoices are linked to this event.')).toBeVisible();
+    else if (invoiceKind === 'draft') await expect(page.getByRole('region', { name: 'Invoice details' }).getByRole('button', { name: 'Edit draft' })).toBeVisible();
+    else await expect(page.getByRole('region', { name: 'Invoice INV-2026-005' }).getByText(/Due ₹0.00/)).toBeVisible();
+    expect(requestedBalances).toEqual(['PENDING', null]);
+  });
+}
 
 test('event activity shows compact stock sentences with quantities, actors and dates', async ({ page }, testInfo) => {
   await mockWorkspace(page, 'ADMIN');
@@ -1443,7 +2074,7 @@ test('event activity shows compact stock sentences with quantities, actors and d
   });
   await page.setViewportSize({ width: 390, height: 880 });
   await page.goto('/');
-  await page.getByRole('combobox', { name: 'Choose event' }).selectOption(eventId);
+  await selectOverviewEvent(page, event.name);
   const activity = page.getByRole('region', { name: 'Event activity' });
   const trips = activity.getByRole('region', { name: 'Stock trips' });
   const updates = activity.getByRole('region', { name: 'Stock updates' });
@@ -1482,7 +2113,11 @@ test('overview shows event missing items and restoration history and links to Ev
       status: 'CONFIRMED', remainingQuantity: 2, restoredQuantity: 3,
       items: [
         { itemId, itemName: item.name, missingQuantity: 4, restoredQuantity: 2, remainingQuantity: 2,
-          invoices: [{ id: 'invoice-1', invoiceNumber: 'INV-2026-001', paidMinor: 12000, creditedMinor: 3000, dueMinor: 5000 }] },
+          invoices: [{ id: 'invoice-1', invoiceNumber: 'INV-2026-001', totalMinor: 20000, paidMinor: 12000, creditedMinor: 3000, dueMinor: 5000,
+            createdAt: event.startsAt, createdByDisplayName: 'Dev Rao', activity: [
+              { id: 'payment-1', type: 'PAYMENT', amountMinor: 12000, actorDisplayName: 'Dev Rao', createdAt: '2026-11-27T11:00:00.000Z' },
+              { id: 'waiver-1', type: 'WAIVER', amountMinor: 3000, actorDisplayName: 'Dev Rao', createdAt: '2026-11-27T12:00:00.000Z' }
+            ] }] },
         { itemId: secondItemId, itemName: secondItem.name, missingQuantity: 1, restoredQuantity: 1, remainingQuantity: 0,
           invoices: [{ id: 'invoice-2', invoiceNumber: 'INV-2026-002', paidMinor: 0, creditedMinor: 8000, dueMinor: 0 }] }
       ],
@@ -1498,51 +2133,91 @@ test('overview shows event missing items and restoration history and links to Ev
   await page.route(`**/reports/events/${upcomingEvent.id}/missing-stock?*`, (route) => route.fulfill({ json: { data: {
     status: 'REPORTED', remainingQuantity: 1, restoredQuantity: 0,
     items: [{ itemId: secondItemId, itemName: secondItem.name, missingQuantity: 1, restoredQuantity: 0, remainingQuantity: 1, invoices: [] }],
-    history: { data: [{ ...reported, items: [{ itemId: secondItemId, itemName: secondItem.name, quantity: 1 }] }], pagination }
+    history: { data: [
+      { ...reported, id: 'corrected', type: 'CORRECTED', actorRoleIsCurrent: true, reason: 'Count corrected at unloading', items: [{ itemId, itemName: item.name, quantity: 0 }] },
+      { ...reported, items: [{ itemId: secondItemId, itemName: secondItem.name, quantity: 1 }] }
+    ], pagination }
   } } }));
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/');
   const totals = page.getByRole('region', { name: 'Operations totals' });
   const missing = totals.getByRole('button', { name: /^Missing items/ });
+  const summaryCounts = missing.locator('.missing-stock-summary strong');
   await expect(missing).toBeDisabled();
+  await expect(summaryCounts).toHaveText(['—', '—', '—']);
   await expect(totals.getByRole('article').filter({ hasText: 'Out on event' })).toContainText('Units out or awaiting event close');
   await expect(totals.getByRole('article').filter({ hasText: 'Out on event' })).not.toContainText(/damaged|missing/);
-  const picker = totals.getByRole('combobox', { name: 'Choose event' });
-  await picker.selectOption(eventId);
-  await expect(missing).toContainText('3 restored');
+  await selectOverviewEvent(page, event.name);
+  await expect(missing.locator('.missing-stock-count-label')).toHaveText(['Total missing', 'Restored', 'Pending restore']);
+  await expect(summaryCounts).toHaveText(['5', '3', '2']);
+  for (const width of widths) {
+    await page.setViewportSize({ width, height: 844 });
+    await assertNoPageOverflow(page);
+    const tops = await missing.locator('.missing-stock-count').evaluateAll((counts) => counts.map((count) => count.getBoundingClientRect().top));
+    expect(new Set(tops).size).toBe(1);
+    if (width === 390 || width === 1440) await missing.screenshot({ path: testInfo.outputPath(`missing-stock-summary-${width}.png`) });
+  }
+  await page.setViewportSize({ width: 390, height: 540 });
   await missing.press('Enter');
 
   const dialog = page.getByRole('dialog', { name: 'Missing items' });
   await expect(dialog.getByText(event.name, { exact: true })).toBeVisible();
-  await expect(dialog.getByText('2 still missing', { exact: true })).toBeVisible();
-  await expect(dialog.getByText('0 still missing', { exact: true })).toBeVisible();
-  await expect(dialog.getByText(/INV-2026-001.*Payment received ₹120.00/)).toBeVisible();
-  await expect(dialog.getByText(/INV-2026-002.*No payment received/)).toBeVisible();
-  await expect(dialog.getByText('₹80.00 waived · Due ₹0.00')).toBeVisible();
+  const balances = dialog.getByRole('region', { name: 'Item balances and billing' });
+  await expect(balances.locator('.missing-stock-counts').nth(0).locator('dd')).toHaveText(['4', '2', '2']);
+  await expect(balances.locator('.missing-stock-counts').nth(1).locator('dd')).toHaveText(['1', '1', '0']);
+  const billed = balances.getByRole('list', { name: 'Invoice INV-2026-001' });
+  await expect(billed.getByRole('listitem').filter({ hasText: 'Invoice INV-2026-001 totals ₹200.00 · Created by Dev Rao' }).locator('time')).toHaveAttribute('datetime', event.startsAt);
+  await expect(billed.getByRole('listitem').filter({ hasText: '₹120.00 payment received for Invoice INV-2026-001 · Recorded by Dev Rao' }).locator('time')).toHaveAttribute('datetime', '2026-11-27T11:00:00.000Z');
+  await expect(billed.getByRole('listitem').filter({ hasText: '₹30.00 waived for Invoice INV-2026-001 · Recorded by Dev Rao' }).locator('time')).toHaveAttribute('datetime', '2026-11-27T12:00:00.000Z');
+  const unpaid = balances.getByRole('list', { name: 'Invoice INV-2026-002' });
+  await expect(unpaid.getByText('No payment received')).toBeVisible();
+  await expect(unpaid.getByText('₹80.00 waived')).toBeVisible();
   await expect(dialog.getByText('Found in the warehouse')).toBeVisible();
   const history = dialog.getByRole('region', { name: 'Missing stock history' });
-  await expect(history.getByText('Dev Rao · Admin')).toBeVisible();
-  await expect(history.getByText('2 restored', { exact: true })).toBeVisible();
-  await expect(history.locator('time')).toHaveAttribute('datetime', '2026-11-27T13:00:00.000Z');
+  const restored = balances.getByRole('list', { name: 'Restorations' }).getByRole('listitem')
+    .filter({ hasText: '2 pieces White dinner plate restored by Dev Rao (Admin)' }).locator('time');
+  await expect(restored).toHaveAttribute('datetime', '2026-11-27T13:00:00.000Z');
   await dialog.getByRole('button', { name: 'Load more history' }).click();
-  await expect(history.getByText('Noor Shah · Driver')).toBeVisible();
-  await expect(history.getByText('4 reported missing')).toBeVisible();
+  await expect(history.getByRole('listitem').filter({ hasText: '4 pieces White dinner plate reported missing by Noor Shah (Driver)' })).toBeVisible();
+  const closeIcon = dialog.getByRole('button', { name: 'Close', exact: true });
+  await expect(closeIcon).toHaveText('');
+  await expect(closeIcon.locator('svg')).toBeVisible();
+  await expect(closeIcon).toHaveCSS('border-top-width', '0px');
+  const scrollArea = dialog.getByRole('region', { name: 'Missing item details' });
+  await expect(scrollArea).toHaveCSS('scrollbar-width', 'none');
+  await scrollArea.focus();
+  await scrollArea.press('Home');
+  await expect.poll(() => scrollArea.evaluate((element) => element.scrollTop)).toBe(0);
+  await scrollArea.press('PageDown');
+  await expect.poll(() => scrollArea.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
   for (const width of widths) {
     await page.setViewportSize({ width, height: 844 });
     await assertNoPageOverflow(page);
-    await expect(dialog.getByRole('button', { name: 'Close', exact: true })).toBeInViewport();
+    await expect(closeIcon).toBeInViewport();
+    const badges = balances.locator('.missing-stock-counts').first().locator('div');
+    const badgeTops = await badges.evaluateAll((elements) => elements.map((element) => element.getBoundingClientRect().top));
+    expect(new Set(badgeTops).size).toBe(1);
     if (width === 390 || width === 1440) await page.screenshot({ path: testInfo.outputPath(`missing-stock-${width}.png`) });
   }
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
   await expect(missing).toBeFocused();
-  await expect(missing).toContainText('3 restored');
-  await picker.selectOption(upcomingEvent.id);
-  await expect(missing).toContainText('Reported before reconciliation');
+  await expect(summaryCounts).toHaveText(['5', '3', '2']);
   await missing.click();
-  await expect(history.getByText('1 reported missing', { exact: true })).toBeVisible();
-  await expect(history.getByText('Noor Shah · Driver')).toBeVisible();
-  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+  await dialog.click({ position: { x: 5, y: 5 } });
+  await expect(dialog).toBeVisible();
+  await page.mouse.click(2, 2);
+  await expect(dialog).toHaveCount(0);
+  await expect(missing).toBeFocused();
+  await selectOverviewEvent(page, upcomingEvent.name);
+  await expect(missing).toContainText('Reported before reconciliation');
+  await expect(summaryCounts).toHaveText(['1', '0', '1']);
+  await missing.click();
+  await expect(history.getByRole('listitem').filter({ hasText: '1 unit Glass water jug reported missing by Noor Shah (Driver)' })).toBeVisible();
+  await expect(history.getByRole('listitem').filter({ hasText: '0 units White dinner plate reported missing after correction by Noor Shah (Current role: Driver)' })).toBeVisible();
+  await closeIcon.click();
+  await expect(dialog).toHaveCount(0);
+  await expect(missing).toBeFocused();
 
   await totals.getByRole('button', { name: /^Events/ }).click();
   await expect(page.getByRole('heading', { name: 'Events', exact: true })).toBeVisible();

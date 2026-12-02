@@ -41,13 +41,21 @@ export class MongooseEventRepository implements EventRepository {
   async listForAdmin(query: EventListQuery): Promise<EventPage> {
     const escapedSearch = query.search?.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     let request = EventModel.find();
-    if (query.status) request = request.where('status').equals(query.status);
+    if (query.status === 'UPCOMING') request = request.and([upcomingStatusFilter]);
+    else if (query.status) request = request.where('status').equals(query.status);
     if (escapedSearch) request = request.or([
       { name: { $regex: escapedSearch, $options: 'i' } },
       { location: { $regex: escapedSearch, $options: 'i' } }
     ]);
-    if (query.after) request = request.merge({ _id: { $gt: new Types.ObjectId(query.after) } });
-    const rows = await request.sort({ _id: 1 }).limit(query.limit + 1).lean<EventRow[]>().exec();
+    if (query.page !== undefined) {
+      const count = await EventModel.countDocuments(request.getFilter()).exec();
+      const totalPages = Math.max(1, Math.ceil(count / query.limit));
+      const page = Math.min(query.page, totalPages);
+      const rows = await request.sort({ _id: -1 }).skip((page - 1) * query.limit).limit(query.limit).lean<EventRow[]>().exec();
+      return { events: rows.map(toRecord), nextCursor: page < totalPages ? rows.at(-1)?._id.toHexString() ?? null : null, page, totalPages };
+    }
+    if (query.after) request = request.merge({ _id: { $lt: new Types.ObjectId(query.after) } });
+    const rows = await request.sort({ _id: -1 }).limit(query.limit + 1).lean<EventRow[]>().exec();
     const hasMore = rows.length > query.limit;
     const events = rows.slice(0, query.limit).map(toRecord);
     return { events, nextCursor: hasMore ? rows[query.limit - 1]?._id.toHexString() ?? null : null };

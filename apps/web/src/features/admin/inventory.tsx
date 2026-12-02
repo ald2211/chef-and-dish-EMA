@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { useAuth } from '@clerk/react';
 import { toast } from 'sonner';
-import { LoadingState } from '../../shared/components/data-state.js';
+import { EmptyState, LoadingState } from '../../shared/components/data-state.js';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
 import { apiRequest, eventStockLinesSchema, itemPageSchema } from '../../shared/api.js';
@@ -103,14 +103,14 @@ export function AdminEventReconciliation({ eventId, finalized }: { eventId: stri
       <button className="button button-secondary button-small" type="button" disabled={outstandingQuery.isFetching} onClick={() => void outstandingQuery.refetch()}>Check stock again</button>
     </div>}
     {itemsQuery.isError && <p className="error-message">{itemsQuery.error.message}</p>}
-    {!finalized && stockChecked && !canReview && <p className="muted" role="status">
-      {stillToReturn
+    {!finalized && stockChecked && !canReview && <div role="status"><EmptyState centered title="Waiting for driver returns"
+      message={stillToReturn
         ? 'Record the remaining returns or report shortages in an unload trip before finalizing.'
-        : 'Record an unload trip before finalizing reconciliation. Allocated stock is reserved for a load.'}
-    </p>}
+        : 'Record an unload trip before finalizing reconciliation. Allocated stock is reserved for a load.'} />
+    </div>}
     {!finalized && canReview && outstanding.length === 0 && <form onSubmit={submit} className="empty-reconciliation">
-      <p className="muted">No stock remains to reconcile. Finalize reconciliation to enable event close.</p>
-      <button className="button" type="submit" disabled={!canSubmit}>{reconcile.isPending ? 'Finalizing…' : 'Finalize event stock'}</button>
+      <EmptyState centered title="No stock remains to reconcile." message="Finalize reconciliation to enable event close."
+        action={<button className="button" type="submit" disabled={!canSubmit}>{reconcile.isPending ? 'Finalizing…' : 'Finalize event stock'}</button>} />
     </form>}
     {!finalized && outstanding.length > 0 && <form className={`reconciliation-form${showLegacyDamage ? '' : ' reconciliation-missing-only'}`} onSubmit={submit}>
       <div className="reconciliation-table-head"><span>Item</span><span>To reconcile</span>{showLegacyDamage && <span>Previously reported damage</span>}<span>Confirm missing</span></div>

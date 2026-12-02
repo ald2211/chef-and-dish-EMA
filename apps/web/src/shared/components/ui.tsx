@@ -1,4 +1,5 @@
 import type { ComponentProps, ReactNode } from 'react';
+import { LoaderCircle } from 'lucide-react';
 
 // Source-owned shadcn/ui primitives, adapted to the workspace tokens.
 const buttonVariants = {
@@ -24,6 +25,10 @@ export function Input({ className = '', ...props }: ComponentProps<'input'>) {
 
 export function Skeleton({ className = '' }: { className?: string }) {
   return <span data-slot="skeleton" aria-hidden="true" className={`skeleton ${className}`} />;
+}
+
+export function Spinner() {
+  return <LoaderCircle data-slot="spinner" className="spinner" size={16} aria-hidden="true" />;
 }
 
 export function Table({ label, className = '', containerClassName = '', children }: { label: string; className?: string; containerClassName?: string; children: ReactNode }) {

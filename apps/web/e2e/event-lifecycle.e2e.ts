@@ -52,7 +52,12 @@ test('admin and assigned driver complete an event stock lifecycle', async ({ pag
   await page.getByRole('button', { name: 'Events', exact: true }).click();
   await page.getByRole('button', { name: 'Add event' }).click();
   await page.getByLabel('Event name').fill(eventName);
-  await page.getByLabel('Starts at').fill(new Date(Date.now() + 86_400_000).toISOString().slice(0, 16));
+  const start = await page.evaluate(() => {
+    const tomorrow = new Date(Date.now() + 86_400_000);
+    return new Date(tomorrow.getTime() - tomorrow.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+  });
+  await page.getByLabel('Start date', { exact: true }).fill(start.slice(0, 10).split('-').reverse().join('/'));
+  await page.getByLabel('Start time', { exact: true }).fill(start.slice(11));
   await page.getByLabel('Location').fill(`E2E venue ${runId}`);
   await page.getByRole('button', { name: 'Save event' }).click();
   await expect(page.getByRole('status').filter({ hasText: 'Event created.' })).toBeVisible();
@@ -90,8 +95,8 @@ test('admin and assigned driver complete an event stock lifecycle', async ({ pag
     await eventCard.getByRole('button', { name: 'Assign' }).click();
     await expect(driverOption).toHaveCount(0);
   }
-  await eventCard.getByRole('button', { name: 'Open event' }).click();
-  await page.getByRole('button', { name: 'Stock allocation' }).click();
+  await eventCard.getByRole('button', { name: eventName, exact: true }).click();
+  await page.getByRole('tab', { name: 'Stock allocation' }).click();
   const allocationPicker = page.getByRole('combobox', { name: 'Item', exact: true });
   const itemId = await allocationPicker.getByRole('option').filter({ hasText: itemName }).getAttribute('value');
   if (!itemId) throw new Error('The new item is missing from the allocation picker.');
@@ -161,10 +166,10 @@ test('admin and assigned driver complete an event stock lifecycle', async ({ pag
   }
 
   await page.getByRole('button', { name: 'Events', exact: true }).click();
-  await page.locator('.managed-event-card').filter({ hasText: eventName }).getByRole('button', { name: 'Open event' }).click();
-  await page.getByRole('button', { name: 'Overview', exact: true }).click();
+  await page.locator('.managed-event-card').filter({ hasText: eventName }).getByRole('button', { name: eventName, exact: true }).click();
+  await page.getByRole('tab', { name: 'Overview', exact: true }).click();
   await expect(page.getByRole('row').filter({ hasText: itemName })).toContainText('4');
-  await page.getByRole('button', { name: 'Reconciliation', exact: true }).click();
+  await page.getByRole('tab', { name: 'Reconciliation', exact: true }).click();
   const reconciliationPanel = page.locator('section.panel').filter({ has: page.getByRole('heading', { name: 'Approve reports and reconcile stock' }) });
   const outstandingRow = reconciliationPanel.locator('.reconciliation-row').filter({ hasText: itemName });
   await expect(outstandingRow).toBeVisible();

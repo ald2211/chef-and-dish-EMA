@@ -15,6 +15,16 @@ interface HistoryRecord extends StockHistoryPosition {
   items: { itemId: string; quantity: number }[];
 }
 
+interface InvoiceActivityEntry {
+  id: string;
+  type: 'PAYMENT' | 'WAIVER';
+  amountMinor: number;
+  createdAt: string;
+  actorDisplayName: string | null;
+}
+
+const invoiceActivityLimit = 100;
+
 function newestFirst(left: StockHistoryPosition, right: StockHistoryPosition): number {
   return right.createdAt.localeCompare(left.createdAt) || right.id.localeCompare(left.id);
 }
@@ -25,7 +35,7 @@ export async function getEventMissingStock(
   stock: Pick<StockUnitOfWork, 'listOutstandingForEvent' | 'findReconciliationByEvent' | 'getRestorationsForEvent' | 'listMissingReportsForEvent'>,
   items: Pick<ItemRepository, 'listByIds'>,
   users: Pick<UserRepository, 'findByClerkUserIds'>,
-  invoices: Pick<InvoiceRepository, 'listIssuedShortageInvoices'>
+  invoices: Pick<InvoiceRepository, 'listIssuedShortageInvoices' | 'listInvoiceActivity'>
 ) {
   const { eventId, clerkUserId, limit, after } = query;
   if (!await events.findAccessibleById(eventId, 'ADMIN', clerkUserId)) {
@@ -78,22 +88,54 @@ export async function getEventMissingStock(
   const historyPage = history.slice(0, limit);
   const last = history.length > limit ? historyPage.at(-1) : undefined;
   const historyItemIds = historyPage.flatMap((record) => record.items.map((item) => item.itemId));
-  const actorIds = [...new Set(historyPage.map((record) => record.actorClerkUserId))];
-  const [catalog, profiles] = await Promise.all([
-    items.listByIds([...new Set([...missingByItem.keys(), ...historyItemIds])]),
-    actorIds.length ? users.findByClerkUserIds(actorIds) : []
-  ]);
-  const names = new Map(catalog.map((item) => [item.id, item.name]));
-  const actors = new Map(profiles.map((profile) => [profile.clerkUserId, profile]));
   const confirmedSources = new Set(reconciliation?.lines.filter((line) => line.missingQuantity > 0)
     .map((line) => `${line.itemId}:${line.locationId}`));
-  const billingByItem = new Map<string, { id: string; invoiceNumber: string | null; paidMinor: number; creditedMinor: number; dueMinor: number }[]>();
-  for (const invoice of shortageInvoices) {
-    const sources = new Set(invoice.lines.flatMap(({ shortageSource }) => shortageSource &&
-      confirmedSources.has(`${shortageSource.itemId}:${shortageSource.locationId}`) ? [shortageSource.itemId] : []));
+  const linkedInvoices = shortageInvoices.map((invoice) => ({ invoice, sources: new Set(invoice.lines.flatMap(({ shortageSource }) => shortageSource &&
+      confirmedSources.has(`${shortageSource.itemId}:${shortageSource.locationId}`) ? [shortageSource.itemId] : []))
+  })).filter(({ sources }) => sources.size > 0);
+  const invoiceIdsWithActivity = linkedInvoices.filter(({ invoice }) => invoice.paidMinor > 0 || invoice.creditedMinor > 0).map(({ invoice }) => invoice.id);
+  const [catalog, invoiceActivity] = await Promise.all([
+    items.listByIds([...new Set([...missingByItem.keys(), ...historyItemIds])]),
+    invoiceIdsWithActivity.length ? invoices.listInvoiceActivity(invoiceIdsWithActivity, invoiceActivityLimit) : { payments: [], creditNotes: [] }
+  ]);
+  const { payments, creditNotes } = invoiceActivity;
+  const actorIds = [...new Set([
+    ...historyPage.map((record) => record.actorClerkUserId),
+    ...linkedInvoices.map(({ invoice }) => invoice.createdByClerkUserId),
+    ...payments.map((payment) => payment.recordedByClerkUserId),
+    ...creditNotes.map((note) => note.recordedByClerkUserId)
+  ])];
+  const profiles = actorIds.length ? await users.findByClerkUserIds(actorIds) : [];
+  const names = new Map(catalog.map((item) => [item.id, item.name]));
+  const actors = new Map(profiles.map((profile) => [profile.clerkUserId, profile]));
+  function actorName(id: string) {
+    const actor = actors.get(id);
+    return actor?.displayName && actor.displayName !== actor.emailAddress ? actor.displayName : null;
+  }
+  const activityByInvoice = new Map<string, InvoiceActivityEntry[]>();
+  const records = [
+    ...payments.map((payment) => ({ ...payment, type: 'PAYMENT' as const })),
+    ...creditNotes.map((note) => ({ ...note, type: 'WAIVER' as const }))
+  ].sort((left, right) => -newestFirst(left, right));
+  for (const { invoiceId, id, type, amountMinor, createdAt, recordedByClerkUserId } of records) {
+    const activity = activityByInvoice.get(invoiceId) ?? [];
+    activity.push({ id, type, amountMinor, createdAt, actorDisplayName: actorName(recordedByClerkUserId) });
+    activityByInvoice.set(invoiceId, activity);
+  }
+  const billingByItem = new Map<string, {
+    id: string; invoiceNumber: string | null; totalMinor: number; paidMinor: number; creditedMinor: number; dueMinor: number;
+    createdAt: string; createdByDisplayName: string | null; activity: InvoiceActivityEntry[];
+  }[]>();
+  for (const { invoice, sources } of linkedInvoices) {
+    const summary = {
+      id: invoice.id, invoiceNumber: invoice.invoiceNumber ?? null, totalMinor: invoice.totalMinor,
+      paidMinor: invoice.paidMinor, creditedMinor: invoice.creditedMinor, dueMinor: invoice.dueMinor,
+      createdAt: invoice.createdAt, createdByDisplayName: actorName(invoice.createdByClerkUserId),
+      activity: activityByInvoice.get(invoice.id) ?? []
+    };
     for (const itemId of sources) {
       const billing = billingByItem.get(itemId) ?? [];
-      billing.push({ id: invoice.id, invoiceNumber: invoice.invoiceNumber ?? null, paidMinor: invoice.paidMinor, creditedMinor: invoice.creditedMinor, dueMinor: invoice.dueMinor });
+      billing.push(summary);
       billingByItem.set(itemId, billing);
     }
   }
@@ -113,7 +155,7 @@ export async function getEventMissingStock(
         const actor = actors.get(actorClerkUserId);
         return {
           ...record,
-          actorDisplayName: actor?.displayName && actor.displayName !== actor.emailAddress ? actor.displayName : null,
+          actorDisplayName: actorName(actorClerkUserId),
           actorRole: actorRole ?? actor?.role ?? null,
           actorRoleIsCurrent: !actorRole && Boolean(actor?.role),
           items: recordItems.map((item) => ({ ...item, itemName: names.get(item.itemId) ?? null }))

@@ -1,13 +1,16 @@
-import { useId, useRef, useState, type ReactNode } from 'react';
+import { useId, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { useAuth } from '@clerk/react';
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowUpRight, ChevronRight } from 'lucide-react';
-import { apiRequest, eventAuditResponseSchema, eventMissingStockResponseSchema, eventsResponseSchema, overviewResponseSchema, type EventAudit } from '../../shared/api.js';
+import { ArrowUpRight, ChevronRight, PackageCheck, PackageMinus, PackageSearch } from 'lucide-react';
+import { apiRequest, eventAuditResponseSchema, eventMissingStockResponseSchema, eventsResponseSchema, overviewResponseSchema, type EventAudit, type EventMissingStock } from '../../shared/api.js';
 import { ErrorState, LoadingState } from '../../shared/components/data-state.js';
+import { ModalCloseButton } from '../../shared/components/modal.js';
 import { RefreshButton } from '../../shared/components/tooltip.js';
 import { Skeleton } from '../../shared/components/ui.js';
+import { formatStockQuantity } from '../inventory/stock-quantity.js';
 import { AdminBilling } from './billing.js';
 import { AdminUserAccess } from './user-access.js';
+import { OverviewEventPicker } from './overview-event-picker.js';
 
 function requireToken(token: string | null): string {
   if (!token) throw new Error('Your session expired. Please sign in again.');
@@ -27,7 +30,9 @@ export type AdminSection = 'overview' | 'events' | 'stock-management' | 'user-ac
 const initialActivityCursors = { tripAfter: '', movementAfter: '', invoiceAfter: '', paymentAfter: '' };
 type ActivitySource = keyof typeof initialActivityCursors;
 
-export function AdminDashboard({ section, onSelect }: { section: AdminSection; onSelect: (section: AdminSection) => void }) {
+export function AdminDashboard({ section, invoiceEventId, onSelect }: {
+  section: AdminSection; invoiceEventId: string | undefined; onSelect: (section: AdminSection, invoiceEventId?: string) => void
+}) {
   const { getToken } = useAuth();
   const queryClient = useQueryClient();
   const [selectedEventId, setSelectedEventId] = useState('');
@@ -76,15 +81,13 @@ export function AdminDashboard({ section, onSelect }: { section: AdminSection; o
         <Metric label="Available stock" value={String(overview.stock.available)} detail="View stock management" onClick={() => onSelect('stock-management')} />
         <Metric label="Out on event" value={String(overview.stock.outOnEvent)} detail="Units out or awaiting event close" />
       </div>}
-      <label className="event-picker overview-event-picker">Choose event
-        <select value={selectedEventId} disabled={eventsQuery.isPending} onChange={(event) => { setSelectedEventId(event.target.value); setCursors(initialActivityCursors); }}>
-          <option value="">{eventsQuery.isPending ? 'Loading events…' : 'Select an event'}</option>{events.map((event) => <option key={event.id} value={event.id}>{event.name} · {dateTime(event.startsAt)}</option>)}
-        </select>
-      </label>
+      <OverviewEventPicker events={events} value={selectedEventId} loading={eventsQuery.isPending}
+        onChange={(id) => { setSelectedEventId(id); setCursors(initialActivityCursors); }} />
       {eventsQuery.isError && <p className="error-message" role="alert">{eventsQuery.error.message}</p>}
       <div className="overview-event-metrics">
-        <MissingStockMetric key={selectedEventId} eventId={selectedEventId} eventName={events.find((event) => event.id === selectedEventId)?.name} />
-        <Metric label="Invoice balance due" value={invoiceSummary ? money(invoiceSummary.dueMinor) : '—'} detail={invoiceDetail} loading={invoiceQuery.isPending} />
+        <MissingStockMetric key={selectedEventId} eventId={selectedEventId} eventName={events.find((event) => event.id === selectedEventId)?.name} stockItems={audit?.stock.items} />
+        <Metric label="Invoice balance due" value={invoiceSummary ? money(invoiceSummary.dueMinor) : '—'} detail={invoiceDetail} loading={invoiceQuery.isPending}
+          onClick={() => onSelect('billing', selectedEventId)} />
       </div>
     </section>
 
@@ -97,12 +100,12 @@ export function AdminDashboard({ section, onSelect }: { section: AdminSection; o
     </section>
     </>}
     {section === 'user-access' && <AdminUserAccess />}
-    {section === 'billing' && <AdminBilling events={events} />}
+    {section === 'billing' && <AdminBilling events={events} invoiceEventId={invoiceEventId} />}
   </div>;
 }
 
-function Metric({ label, value, detail, onClick, dialog, disabled, loading }: {
-  label: string; value: string; detail: string; onClick?: () => void; dialog?: boolean; disabled?: boolean; loading?: boolean
+function Metric({ label, value, detail, onClick, loading }: {
+  label: string; value: string; detail: string; onClick?: () => void; loading?: boolean
 }) {
   const contents = <>
     <span className="metric-label">{label}</span>
@@ -110,17 +113,22 @@ function Metric({ label, value, detail, onClick, dialog, disabled, loading }: {
     <span className="metric-detail">{detail}</span>
   </>;
   if (!onClick) return <article className="metric-card">{contents}</article>;
-  const Icon = dialog ? ChevronRight : ArrowUpRight;
-  return <button type="button" className="metric-card overview-metric-action" onClick={onClick} disabled={disabled}
-    aria-haspopup={dialog ? 'dialog' : undefined}>
-    <Icon size={16} aria-hidden="true" />
+  return <button type="button" className="metric-card overview-metric-action" onClick={onClick}>
+    <ArrowUpRight size={16} aria-hidden="true" />
     {contents}
   </button>;
 }
 
-function MissingStockMetric({ eventId, eventName }: { eventId: string; eventName: string | undefined }) {
+function isMissingStockBackdrop(event: MouseEvent<HTMLDialogElement>) {
+  if (event.target !== event.currentTarget) return false;
+  const bounds = event.currentTarget.getBoundingClientRect();
+  return event.clientX < bounds.left || event.clientX >= bounds.right || event.clientY < bounds.top || event.clientY >= bounds.bottom;
+}
+
+function MissingStockMetric({ eventId, eventName, stockItems = [] }: { eventId: string; eventName: string | undefined; stockItems: EventAudit['stock']['items'] | undefined }) {
   const { getToken } = useAuth();
   const dialog = useRef<HTMLDialogElement>(null);
+  const startedOnBackdrop = useRef(false);
   const dialogTitle = useId();
   const reportQuery = useInfiniteQuery({
     queryKey: ['reports', 'event-missing-stock', eventId],
@@ -135,58 +143,84 @@ function MissingStockMetric({ eventId, eventName }: { eventId: string; eventName
   });
   const report = reportQuery.data?.pages[0]?.data;
   const history = reportQuery.data?.pages.flatMap((page) => page.data.history.data) ?? [];
+  const units = new Map(stockItems.map((item) => [item.id, item.unit]));
+  const restorations = new Map<string, ReactNode[]>();
+  const reports = history.flatMap((entry) => {
+    const role = entry.actorRole === 'ADMIN' ? 'Admin' : entry.actorRole === 'DRIVER' ? 'Driver' : null;
+    const actorRole = role && (entry.actorRoleIsCurrent ? `Current role: ${role}` : role);
+    const action = { REPORTED: 'reported missing', CORRECTED: 'reported missing after correction', CONFIRMED: 'confirmed missing', RESTORED: 'restored' }[entry.type];
+    return entry.items.flatMap((item, index) => {
+      const line = <ActivityEntry key={`${entry.type}-${entry.id}-${item.itemId}`} createdAt={entry.createdAt}
+        actor={entry.actorDisplayName} actorRole={actorRole} note={index === 0 ? entry.reason : null}>
+        <StockActivitySubject quantity={item.quantity} name={item.itemName ?? 'Unknown item'} unit={units.get(item.itemId)} /> {action}
+      </ActivityEntry>;
+      if (entry.type !== 'RESTORED') return [line];
+      const itemRestorations = restorations.get(item.itemId) ?? [];
+      itemRestorations.push(line);
+      restorations.set(item.itemId, itemRestorations);
+      return [];
+    });
+  });
   const confirmed = report?.status === 'CONFIRMED';
+  const loading = Boolean(eventId) && reportQuery.isPending;
+  const counts = [
+    { label: 'Total missing', value: report && report.remainingQuantity + report.restoredQuantity, Icon: PackageMinus },
+    { label: 'Restored', value: report?.restoredQuantity, Icon: PackageCheck },
+    { label: 'Pending restore', value: report?.remainingQuantity, Icon: PackageSearch }
+  ];
   const detail = !eventId ? 'Choose an event above'
-    : report ? confirmed ? `Still missing · ${report.restoredQuantity} restored` : 'Reported before reconciliation'
-    : reportQuery.isError ? 'Unavailable · View details' : 'Loading missing stock…';
+    : report ? confirmed ? null : 'Reported before reconciliation'
+    : reportQuery.isError ? 'Unavailable · View details' : null;
 
   return <>
-    <Metric label="Missing items" value={report ? String(report.remainingQuantity) : '—'} detail={detail} loading={Boolean(eventId) && reportQuery.isPending}
-      onClick={() => dialog.current?.showModal()} dialog disabled={!eventId} />
-    <dialog ref={dialog} className="modal-card missing-stock-dialog" aria-labelledby={dialogTitle}>
+    <button className="metric-card overview-metric-action missing-stock-metric" type="button" disabled={!eventId} aria-haspopup="dialog"
+      aria-busy={loading} onClick={() => dialog.current?.showModal()}>
+      <ChevronRight size={16} aria-hidden="true" />
+      <span className="metric-label">Missing items</span>
+      <span className="missing-stock-counts missing-stock-summary">
+        {counts.map(({ label, value, Icon }) => <span className="missing-stock-count" key={label}>
+          <span className="missing-stock-count-label"><Icon size={14} aria-hidden="true" />{label}</span>
+          {loading ? <Skeleton className="missing-stock-count-loading" /> : <strong>{value?.toLocaleString('en-IN') ?? '—'}</strong>}
+        </span>)}
+      </span>
+      {detail && <span className="metric-detail">{detail}</span>}
+    </button>
+    <dialog ref={dialog} className="modal-card missing-stock-dialog" aria-labelledby={dialogTitle}
+      onPointerDown={(event) => { startedOnBackdrop.current = isMissingStockBackdrop(event); }}
+      onClick={(event) => {
+        if (startedOnBackdrop.current && isMissingStockBackdrop(event)) event.currentTarget.close();
+        startedOnBackdrop.current = false;
+      }}>
       <div className="modal-heading">
         <div><h2 id={dialogTitle}>Missing items</h2>{eventName && <p className="muted">{eventName}</p>}</div>
-        <button className="button button-secondary" type="button" onClick={() => dialog.current?.close()}>Close</button>
+        <ModalCloseButton onClick={() => dialog.current?.close()} />
       </div>
-      <div className="missing-stock-dialog-body">
+      <div className="missing-stock-dialog-body" role="region" aria-label="Missing item details" tabIndex={0}>
         {reportQuery.isPending && <LoadingState label="Loading missing stock" />}
         {reportQuery.isError && !report && <div role="alert"><p className="error-message">Could not load missing stock.</p><button type="button" className="button button-secondary" onClick={() => void reportQuery.refetch()}>Try again</button></div>}
         {report && <>
-          {history.length > 0 && <section className="missing-stock-history" aria-label="Missing stock history">
-            <h3>History</h3>
-            <ol className="missing-stock-timeline">{history.map((entry) => {
-              const role = entry.actorRole === 'ADMIN' ? 'Admin' : entry.actorRole === 'DRIVER' ? 'Driver' : null;
-              const action = { REPORTED: 'reported missing', CORRECTED: 'missing after correction', CONFIRMED: 'confirmed missing', RESTORED: 'restored' }[entry.type];
-              return <li key={`${entry.type}-${entry.id}`}>
-                <p className="missing-stock-meta">
-                  <time dateTime={entry.createdAt}>{dateTime(entry.createdAt)}</time>
-                  <span>{entry.actorDisplayName ?? 'Name unavailable'}{role && ` · ${role}${entry.actorRoleIsCurrent ? ' (current role)' : ''}`}</span>
-                </p>
-                <ul className="missing-stock-entry-items">{entry.items.map((item) => <li key={item.itemId}>
-                  <strong>{item.itemName ?? 'Unknown item'}</strong><span>{item.quantity} {action}</span>
-                </li>)}</ul>
-                {entry.reason && <p className="missing-stock-reason">{entry.reason}</p>}
-              </li>;
-            })}</ol>
-            {reportQuery.hasNextPage && <button className="button button-secondary" type="button" disabled={reportQuery.isFetchingNextPage} onClick={() => void reportQuery.fetchNextPage()}>{reportQuery.isFetchingNextPage ? 'Loading…' : 'Load more history'}</button>}
-          </section>}
           {history.length === 0 && report.items.length === 0 && <p className="muted">No missing items recorded for this event.</p>}
           {report.items.length > 0 && <section className="missing-stock-history" aria-label="Item balances and billing">
             <h3>{confirmed ? 'Item balances and billing' : 'Reported item balances'}</h3>
+            {!confirmed && <p className="muted">Counts are based on reports until reconciliation is finalized.</p>}
             {confirmed && report.items.some((item) => item.invoices.length > 0) && <p className="muted">Payment amounts apply to the entire linked invoice.</p>}
             <ul className="missing-stock-list">{report.items.map((item) => <li key={item.itemId}>
-              <div>
-                <strong>{item.itemName ?? 'Unknown item'}</strong>
-                {confirmed && <p className="muted">{item.missingQuantity} confirmed · {item.restoredQuantity} restored</p>}
-                {confirmed && item.invoices.length === 0 && <p className="muted">No issued shortage invoice</p>}
-                {item.invoices.map((invoice) => <div className="missing-stock-billing" key={invoice.id}>
-                  <p><strong>{invoice.invoiceNumber ?? 'Issued invoice'}</strong> · {invoice.paidMinor > 0 ? `Payment received ${money(invoice.paidMinor)}` : 'No payment received'}</p>
-                  <p className="muted">{invoice.creditedMinor > 0 && `${money(invoice.creditedMinor)} waived · `}Due {money(invoice.dueMinor)}</p>
-                </div>)}
-              </div>
-              <span>{item.remainingQuantity} {confirmed ? 'still missing' : 'reported missing'}</span>
+              <h4>{item.itemName ?? 'Unknown item'}</h4>
+              <dl className="missing-stock-counts">
+                <div><dt>Missing</dt><dd>{item.missingQuantity.toLocaleString('en-IN')}</dd></div>
+                <div><dt>Restored</dt><dd>{item.restoredQuantity.toLocaleString('en-IN')}</dd></div>
+                <div><dt>Pending restore</dt><dd>{item.remainingQuantity.toLocaleString('en-IN')}</dd></div>
+              </dl>
+              {restorations.has(item.itemId) && <ol className="activity-list" aria-label="Restorations">{restorations.get(item.itemId)}</ol>}
+              {confirmed && item.invoices.length === 0 && <p className="muted">No issued shortage invoice</p>}
+              {item.invoices.map((invoice) => <MissingStockInvoice key={invoice.id} invoice={invoice} />)}
             </li>)}</ul>
           </section>}
+          {reports.length > 0 && <section className="missing-stock-history" aria-label="Missing stock history">
+            <h3>History</h3>
+            <ol className="activity-list">{reports}</ol>
+          </section>}
+          {reportQuery.hasNextPage && <button className="button button-secondary missing-stock-more" type="button" disabled={reportQuery.isFetchingNextPage} onClick={() => void reportQuery.fetchNextPage()}>{reportQuery.isFetchingNextPage ? 'Loading…' : 'Load more history'}</button>}
           {reportQuery.isFetchNextPageError && <p className="error-message" role="alert">Could not load more history. Try again.</p>}
           {reportQuery.isRefetchError && !reportQuery.isFetchNextPageError && <p className="error-message" role="alert">Could not refresh these counts. <button className="text-button" type="button" onClick={() => void reportQuery.refetch()}>Try again</button></p>}
         </>}
@@ -195,24 +229,45 @@ function MissingStockMetric({ eventId, eventName }: { eventId: string; eventName
   </>;
 }
 
-const commonUnits = new Map<string, readonly [string, string]>(
-  ([['piece', 'pieces'], ['unit', 'units'], ['box', 'boxes'], ['set', 'sets']] as const).flatMap(([singular, plural]) => [
-    [singular, [singular, plural]], [plural, [singular, plural]]
-  ])
-);
+function MissingStockInvoice({ invoice }: { invoice: EventMissingStock['items'][number]['invoices'][number] }) {
+  const label = invoice.invoiceNumber ? `Invoice ${invoice.invoiceNumber}` : 'Issued invoice';
+  const total = invoice.totalMinor ?? invoice.paidMinor + invoice.creditedMinor + invoice.dueMinor;
+  const recorded = { PAYMENT: 0, WAIVER: 0 };
+  for (const entry of invoice.activity) recorded[entry.type] += entry.amountMinor;
+  const paid = recorded.PAYMENT <= invoice.paidMinor ? recorded.PAYMENT : 0;
+  const waived = recorded.WAIVER <= invoice.creditedMinor ? recorded.WAIVER : 0;
+  return <ul className="activity-list missing-stock-billing" aria-label={label}>
+    <ActivityEntry createdAt={invoice.createdAt}>
+      <strong>{label}</strong> totals <strong className="activity-quantity">{money(total)}</strong>
+      {invoice.createdAt && <> · Created{invoice.createdByDisplayName && <> by <strong>{invoice.createdByDisplayName}</strong></>}</>}
+    </ActivityEntry>
+    {invoice.activity.filter((entry) => entry.type === 'PAYMENT' ? paid > 0 : waived > 0).map((entry) => (
+      <ActivityEntry key={`${entry.type}-${entry.id}`} createdAt={entry.createdAt}>
+        <strong className="activity-quantity">{money(entry.amountMinor)}</strong> {entry.type === 'PAYMENT' ? 'payment received' : 'waived'} for <strong>{label}</strong>
+        {entry.actorDisplayName && <> · Recorded by <strong>{entry.actorDisplayName}</strong></>}
+      </ActivityEntry>
+    ))}
+    {invoice.paidMinor > paid && <li className="activity-entry"><strong>{money(invoice.paidMinor - paid)}</strong> {paid > 0 ? 'in other payments received' : 'payment received'}</li>}
+    {invoice.paidMinor === 0 && <li className="activity-entry">No payment received</li>}
+    {invoice.creditedMinor > waived && <li className="activity-entry"><strong>{money(invoice.creditedMinor - waived)}</strong> {waived > 0 ? 'in other waivers' : 'waived'}</li>}
+    <li className="activity-entry">Balance due <strong>{money(invoice.dueMinor)}</strong></li>
+  </ul>;
+}
+
 const paymentMethods: Record<string, string> = {
   UPI: 'UPI', CASH: 'Cash', BANK_TRANSFER: 'Bank transfer', CARD: 'Card', CHEQUE: 'Cheque'
 };
+
+function StockActivitySubject({ quantity, name, unit }: { quantity: number | null; name: string; unit: string | undefined }) {
+  return <>{quantity !== null && <><strong className="activity-quantity">{formatStockQuantity(quantity, unit)}</strong>{' '}</>}<strong>{name}</strong></>;
+}
 
 function EventActivity({ audit, loading, onNext }: { audit: EventAudit; loading: boolean; onNext: (source: ActivitySource, cursor: string) => void }) {
   const { stock, invoices, payments } = audit;
   const items = new Map(stock.items.map((item) => [item.id, item]));
   function stockSubject(itemId: string, quantity: number, fallbackName?: string | null) {
     const item = items.get(itemId);
-    const name = item?.name ?? fallbackName ?? 'Item unavailable';
-    const unit = item?.unit ?? 'unit';
-    const displayUnit = commonUnits.get(unit.toLowerCase())?.[quantity === 1 ? 0 : 1] ?? unit;
-    return <>{quantity > 0 && <><strong className="activity-quantity">{quantity.toLocaleString('en-IN')} {displayUnit}</strong>{' '}</>}<strong>{name}</strong></>;
+    return <StockActivitySubject quantity={quantity > 0 ? quantity : null} name={item?.name ?? fallbackName ?? 'Item unavailable'} unit={item?.unit} />;
   }
 
   const trips = stock.trips.data.flatMap((trip) => {
@@ -303,11 +358,12 @@ function describeEventMovement(movement: EventAudit['stock']['movements']['data'
   }
 }
 
-function ActivityEntry({ createdAt, actor, note, children }: { createdAt: string; actor?: string | null; note?: string; children: ReactNode }) {
+function ActivityEntry({ createdAt, actor, actorRole, note, children }: { createdAt?: string | undefined; actor?: string | null; actorRole?: string | null; note?: string | null; children: ReactNode }) {
   return <li className="activity-entry">
     {children}
     {actor !== undefined && <> by {actor ? <strong>{actor}</strong> : 'an unknown user'}</>}
-    {' '}<time dateTime={createdAt}>({dateTime(createdAt)})</time>
+    {actorRole && <span className="activity-meta"> ({actorRole})</span>}
+    {createdAt && <> <time dateTime={createdAt}>({dateTime(createdAt)})</time></>}
     {note && <span className="activity-meta"> · {note}</span>}
   </li>;
 }

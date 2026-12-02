@@ -6,6 +6,7 @@ import { toast } from 'sonner';
 import { z } from 'zod';
 import { apiRequest } from '../../shared/api.js';
 import { EmptyState, ErrorState, LoadingState } from '../../shared/components/data-state.js';
+import { ModalCloseButton } from '../../shared/components/modal.js';
 import { RefreshButton } from '../../shared/components/tooltip.js';
 import { UserInvitations } from './user-invitations.js';
 
@@ -271,7 +272,7 @@ function AccountDialog({ user, action, pending, error, onClose, onSave }: {
     onSave(change, reason.trim() || actionLabels[action]);
   }
   return <dialog ref={dialog} className="modal-card account-dialog" aria-labelledby="account-dialog-title" onCancel={(event) => { event.preventDefault(); close(); }}>
-    <div className="modal-heading"><h2 id="account-dialog-title">{actionLabels[action]}</h2></div>
+    <div className="modal-heading"><h2 id="account-dialog-title">{actionLabels[action]}</h2><ModalCloseButton disabled={pending} onClick={close} /></div>
     <p className="account-dialog-user">{user.displayName}</p>
     {action === 'details' ? <>
       <dl className="account-details">
@@ -282,7 +283,6 @@ function AccountDialog({ user, action, pending, error, onClose, onSave }: {
         <dt>Verification</dt><dd>{user.verified ? 'Verified' : 'Under verification'}</dd>
         <dt>Access</dt><dd>{user.active ? 'Active' : 'Inactive'} · {user.blocked ? 'Blocked' : 'Unblocked'}</dd>
       </dl>
-      <div className="modal-actions"><button className="button button-secondary" type="button" onClick={close}>Close</button></div>
     </> : <form className="account-dialog-form" onSubmit={submit}>
       {action === 'role' ? <>
         <label htmlFor="account-role">Workspace role</label>

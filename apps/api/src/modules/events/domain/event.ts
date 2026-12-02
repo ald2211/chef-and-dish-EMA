@@ -22,9 +22,12 @@ export interface EventListQuery {
   status?: EventStatus;
   limit: number;
   after?: string;
+  page?: number;
 }
 
 export interface EventPage {
   events: EventRecord[];
   nextCursor: string | null;
+  page?: number;
+  totalPages?: number;
 }
