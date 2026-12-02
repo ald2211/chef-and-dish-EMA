@@ -5,6 +5,8 @@ import { createRoot } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createRouter, RouterProvider } from '@tanstack/react-router';
 import { routeTree } from './routeTree.gen.js';
+import { WorkspaceToaster } from './shared/components/sonner.js';
+import { TooltipProvider } from './shared/components/tooltip.js';
 import './styles.css';
 
 const sentryDsn = import.meta.env.VITE_SENTRY_DSN;
@@ -23,7 +25,10 @@ if (!publishableKey) {
   root.render(
     <React.StrictMode>
       <ClerkProvider publishableKey={publishableKey}>
-        <QueryClientProvider client={queryClient}><RouterProvider router={router} /></QueryClientProvider>
+        <QueryClientProvider client={queryClient}>
+          <TooltipProvider delayDuration={350}><RouterProvider router={router} /></TooltipProvider>
+          <WorkspaceToaster />
+        </QueryClientProvider>
       </ClerkProvider>
     </React.StrictMode>
   );

@@ -1,5 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { useAuth } from '@clerk/react';
+import { toast } from 'sonner';
+import { LoadingState } from '../../shared/components/data-state.js';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
 import { apiRequest, eventStockLinesSchema, itemPageSchema } from '../../shared/api.js';
@@ -26,7 +28,7 @@ export function AdminEventReconciliation({ eventId, finalized }: { eventId: stri
   const queryClient = useQueryClient();
   const [allocations, setAllocations] = useState<Record<string, AllocationInput>>({});
   const [reconciliationKey, setReconciliationKey] = useState(newKey);
-  const [feedback, setFeedback] = useState<{ error: boolean; text: string } | null>(null);
+  const [feedback, setFeedback] = useState<string | null>(null);
   const itemsQuery = useQuery({
     queryKey: ['inventory', 'items', 'event-reconciliation'],
     queryFn: async () => apiRequest('/inventory/items?limit=100', requireToken(await getToken()), itemPageSchema)
@@ -43,7 +45,7 @@ export function AdminEventReconciliation({ eventId, finalized }: { eventId: stri
       { method: 'POST', headers: { 'Idempotency-Key': reconciliationKey }, body: JSON.stringify(body) }
     ),
     onSuccess: async () => {
-      setFeedback({ error: false, text: 'Event stock reconciliation finalized.' });
+      toast.success('Event stock reconciliation finalized.');
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['reports', 'event-audit', eventId] }),
         queryClient.invalidateQueries({ queryKey: ['reports', 'event-missing-stock', eventId] }),
@@ -85,7 +87,7 @@ export function AdminEventReconciliation({ eventId, finalized }: { eventId: stri
     });
     const parsed = reconciliationSchema.safeParse({ lines });
     if (!parsed.success || lines.some((line, index) => line.damagedQuantity + line.missingQuantity !== outstanding[index]?.quantity)) {
-      setFeedback({ error: true, text: 'Review each count and account for every unit still to reconcile.' });
+      setFeedback('Review each count and account for every unit still to reconcile.');
       return;
     }
     setFeedback(null);
@@ -94,8 +96,8 @@ export function AdminEventReconciliation({ eventId, finalized }: { eventId: stri
 
   return <section className="panel">
     <div className="panel-heading"><div><p className="eyebrow">EVENT CLOSEOUT</p><h2>Approve reports and reconcile stock</h2><p className="muted">Review the reported counts and confirm the final shortages. Returned stock becomes available when the event closes.</p></div></div>
-    {finalized && (!feedback || feedback.error) && <p className="success-message">Reconciliation has already been finalized for this event.</p>}
-    {!finalized && !stockChecked && !outstandingQuery.isError && <p className="muted" role="status">Checking outstanding stock…</p>}
+    {finalized && <p className="success-message">Reconciliation has already been finalized for this event.</p>}
+    {!finalized && !stockChecked && !outstandingQuery.isError && <LoadingState label="Checking outstanding stock" layout="table" />}
     {!finalized && outstandingQuery.isError && <div role="alert">
       <p className="error-message">{outstandingQuery.error.message}</p>
       <button className="button button-secondary button-small" type="button" disabled={outstandingQuery.isFetching} onClick={() => void outstandingQuery.refetch()}>Check stock again</button>
@@ -131,7 +133,7 @@ export function AdminEventReconciliation({ eventId, finalized }: { eventId: stri
       })}
       <button className="button" type="submit" disabled={!canSubmit || invalidAllocation}>{reconcile.isPending ? 'Finalizing…' : 'Approve and finalize stock'}</button>
     </form>}
-    {feedback && (!finalized || !feedback.error) && <p className={feedback.error ? 'error-message' : 'success-message'} role="status">{feedback.text}</p>}
+    {feedback && !finalized && <p className="error-message" role="status">{feedback}</p>}
     {!finalized && reconcile.isError && <p className="error-message" role="alert">{reconcile.error.message}</p>}
   </section>;
 }

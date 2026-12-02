@@ -2,16 +2,18 @@ import type { ComponentProps, ReactNode } from 'react';
 
 // Source-owned shadcn/ui primitives, adapted to the workspace tokens.
 const buttonVariants = {
-  default: 'border-transparent bg-primary text-primary-foreground hover:bg-primary-hover',
-  outline: 'border-border bg-card text-foreground hover:bg-accent hover:text-accent-foreground',
-  ghost: 'border-transparent bg-transparent text-inherit hover:bg-accent hover:text-accent-foreground'
+  default: '',
+  outline: 'button-secondary',
+  ghost: 'button-ghost'
 };
 
-export function Button({ className = '', variant = 'default', type = 'button', ...props }: ComponentProps<'button'> & { variant?: keyof typeof buttonVariants }) {
+export function Button({ className = '', variant = 'default', size = 'default', type = 'button', ...props }: ComponentProps<'button'> & {
+  variant?: keyof typeof buttonVariants; size?: 'default' | 'icon'
+}) {
   return <button
     data-slot="button"
     type={type}
-    className={`inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-md border px-3.5 text-sm leading-5 font-semibold transition-colors disabled:pointer-events-none disabled:opacity-55 motion-reduce:transition-none ${buttonVariants[variant]} ${className}`}
+    className={['button', buttonVariants[variant], size === 'icon' ? 'button-icon' : '', className].filter(Boolean).join(' ')}
     {...props}
   />;
 }
@@ -21,7 +23,7 @@ export function Input({ className = '', ...props }: ComponentProps<'input'>) {
 }
 
 export function Skeleton({ className = '' }: { className?: string }) {
-  return <div data-slot="skeleton" aria-hidden="true" className={`rounded-md bg-muted motion-safe:animate-pulse ${className}`} />;
+  return <span data-slot="skeleton" aria-hidden="true" className={`skeleton ${className}`} />;
 }
 
 export function Table({ label, className = '', containerClassName = '', children }: { label: string; className?: string; containerClassName?: string; children: ReactNode }) {

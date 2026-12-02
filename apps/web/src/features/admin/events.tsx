@@ -1,6 +1,8 @@
 import { useMemo, useState } from 'react';
 import { useAuth } from '@clerk/react';
 import { CalendarPlus } from 'lucide-react';
+import { toast } from 'sonner';
+import { ErrorState, LoadingState } from '../../shared/components/data-state.js';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
 import { apiRequest, apiRequestNoContent, eventAuditResponseSchema, eventSchema, eventStockLinesSchema, itemPageSchema } from '../../shared/api.js';
@@ -27,7 +29,7 @@ export function AdminEvents() {
   const [modal, setModal] = useState<'create' | 'edit' | 'delete' | null>(null);
   const [selected, setSelected] = useState<z.infer<typeof pageSchema>['data'][number] | null>(null);
   const [openedEvent, setOpenedEvent] = useState<z.infer<typeof pageSchema>['data'][number] | null>(null);
-  const [feedback, setFeedback] = useState('');
+  const [formError, setFormError] = useState('');
   const [searchKey, setSearchKey] = useState('');
   const [statusKey, setStatusKey] = useState('ALL');
   const query = useInfiniteQuery({
@@ -43,10 +45,10 @@ export function AdminEvents() {
       if (selected) return apiRequest(`/events/${selected.id}`, tokenOrThrow(await getToken()), z.object({ data: z.unknown() }), { method: 'PATCH', body: JSON.stringify(body) });
       return apiRequest('/events', tokenOrThrow(await getToken()), z.object({ data: z.unknown() }), { method: 'POST', body: JSON.stringify(body) });
     },
-    onSuccess: async () => { setModal(null); setSelected(null); setFeedback(selected ? 'Event updated.' : 'Event created.'); await client.invalidateQueries({ queryKey: ['events'] }); }
+    onSuccess: async () => { setModal(null); setSelected(null); toast.success(selected ? 'Event updated.' : 'Event created.'); await client.invalidateQueries({ queryKey: ['events'] }); }
   });
-  const remove = useMutation({ mutationFn: async () => { if (!selected) return; await apiRequestNoContent(`/events/${selected.id}`, tokenOrThrow(await getToken()), { method: 'DELETE' }); }, onSuccess: async () => { setModal(null); setFeedback('Event deleted.'); setSelected(null); await client.invalidateQueries({ queryKey: ['events'] }); } });
-  const assign = useMutation({ mutationFn: async ({ eventId, clerkUserId }: { eventId: string; clerkUserId: string }) => apiRequestNoContent(`/events/${eventId}/drivers`, tokenOrThrow(await getToken()), { method: 'POST', body: JSON.stringify({ clerkUserId }) }), onSuccess: async (_result, { eventId, clerkUserId }) => { setFeedback('Driver assigned.'); setOpenedEvent((current) => current?.id === eventId ? { ...current, assignedDriverClerkUserIds: [...new Set([...current.assignedDriverClerkUserIds, clerkUserId])] } : current); await client.invalidateQueries({ queryKey: ['events'] }); } });
+  const remove = useMutation({ mutationFn: async () => { if (!selected) return; await apiRequestNoContent(`/events/${selected.id}`, tokenOrThrow(await getToken()), { method: 'DELETE' }); }, onSuccess: async () => { setModal(null); toast.success('Event deleted.'); setSelected(null); await client.invalidateQueries({ queryKey: ['events'] }); } });
+  const assign = useMutation({ mutationFn: async ({ eventId, clerkUserId }: { eventId: string; clerkUserId: string }) => apiRequestNoContent(`/events/${eventId}/drivers`, tokenOrThrow(await getToken()), { method: 'POST', body: JSON.stringify({ clerkUserId }) }), onSuccess: async (_result, { eventId, clerkUserId }) => { toast.success('Driver assigned.'); setOpenedEvent((current) => current?.id === eventId ? { ...current, assignedDriverClerkUserIds: [...new Set([...current.assignedDriverClerkUserIds, clerkUserId])] } : current); await client.invalidateQueries({ queryKey: ['events'] }); } });
   const changeStatus = useMutation({
     mutationFn: async ({ event, status }: { event: z.infer<typeof pageSchema>['data'][number]; status: 'ACTIVE' | 'CLOSED' }) => apiRequest(
       `/events/${event.id}`, tokenOrThrow(await getToken()), eventResponseSchema,
@@ -54,7 +56,7 @@ export function AdminEvents() {
     ),
     onSuccess: async ({ data }, { event, status }) => {
       setOpenedEvent((current) => current?.id === data.id ? data : current);
-      setFeedback(`Event ${status === 'ACTIVE' ? 'started' : 'closed'}.`);
+      toast.success(`Event ${status === 'ACTIVE' ? 'started' : 'closed'}.`);
       await Promise.all([
         client.invalidateQueries({ queryKey: ['events'] }),
         client.invalidateQueries({ queryKey: ['inventory', 'outstanding', event.id] }),
@@ -69,7 +71,7 @@ export function AdminEvents() {
   const events = query.data?.pages.flatMap((page) => page.data) ?? [];
   const driverNames = useMemo(() => new Map((driversQuery.data?.data ?? []).map((driver) => [driver.clerkUserId, driver.displayName])), [driversQuery.data]);
   function applyFilters() { setSearchKey(search.trim()); setStatusKey(status); }
-  function submit(formData: FormData) { const parsed = formSchema.safeParse({ name: formData.get('name'), startsAt: formData.get('startsAt'), location: formData.get('location'), status: formData.get('status') }); if (!parsed.success) { setFeedback('Enter a name, date, and location.'); return; } save.mutate(parsed.data); }
+  function submit(formData: FormData) { const parsed = formSchema.safeParse({ name: formData.get('name'), startsAt: formData.get('startsAt'), location: formData.get('location'), status: formData.get('status') }); if (!parsed.success) { setFormError('Enter a name, date, and location.'); return; } setFormError(''); save.mutate(parsed.data); }
   if (openedEvent) return <EventDetails
     event={openedEvent}
     driverNames={driverNames}
@@ -82,17 +84,16 @@ export function AdminEvents() {
     statusError={changeStatus.isError ? changeStatus.error.message : undefined}
     onChangeStatus={(status) => changeStatus.mutate({ event: openedEvent, status })}
     onBack={() => { setOpenedEvent(null); changeStatus.reset(); assign.reset(); }}
-    onEdit={() => { setOpenedEvent(null); setSelected(openedEvent); setModal('edit'); }}
+    onEdit={() => { setOpenedEvent(null); setSelected(openedEvent); setFormError(''); save.reset(); setModal('edit'); }}
   />;
   return <div className="dashboard-grid">
-    <section className="section-heading"><div><p className="eyebrow">SCHEDULING</p><h1>Events</h1><p className="muted">Create events, assign drivers, and manage their status.</p></div><button className="button" type="button" onClick={() => { setSelected(null); setModal('create'); }}><CalendarPlus aria-hidden="true" size={17} />Add event</button></section>
-    {feedback && <p className="success-message" role="status">{feedback}</p>}
+    <section className="section-heading"><div><p className="eyebrow">SCHEDULING</p><h1>Events</h1><p className="muted">Create events, assign drivers, and manage their status.</p></div><button className="button" type="button" onClick={() => { setSelected(null); setFormError(''); save.reset(); setModal('create'); }}><CalendarPlus aria-hidden="true" size={17} />Add event</button></section>
     <section className="panel"><div className="event-filters"><label>Search events<input type="search" value={search} onChange={(event) => setSearch(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') applyFilters(); }} placeholder="Event name or location" /></label><label>Status<select value={status} onChange={(event) => setStatus(event.target.value)}><option value="ALL">All statuses</option>{statusSchema.options.map((value) => <option key={value} value={value}>{labels[value]}</option>)}</select></label><button className="button button-secondary" type="button" onClick={applyFilters}>Apply</button></div>
-      {query.isPending ? <p className="muted">Loading events…</p> : query.isError ? <p className="error-message">{query.error.message}</p> : events.length === 0 ? <div className="empty-state"><h2>No events found</h2><p className="muted">Try another search or add your first event.</p></div> : <div className="managed-event-list">{events.map((event) => <EventCard key={event.id} event={event} driverNames={driverNames} drivers={driversQuery.data?.data ?? []} assigning={assign.isPending} onAssign={(clerkUserId) => assign.mutate({ eventId: event.id, clerkUserId })} onOpen={() => setOpenedEvent(event)} onEdit={() => { setSelected(event); setModal('edit'); }} onDelete={() => { setSelected(event); setModal('delete'); }} />)}</div>}
+      {query.isPending ? <LoadingState label="Loading events" layout="cards" className="managed-event-list" /> : query.isError ? <ErrorState title="Could not load events" message={query.error.message} onRetry={() => void query.refetch()} retrying={query.isFetching} /> : events.length === 0 ? <div className="empty-state"><h2>No events found</h2><p className="muted">Try another search or add your first event.</p></div> : <div className="managed-event-list">{events.map((event) => <EventCard key={event.id} event={event} driverNames={driverNames} drivers={driversQuery.data?.data ?? []} assigning={assign.isPending} onAssign={(clerkUserId) => assign.mutate({ eventId: event.id, clerkUserId })} onOpen={() => setOpenedEvent(event)} onEdit={() => { setSelected(event); setFormError(''); save.reset(); setModal('edit'); }} onDelete={() => { setSelected(event); setModal('delete'); }} />)}</div>}
       {query.hasNextPage && <button className="button button-secondary" type="button" disabled={query.isFetchingNextPage} onClick={() => void query.fetchNextPage()}>{query.isFetchingNextPage ? 'Loading…' : 'Load more'}</button>}
     </section>
     {assign.isError && <p className="error-message">{assign.error.message}</p>}
-    {(modal === 'create' || modal === 'edit') && <Modal title={modal === 'create' ? 'Add event' : 'Edit event'} onClose={() => { setModal(null); setSelected(null); }}><form action={submit} className="event-modal-form"><label>Event name<input name="name" maxLength={160} required defaultValue={selected?.name ?? ''} placeholder="Weekend catering" /></label><label>Starts at<input name="startsAt" type="datetime-local" required defaultValue={localDateTime(selected?.startsAt)} /></label><label>Location<input name="location" maxLength={240} required defaultValue={selected?.location ?? ''} placeholder="Venue or address" /></label><input type="hidden" name="status" value={selected?.status ?? 'UPCOMING'} />{save.isError && <p className="error-message">{save.error.message}</p>}<div className="modal-actions"><button className="button button-secondary" type="button" onClick={() => setModal(null)}>Cancel</button><button className="button" disabled={save.isPending}>{save.isPending ? 'Saving…' : 'Save event'}</button></div></form></Modal>}
+    {(modal === 'create' || modal === 'edit') && <Modal title={modal === 'create' ? 'Add event' : 'Edit event'} onClose={() => { setModal(null); setSelected(null); }}><form action={submit} className="event-modal-form"><label>Event name<input name="name" maxLength={160} required defaultValue={selected?.name ?? ''} placeholder="Weekend catering" /></label><label>Starts at<input name="startsAt" type="datetime-local" required defaultValue={localDateTime(selected?.startsAt)} /></label><label>Location<input name="location" maxLength={240} required defaultValue={selected?.location ?? ''} placeholder="Venue or address" /></label><input type="hidden" name="status" value={selected?.status ?? 'UPCOMING'} />{(formError || save.isError) && <p className="error-message" role="alert">{formError || save.error?.message}</p>}<div className="modal-actions"><button className="button button-secondary" type="button" onClick={() => setModal(null)}>Cancel</button><button className="button" disabled={save.isPending}>{save.isPending ? 'Saving…' : 'Save event'}</button></div></form></Modal>}
     {modal === 'delete' && selected && <Modal title="Delete event?" onClose={() => setModal(null)}><p>Delete <strong>{selected.name}</strong>? This cannot be undone. Events with stock, invoice, or payroll history cannot be deleted.</p>{remove.isError && <p className="error-message">{remove.error.message}</p>}<div className="modal-actions"><button className="button button-secondary" type="button" onClick={() => setModal(null)}>Cancel</button><button className="button button-danger" type="button" disabled={remove.isPending} onClick={() => remove.mutate()}>{remove.isPending ? 'Deleting…' : 'Delete event'}</button></div></Modal>}
   </div>;
 }
@@ -150,11 +151,11 @@ function EventDetails({ event, driverNames, drivers, assigning, assignmentError,
         <Metric label="Closeout" value={event.status === 'CLOSED' ? 'Closed' : audit?.stock.reconciliation ? 'Finalized' : 'Open'} detail={audit?.stock.reconciliation ? dateTime(audit.stock.reconciliation.createdAt) : 'Review after driver returns'} />
       </section>
       <section className="panel"><div className="panel-heading"><div><p className="eyebrow">EVENT STOCK SUMMARY</p><h2>Items used for this event</h2><p className="muted">Totals update as drivers record loads and returns.</p></div></div>
-        {auditQuery.isPending || outstandingQuery.isPending ? <p className="muted">Loading event stock…</p> : auditQuery.isError || outstandingQuery.isError ? <p className="error-message" role="alert">{auditQuery.error?.message ?? outstandingQuery.error?.message}</p> : itemTotals.size === 0 ? <p className="muted">No items have been recorded for this event yet.</p> : <div className="inventory-table-wrap"><table className="inventory-table"><thead><tr><th>Item</th><th>Loaded</th><th>Returned</th><th>Awaiting close</th><th>Reported missing</th><th>Confirmed missing</th><th>Still to return</th></tr></thead><tbody>{[...itemTotals].map(([itemId, total]) => <tr key={itemId}><th scope="row">{names.get(itemId) ?? itemId}</th><td>{total.loaded}</td><td>{total.returned}</td><td>{total.awaitingClose}</td><td>{total.reportedMissing}</td><td>{total.confirmedMissing}</td><td>{total.stillToReturn}</td></tr>)}</tbody></table></div>}
+        {auditQuery.isPending || outstandingQuery.isPending ? <LoadingState label="Loading event stock" layout="table" /> : auditQuery.isError || outstandingQuery.isError ? <p className="error-message" role="alert">{auditQuery.error?.message ?? outstandingQuery.error?.message}</p> : itemTotals.size === 0 ? <p className="muted">No items have been recorded for this event yet.</p> : <div className="inventory-table-wrap"><table className="inventory-table"><thead><tr><th>Item</th><th>Loaded</th><th>Returned</th><th>Awaiting close</th><th>Reported missing</th><th>Confirmed missing</th><th>Still to return</th></tr></thead><tbody>{[...itemTotals].map(([itemId, total]) => <tr key={itemId}><th scope="row">{names.get(itemId) ?? itemId}</th><td>{total.loaded}</td><td>{total.returned}</td><td>{total.awaitingClose}</td><td>{total.reportedMissing}</td><td>{total.confirmedMissing}</td><td>{total.stillToReturn}</td></tr>)}</tbody></table></div>}
       </section>
     </>}
     {tab === 'activity' && <section className="panel"><div className="panel-heading"><div><p className="eyebrow">DRIVER ACTIVITY</p><h2>Loads and returns</h2><p className="muted">Driver updates and corrections recorded for this event.</p></div></div>
-      {auditQuery.isPending ? <p className="muted">Loading event history…</p> : auditQuery.isError ? <p className="error-message" role="alert">{auditQuery.error.message}</p> : !trips.length ? <p className="muted">No trips recorded for this event yet.</p> : <div className="driver-history-list">{[...trips].reverse().map((trip) => <article className="driver-history-card" key={trip.id}><span className={`driver-history-icon ${trip.operation.toLowerCase()}`}>{trip.operation === 'LOAD' ? '↑' : '↓'}</span><div className="driver-history-content"><div className="driver-history-heading"><div><strong>{trip.operation === 'LOAD' ? 'Loaded items' : 'Returned items'}</strong>{trip.correctsTripId && <span className="driver-correction-tag">Correction</span>}</div><time>{dateTime(trip.createdAt)}</time></div><p className="muted">Recorded by {trip.actorDisplayName ?? 'Name unavailable'}</p><ul>{trip.lines.map((line) => <li key={line.itemId}><span>{names.get(line.itemId) ?? line.itemId}</span><strong>{trip.operation === 'LOAD' ? `${line.quantity} loaded` : `${line.quantity} returned`}</strong>{line.damagedQuantity > 0 && <small>{line.damagedQuantity} damaged {trip.damageApprovalStatus === 'PENDING' ? 'reported - awaiting admin review' : 'approved'}</small>}{line.missingQuantity > 0 && <small>{line.missingQuantity} reported missing</small>}</li>)}</ul>{trip.correctionReason && <p className="driver-history-reason">Correction reason: {trip.correctionReason}</p>}</div></article>)}</div>}
+      {auditQuery.isPending ? <LoadingState label="Loading event history" /> : auditQuery.isError ? <p className="error-message" role="alert">{auditQuery.error.message}</p> : !trips.length ? <p className="muted">No trips recorded for this event yet.</p> : <div className="driver-history-list">{[...trips].reverse().map((trip) => <article className="driver-history-card" key={trip.id}><span className={`driver-history-icon ${trip.operation.toLowerCase()}`}>{trip.operation === 'LOAD' ? '↑' : '↓'}</span><div className="driver-history-content"><div className="driver-history-heading"><div><strong>{trip.operation === 'LOAD' ? 'Loaded items' : 'Returned items'}</strong>{trip.correctsTripId && <span className="driver-correction-tag">Correction</span>}</div><time>{dateTime(trip.createdAt)}</time></div><p className="muted">Recorded by {trip.actorDisplayName ?? 'Name unavailable'}</p><ul>{trip.lines.map((line) => <li key={line.itemId}><span>{names.get(line.itemId) ?? line.itemId}</span><strong>{trip.operation === 'LOAD' ? `${line.quantity} loaded` : `${line.quantity} returned`}</strong>{line.damagedQuantity > 0 && <small>{line.damagedQuantity} damaged {trip.damageApprovalStatus === 'PENDING' ? 'reported - awaiting admin review' : 'approved'}</small>}{line.missingQuantity > 0 && <small>{line.missingQuantity} reported missing</small>}</li>)}</ul>{trip.correctionReason && <p className="driver-history-reason">Correction reason: {trip.correctionReason}</p>}</div></article>)}</div>}
     </section>}
     {tab === 'drivers' && <EventDriverAssignments event={event} driverNames={driverNames} drivers={drivers} assigning={assigning} error={assignmentError} onAssign={onAssign} onEventUpdated={onEventUpdated} />}
     {tab === 'invoices' && <AdminEventInvoices eventId={event.id} eventName={event.name} />}
@@ -193,6 +194,7 @@ function EventDriverAssignments({ event, driverNames, drivers, assigning, error,
       onEventUpdated(data);
       await client.invalidateQueries({ queryKey: ['events'] });
       setDriverToRemove(null);
+      toast.success('Driver removed.');
     }
   });
   const closeRemoval = () => { if (!removeDriver.isPending) setDriverToRemove(null); };
@@ -209,7 +211,6 @@ function EventDriverAssignments({ event, driverNames, drivers, assigning, error,
         </li>;
       })}
     </ul> : <p className="muted">No drivers are assigned to this event yet.</p>}
-    {removeDriver.isSuccess && <p className="success-message" role="status">Driver removed.</p>}
     {driverToRemove && <Modal title="Remove this driver?" onClose={closeRemoval}>
       <p>{driverNames.get(driverToRemove) ?? driverToRemove} will lose access to this event.</p>
       {removeDriver.isError && <p className="error-message" role="alert">{removeDriver.error.message}</p>}

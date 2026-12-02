@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useAuth } from '@clerk/react';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type InfiniteData } from '@tanstack/react-query';
-import { Ellipsis, RefreshCw, Search } from 'lucide-react';
+import { Ellipsis, Search } from 'lucide-react';
+import { toast } from 'sonner';
 import { z } from 'zod';
 import { apiRequest } from '../../shared/api.js';
 import { EmptyState, ErrorState, LoadingState } from '../../shared/components/data-state.js';
+import { RefreshButton } from '../../shared/components/tooltip.js';
 import { UserInvitations } from './user-invitations.js';
 
 function requireToken(token: string | null): string {
@@ -67,7 +69,6 @@ export function AdminUserAccess() {
   const [query, setQuery] = useState('');
   const [showAudit, setShowAudit] = useState(false);
   const [selection, setSelection] = useState<{ user: Account; action: Action } | null>(null);
-  const [message, setMessage] = useState('');
   const usersQuery = useInfiniteQuery({
     queryKey: ['application-users', query],
     initialPageParam: 0,
@@ -96,7 +97,7 @@ export function AdminUserAccess() {
         })) }
       );
       setSelection(null);
-      setMessage(user.displayName + ' · ' + statusLabels[accountStatus(data)] + ' · ' + roleLabel(data.role));
+      toast.success('User access updated', { description: user.displayName + ' · ' + statusLabels[accountStatus(data)] + ' · ' + roleLabel(data.role) });
       void Promise.all([
         queryClient.invalidateQueries({ queryKey: ['user-access-audit'] }),
         queryClient.invalidateQueries({ queryKey: ['drivers'] }),
@@ -110,7 +111,6 @@ export function AdminUserAccess() {
 
   function select(user: Account, action: Action) {
     changeMutation.reset();
-    setMessage('');
     setSelection({ user, action });
   }
 
@@ -122,9 +122,7 @@ export function AdminUserAccess() {
   return <div className="dashboard-grid account-page">
     <section className="section-heading account-page-heading">
       <div><h1>User Management</h1><p className="muted">Invite users, verify sign-ins, and manage workspace access.</p></div>
-      {tab === 'users' && <button className="button button-secondary" type="button" disabled={usersQuery.isFetching} onClick={() => void usersQuery.refetch()}>
-        <RefreshCw size={15} aria-hidden="true" /> Refresh
-      </button>}
+      {tab === 'users' && <RefreshButton label="Refresh users" refreshing={usersQuery.isFetching} onRefresh={() => void usersQuery.refetch()} />}
     </section>
     <div className="stock-subtabs" role="tablist" aria-label="User Management views" onKeyDown={(event) => {
       if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
@@ -139,7 +137,6 @@ export function AdminUserAccess() {
         className={tab === 'invite' ? 'stock-subtab active' : 'stock-subtab'} onClick={() => setTab('invite')}>Invite users</button>
     </div>
     <div className="dashboard-grid account-tab-panel" role="tabpanel" id="account-view-users" aria-labelledby="account-tab-users" hidden={tab !== 'users'}>
-      {message && <p className="success-message" role="status">{message}</p>}
       <section className="panel account-directory" aria-label="User directory">
         <form className="account-toolbar" onSubmit={(event) => { event.preventDefault(); setQuery(search.trim()); }}>
           <label className="account-search">
@@ -150,7 +147,7 @@ export function AdminUserAccess() {
           <button className="button button-secondary" type="submit">Search</button>
           {query && <button className="text-button" type="button" onClick={clearSearch}>Clear search</button>}
         </form>
-        {usersQuery.isPending ? <LoadingState label="Loading user directory" />
+        {usersQuery.isPending ? <LoadingState label="Loading user directory" layout="table" />
           : usersQuery.isError && !usersQuery.data ? <ErrorState title="Could not load users" message={usersQuery.error.message} onRetry={() => void usersQuery.refetch()} />
           : users.length ? <>
             <table className="account-table">

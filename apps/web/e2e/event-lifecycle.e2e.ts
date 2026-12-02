@@ -123,7 +123,7 @@ test('admin and assigned driver complete an event stock lifecycle', async ({ pag
     await checklist.getByRole('checkbox', { name: itemName }).check();
     await checklist.getByRole('spinbutton', { name: /Quantity to load/ }).fill(observer ? '2' : '4');
     await driverPage.getByRole('button', { name: 'Record load trip' }).click();
-    await expect(driverPage.getByRole('status').filter({ hasText: 'LOAD trip recorded' })).toBeVisible();
+    await expect(driverPage.getByRole('region', { name: /Notifications/ }).getByText('Load trip recorded.')).toBeVisible();
     const expectedAuthor = firstDriverName && firstDriverName !== driverEmail ? firstDriverName : 'Name unavailable';
     await expect(driverPage.getByText(`Recorded by ${expectedAuthor}`, { exact: true })).toBeVisible();
     if (observer) {
@@ -153,7 +153,7 @@ test('admin and assigned driver complete an event stock lifecycle', async ({ pag
       await route.fulfill({ response: first.status() === 201 ? first : second });
     });
     await driverPage.getByRole('button', { name: 'Record unload trip' }).click();
-    await expect(driverPage.getByRole('status').filter({ hasText: 'UNLOAD trip recorded' })).toBeVisible();
+    await expect(driverPage.getByRole('region', { name: /Notifications/ }).getByText('Unload trip recorded.')).toBeVisible();
     expect(unloadStatuses.sort()).toEqual([200, 201]);
   } finally {
     await observerContext?.close();

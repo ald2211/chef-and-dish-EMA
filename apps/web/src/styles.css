@@ -211,7 +211,49 @@ h3 { margin: 0 0 11px; font-size: 13px; }
 .button-secondary { color: var(--ink); background: #fff; border-color: var(--border-strong); }
 .button-secondary:hover:not(:disabled) { background: var(--soft); }
 .button-small { min-height: 35px; padding: 7px 11px; font-size: 12px; white-space: nowrap; }
+.button-icon { width: 44px; min-height: 44px; flex: 0 0 auto; padding: 0; }
+.button-ghost { border-color: transparent; background: transparent; color: inherit; }
+.button-ghost:hover:not(:disabled) { background: var(--soft); }
+.button[aria-disabled="true"] { opacity: .64; cursor: wait; }
+.refresh-spinning { animation: refresh-spin .8s linear infinite; }
+.tooltip-content { z-index: 80; max-width: 240px; border-radius: 7px; padding: 6px 9px; background: var(--sidebar); color: var(--sidebar-text); font-size: 12px; line-height: 1.4; box-shadow: 0 4px 12px #2d211b22; }
+.tooltip-arrow { fill: var(--sidebar); }
+.workspace-toaster[data-sonner-toaster][data-sonner-theme="light"] { --normal-bg: var(--surface-subtle); --normal-border: var(--border); --normal-text: var(--ink); font-family: inherit; }
+.workspace-toaster [data-sonner-toast][data-styled="true"] { padding-inline-end: 48px; }
+.workspace-toaster [data-sonner-toast][data-styled="true"] [data-close-button] { inset: 50% 5px auto auto; transform: translateY(-50%); width: 40px; height: 40px; border-radius: 8px; border-color: transparent; }
+.workspace-toaster [data-sonner-toast][data-type="success"] [data-icon] { color: #245b3c; }
+.workspace-toaster [data-sonner-toast][data-type="error"] [data-icon] { color: #913b32; }
+@keyframes refresh-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .button { transition: none; } }
+.skeleton { display: block; height: 11px; min-width: 0; border-radius: 6px; background: var(--soft); animation: skeleton-pulse 1.6s ease-in-out infinite; }
+.skeleton-metric, .skeleton-card { display: grid; align-content: start; gap: 12px; }
+.skeleton-metric { min-height: 112px; }
+.skeleton-card { min-height: 108px; padding: 16px; border: 1px solid var(--border); border-radius: 11px; background: #fff; }
+.loading-cards { display: grid; gap: 10px; }
+.skeleton-label { width: 35%; }
+.skeleton-title { width: 48%; height: 22px; }
+.skeleton-metric-value { width: 44%; height: 24px; margin-bottom: 5px; }
+.skeleton-description { width: 66%; height: 10px; }
+.skeleton-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(46px, 18%); gap: 12px; align-items: center; min-height: 50px; padding: 9px 12px; }
+.skeleton-row + .skeleton-row { border-top: 1px solid var(--line); }
+.loading-table .skeleton-row { grid-template-columns: minmax(0, 1.5fr) repeat(3, minmax(40px, 1fr)); }
+.skeleton-row-label { display: grid; gap: 6px; }
+.skeleton-row-label > :first-child { width: 76%; height: 12px; }
+.skeleton-cell { width: 75%; justify-self: end; }
+.data-empty, .data-error { display: flex; align-items: flex-start; gap: 10px; padding-block: 12px; }
+.data-error { flex-wrap: wrap; justify-content: space-between; }
+.data-error > [role="alert"] { display: flex; flex: 1 1 230px; align-items: flex-start; gap: 10px; color: #913b32; }
+.data-empty > svg, .data-error svg { flex-shrink: 0; }
+.data-empty > svg { color: var(--ink-muted); }
+.data-empty p, .data-error p { margin: 0; font-size: 13px; }
+.data-empty p:first-child, .data-error p:first-child { font-weight: 700; }
+.data-state-action { margin-top: 9px; }
+@keyframes skeleton-pulse { 50% { opacity: .46; } }
+@media (width < 768px) {
+  .loading-table .skeleton-row { grid-template-columns: minmax(0, 1fr) minmax(46px, 24%); min-height: 64px; }
+  .loading-table .skeleton-row > :nth-child(n + 3) { display: none; }
+}
+@media (prefers-reduced-motion: reduce) { .skeleton, .refresh-spinning { animation: none; } }
 .metric-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 13px; }
 .metric-card, .panel { background: #fff; border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 3px 12px rgba(28, 48, 34, .025); }
 .metric-card { min-width: 0; padding: 17px 18px 16px; }

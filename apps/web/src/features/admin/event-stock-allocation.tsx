@@ -1,5 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { useAuth } from '@clerk/react';
+import { toast } from 'sonner';
+import { LoadingState } from '../../shared/components/data-state.js';
 import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
 import { apiRequest, itemPageSchema } from '../../shared/api.js';
@@ -19,7 +21,6 @@ export function AdminEventStockAllocation({ eventId, eventName, eventStartsAt, r
   const [quantity, setQuantity] = useState('');
   const [action, setAction] = useState<'RESERVE' | 'RELEASE'>('RESERVE');
   const [requestKey, setRequestKey] = useState(() => crypto.randomUUID());
-  const [saved, setSaved] = useState('');
 
   async function requireToken() {
     const token = await getToken();
@@ -51,8 +52,8 @@ export function AdminEventStockAllocation({ eventId, eventName, eventStartsAt, r
       headers: { 'Idempotency-Key': key },
       body: JSON.stringify({ action: requestedAction, itemId: requestedItem, quantity: amount, reason: requestedAction === 'RESERVE' ? 'Event stock allocation' : 'Release unused event allocation' })
     }),
-    onSuccess: async () => {
-      setSaved(action === 'RESERVE' ? 'Stock allocated to the event.' : 'Unused stock released.');
+    onSuccess: async (_result, { requestedAction }) => {
+      toast.success(requestedAction === 'RESERVE' ? 'Stock allocated to the event.' : 'Unused stock released.');
       setItemId('');
       setQuantity('');
       setRequestKey(crypto.randomUUID());
@@ -73,7 +74,6 @@ export function AdminEventStockAllocation({ eventId, eventName, eventStartsAt, r
 
   function changeForm(change: () => void) {
     change();
-    setSaved('');
     save.reset();
     setRequestKey(crypto.randomUUID());
   }
@@ -119,8 +119,7 @@ export function AdminEventStockAllocation({ eventId, eventName, eventStartsAt, r
       {action === 'RESERVE' && catalog.isSuccess && !selectable.length && <p className="muted">No available items on this page. Add stock in Stock management or load more inventory items if available.</p>}
     </form>}
     {save.isError && <p className="error-message" role="alert">{save.error.message} {save.variables && !readOnly && <button className="text-button" type="button" onClick={() => { if (save.variables) save.mutate(save.variables); }}>Retry save</button>}</p>}
-    {saved && <p className="success-message" role="status">{saved}</p>}
-    {allocations.isPending ? <p className="muted" role="status">Loading the checklist…</p>
+    {allocations.isPending ? <LoadingState label="Loading the allocation checklist" />
       : allocations.isError ? <p className="error-message" role="alert">Could not load the checklist. <button className="text-button" type="button" onClick={() => void allocations.refetch()}>Retry checklist</button></p>
       : rows.length === 0 ? <p className="muted">No stock has been allocated to this event.{!readOnly && ' Choose an item and quantity above to get started.'}</p>
       : <ul className="event-allocation-list" aria-label="Allocated items">{rows.map((row) => <li key={row.itemId}>

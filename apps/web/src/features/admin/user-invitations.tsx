@@ -2,9 +2,11 @@ import { useState, type FormEvent } from 'react';
 import { useAuth } from '@clerk/react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Mail, MessageCircle } from 'lucide-react';
+import { toast } from 'sonner';
 import { z } from 'zod';
 import { apiRequest, apiRequestNoContent } from '../../shared/api.js';
 import { EmptyState, ErrorState, LoadingState } from '../../shared/components/data-state.js';
+import { RefreshButton } from '../../shared/components/tooltip.js';
 import { Modal } from '../../shared/components/modal.js';
 import { getPublicWorkspaceUrl } from '../../shared/workspace-url.js';
 import { defaultPhoneCountry, normalizePhone, PhoneField } from './phone-field.js';
@@ -25,7 +27,6 @@ export function UserInvitations({ active }: { active: boolean }) {
   const [email, setEmail] = useState('');
   const [country, setCountry] = useState(defaultPhoneCountry);
   const [phone, setPhone] = useState('');
-  const [message, setMessage] = useState('');
   const [validation, setValidation] = useState('');
   const [selected, setSelected] = useState<Invitation | null>(null);
   const internationalPhone = normalizePhone(phone, country);
@@ -52,7 +53,7 @@ export function UserInvitations({ active }: { active: boolean }) {
     onSuccess: async ({ data }) => {
       setName('');
       setEmail('');
-      setMessage(`Invitation emailed to ${data.emailAddress}.`);
+      toast.success(`Invitation emailed to ${data.emailAddress}.`);
       await client.invalidateQueries({ queryKey: invitationQueryKey });
     }
   });
@@ -60,7 +61,7 @@ export function UserInvitations({ active }: { active: boolean }) {
     mutationFn: async (id: string) => apiRequestNoContent(`${invitationPath}/${encodeURIComponent(id)}/revoke`, await token(), { method: 'POST' }),
     onSuccess: async () => {
       setSelected(null);
-      setMessage('Email invitation revoked.');
+      toast.success('Email invitation revoked.');
       await client.invalidateQueries({ queryKey: invitationQueryKey });
     }
   });
@@ -68,7 +69,6 @@ export function UserInvitations({ active }: { active: boolean }) {
   function submitEmail(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (send.isPending) return;
-    setMessage('');
     const input = inviteRequestSchema.safeParse({ displayName: name, emailAddress: email });
     setValidation(input.success ? '' : 'Enter a name and valid email address.');
     if (input.success) send.mutate(input.data);
@@ -104,12 +104,11 @@ export function UserInvitations({ active }: { active: boolean }) {
         {chatUrl ? <a className="button invitation-open-chat" href={chatUrl} target="_blank" rel="noopener noreferrer">Open WhatsApp</a>
           : <button type="button" className="button" disabled>Open WhatsApp</button>}
       </div>}
-      {delivery === 'email' && message && <p className="success-message" role="status">{message}</p>}
     </section>
     {delivery === 'email' && <section className="panel" aria-labelledby="pending-invitations-heading">
       <div className="panel-heading">
         <h2 id="pending-invitations-heading">Pending email invitations</h2>
-        <button className="button button-secondary button-small" type="button" disabled={invitationsQuery.isFetching} onClick={() => void invitationsQuery.refetch()}>Refresh</button>
+        <RefreshButton label="Refresh invitations" refreshing={invitationsQuery.isFetching} onRefresh={() => void invitationsQuery.refetch()} />
       </div>
       {invitationsQuery.isPending ? <LoadingState label="Loading invitations" />
         : invitationsQuery.isError ? <ErrorState title="Could not load invitations" message={invitationsQuery.error.message} onRetry={() => void invitationsQuery.refetch()} />

@@ -2,7 +2,10 @@ import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { useAuth } from '@clerk/react';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { CircleCheck, RefreshCw } from 'lucide-react';
+import { CircleCheck } from 'lucide-react';
+import { toast } from 'sonner';
+import { ErrorState, LoadingState } from '../../shared/components/data-state.js';
+import { RefreshButton } from '../../shared/components/tooltip.js';
 import { z } from 'zod';
 import { apiRequest, eventAuditResponseSchema, type EventSummary } from '../../shared/api.js';
 import { saveInvoicePdf, type InvoiceDocument } from './invoice-pdf.js';
@@ -122,7 +125,6 @@ export function AdminBilling({ events }: { events: EventSummary[] }) {
   const [phone, setPhone] = useState('');
   const [phoneCountry, setPhoneCountry] = useState(defaultPhoneCountry);
   const [billingAddress, setBillingAddress] = useState('');
-  const [customerFeedback, setCustomerFeedback] = useState<string | null>(null);
   const [customerError, setCustomerError] = useState<string | null>(null);
   const [recentCustomer, setRecentCustomer] = useState<{ id: string; name: string } | null>(null);
   const [customerFormKey, setCustomerFormKey] = useState(0);
@@ -134,7 +136,6 @@ export function AdminBilling({ events }: { events: EventSummary[] }) {
   const [discountPercentage, setDiscountPercentage] = useState('');
   const [discountMode, setDiscountMode] = useState<'amount' | 'percentage'>('amount');
   const [lines, setLines] = useState<InvoiceLineDraft[]>([blankLine()]);
-  const [draftFeedback, setDraftFeedback] = useState<string | null>(null);
   const [draftError, setDraftError] = useState<string | null>(null);
   const [editingInvoiceId, setEditingInvoiceId] = useState<string | null>(null);
   const [invoiceCustomerFilter, setInvoiceCustomerFilter] = useState('');
@@ -199,7 +200,7 @@ export function AdminBilling({ events }: { events: EventSummary[] }) {
   const createCustomer = useMutation({
     mutationFn: async (body: z.infer<typeof customerSchema>) => apiRequest('/customers', requireToken(await getToken()), z.object({ data: z.object({ id: z.string(), name: z.string() }) }), { method: 'POST', body: JSON.stringify(body) }),
     onSuccess: async (result) => {
-      setCustomerFeedback('Customer created.'); setCustomerError(null); setCustomerFormKey((value) => value + 1); setRecentCustomer(result.data);
+      toast.success('Customer created.'); setCustomerError(null); setCustomerFormKey((value) => value + 1); setRecentCustomer(result.data);
       setCustomerName(''); setBillingEmail(''); setPhone(''); setPhoneCountry(defaultPhoneCountry); setBillingAddress(''); setCustomerId(result.data.id);
       await queryClient.invalidateQueries({ queryKey: ['customers'] });
     }
@@ -208,7 +209,7 @@ export function AdminBilling({ events }: { events: EventSummary[] }) {
   const createDraft = useMutation({
     mutationFn: async (body: DraftFields & { customerId: string; eventId?: string }) => apiRequest('/invoices', requireToken(await getToken()), createdInvoiceSchema, { method: 'POST', body: JSON.stringify(body) }),
     onSuccess: async () => {
-      setDraftFeedback('Invoice draft saved. Review and issue it from the invoice list.'); setDraftError(null);
+      toast.success('Invoice draft saved. Review and issue it from the invoice list.'); setDraftError(null);
       setLines([blankLine()]); resetDiscount();
       await queryClient.invalidateQueries({ queryKey: ['invoices'] });
     }
@@ -220,7 +221,7 @@ export function AdminBilling({ events }: { events: EventSummary[] }) {
       { method: 'PATCH', body: JSON.stringify(input.body) }
     ),
     onSuccess: async () => {
-      setDraftFeedback('Invoice draft updated and totals recalculated.'); setDraftError(null); setEditingInvoiceId(null);
+      toast.success('Invoice draft updated and totals recalculated.'); setDraftError(null); setEditingInvoiceId(null);
       setLines([blankLine()]); setCustomerId(''); setEventId(''); setTaxPercent('0'); resetDiscount();
       await queryClient.invalidateQueries({ queryKey: ['invoices'] });
     }
@@ -249,15 +250,15 @@ export function AdminBilling({ events }: { events: EventSummary[] }) {
       price: minorInput(linePrice(line)),
       ...(line.shortageSource ? { shortageSource: line.shortageSource } : {})
     })));
-    setDraftFeedback(null); setDraftError(null);
+    setDraftError(null);
   }
 
   function cancelEditing() {
-    setEditingInvoiceId(null); setLines([blankLine()]); setCustomerId(''); setEventId(''); setTaxPercent('0'); resetDiscount(); setDraftError(null); setDraftFeedback(null);
+    setEditingInvoiceId(null); setLines([blankLine()]); setCustomerId(''); setEventId(''); setTaxPercent('0'); resetDiscount(); setDraftError(null);
   }
 
   function submitCustomer(formEvent: FormEvent<HTMLFormElement>) {
-    formEvent.preventDefault(); setCustomerError(null); setCustomerFeedback(null);
+    formEvent.preventDefault(); setCustomerError(null);
     const internationalPhone = phone.trim() ? normalizePhone(phone, phoneCountry) : undefined;
     if (internationalPhone === null) {
       setCustomerError('Enter a phone number that matches the selected country code.');
@@ -292,7 +293,7 @@ export function AdminBilling({ events }: { events: EventSummary[] }) {
   }
 
   function submitDraft(formEvent: FormEvent<HTMLFormElement>) {
-    formEvent.preventDefault(); setDraftError(null); setDraftFeedback(null);
+    formEvent.preventDefault(); setDraftError(null);
     if (waitingForMissingNames) return;
     if (!customerId || taxRateBps === null || taxRateBps > 10000) { setDraftError('Choose a customer and enter a tax rate from 0 to 100%.'); return; }
     if (discountValue === null || discountMinor === null) {
@@ -330,7 +331,6 @@ export function AdminBilling({ events }: { events: EventSummary[] }) {
       </form>
       {customerError && <p className="error-message" role="status">{customerError}</p>}
       {createCustomer.isError && <p className="error-message" role="status">{createCustomer.error.message}</p>}
-      {customerFeedback && <p className="success-message" role="status">{customerFeedback}</p>}
     </section>
 
     <section className="panel">
@@ -350,7 +350,7 @@ export function AdminBilling({ events }: { events: EventSummary[] }) {
           {eventId && <button className="button button-secondary" type="button" onClick={loadEventItems} disabled={eventItemsQuery.isPending || availableEventItems.length === 0 || lines.length >= MAX_INVOICE_LINES}>Load event items</button>}
           <button className="button button-secondary" type="button" onClick={() => setLines((current) => [...current, blankLine()])} disabled={lines.length >= MAX_INVOICE_LINES}>Add line</button>
         </div></div>
-        {eventId && eventItemsQuery.isPending && <p className="muted" role="status">Checking loaded items…</p>}
+        {eventId && eventItemsQuery.isPending && <LoadingState label="Checking loaded items" count={1} />}
         {eventId && eventItemsQuery.isError && <p className="error-message" role="status">{eventItemsQuery.error.message} <button className="text-button" type="button" onClick={() => void eventItemsQuery.refetch()}>Retry loaded items</button></p>}
         {eventId && eventItemsQuery.isSuccess && loadedItems.length === 0 && <p className="muted">This event has no recorded loads. You can add lines manually.</p>}
         {eventId && eventItemsQuery.hasNextPage && lines.length < MAX_INVOICE_LINES && <button className="text-button" type="button" disabled={eventItemsQuery.isFetching} onClick={() => void eventItemsQuery.fetchNextPage()}>{eventItemsQuery.isFetchingNextPage ? 'Checking loaded items…' : 'Find more event items'}</button>}
@@ -362,7 +362,7 @@ export function AdminBilling({ events }: { events: EventSummary[] }) {
           {(lines.length > 1 || line.eventItemId) && <button className="remove-line" type="button" aria-label={`Remove invoice line ${index + 1}`} onClick={() => setLines((current) => current.length === 1 ? [blankLine()] : current.filter((entry) => entry.rowId !== line.rowId))}>Remove</button>}
         </div>)}
         {eventId && <div className="shortage-picker"><div><h3>Confirmed missing stock</h3><p className="muted">Add a shortage line only when you decide to bill this event for its confirmed loss.</p></div>
-          {eventAuditQuery.isPending && <p className="muted">Checking event reconciliation...</p>}
+          {eventAuditQuery.isPending && <LoadingState label="Checking event reconciliation" count={1} />}
           {eventAuditQuery.isError && <p className="error-message">{eventAuditQuery.error.message} <button className="text-button" type="button" onClick={() => void eventAuditQuery.refetch()}>Retry missing stock</button></p>}
           {eventAuditQuery.data && (missingLines.length ? missingLines.map((line) => {
             const key = `${eventId}:${line.itemId}:${line.locationId}`;
@@ -388,15 +388,14 @@ export function AdminBilling({ events }: { events: EventSummary[] }) {
         {draftError && <p className="error-message" role="status">{draftError}</p>}
         {createDraft.isError && <p className="error-message" role="status">{createDraft.error.message}</p>}
         {updateDraft.isError && <p className="error-message" role="status">{updateDraft.error.message}</p>}
-        {draftFeedback && <p className="success-message" role="status">{draftFeedback}</p>}
         <div className="invoice-form-actions"><button className="button" type="submit" disabled={savingDraft || waitingForMissingNames || customers.length === 0}>{savingDraft ? 'Saving draft...' : editingInvoiceId ? 'Update invoice draft' : 'Save invoice draft'}</button>{editingInvoiceId && <button className="button button-secondary" type="button" onClick={cancelEditing} disabled={updateDraft.isPending}>Cancel edit</button>}</div>
       </fieldset></form>
     </section>
 
     <section className="panel">
-      <div className="panel-heading"><div><p className="eyebrow">INVOICE REGISTER</p><h2>Invoices and payments</h2><p className="muted">Filter customer invoices, events, and unpaid balances.</p></div><button className="button button-secondary button-small" type="button" onClick={() => void queryClient.invalidateQueries({ queryKey: ['invoices'] })}><RefreshCw aria-hidden="true" size={15} />Refresh</button></div>
+      <div className="panel-heading"><div><p className="eyebrow">INVOICE REGISTER</p><h2>Invoices and payments</h2><p className="muted">Filter customer invoices, events, and unpaid balances.</p></div><RefreshButton label="Refresh invoices" refreshing={invoicesQuery.isFetching} onRefresh={() => void queryClient.invalidateQueries({ queryKey: ['invoices'] })} /></div>
       <div className="billing-filter-row"><label>Customer<select value={invoiceCustomerFilter} onChange={(event) => setInvoiceCustomerFilter(event.target.value)}><option value="">All customers</option>{customers.map((customer) => <option key={customer.id} value={customer.id}>{customer.name}</option>)}</select></label><label>Event<select value={invoiceEventFilter} onChange={(event) => setInvoiceEventFilter(event.target.value)}><option value="">All events</option>{events.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}</select></label><label>Balance<select value={invoiceBalanceFilter} onChange={(event) => setInvoiceBalanceFilter(event.target.value)}><option value="">All invoices</option><option value="PENDING">Pending payment</option><option value="SETTLED">Settled</option><option value="DRAFT">Draft</option></select></label></div>
-      {invoicesQuery.isPending ? <p className="muted">Loading invoices...</p> : invoicesQuery.isError ? <p className="error-message">{invoicesQuery.error.message}</p> : invoices.length === 0 ? <p className="muted">No invoices yet. Create a draft above.</p> : <div className="invoice-list">{invoices.map((invoice) => { const customer = customersById.get(invoice.customerId); const name = customer?.name ?? (recentCustomer?.id === invoice.customerId ? recentCustomer.name : invoice.customerId); const eventName = invoice.eventId ? eventNames.get(invoice.eventId) : undefined; return <InvoiceCard key={invoice.id} invoice={invoice} customerName={name} {...(customer ? { customerDetails: customer } : {})} {...(eventName ? { eventName } : {})} onEdit={() => startEditing(invoice, name)} />; })}</div>}
+      {invoicesQuery.isPending ? <LoadingState label="Loading invoices" layout="cards" className="invoice-list" /> : invoicesQuery.isError ? <ErrorState title="Could not load invoices" message={invoicesQuery.error.message} onRetry={() => void invoicesQuery.refetch()} retrying={invoicesQuery.isFetching} /> : invoices.length === 0 ? <p className="muted">No invoices yet. Create a draft above.</p> : <div className="invoice-list">{invoices.map((invoice) => { const customer = customersById.get(invoice.customerId); const name = customer?.name ?? (recentCustomer?.id === invoice.customerId ? recentCustomer.name : invoice.customerId); const eventName = invoice.eventId ? eventNames.get(invoice.eventId) : undefined; return <InvoiceCard key={invoice.id} invoice={invoice} customerName={name} {...(customer ? { customerDetails: customer } : {})} {...(eventName ? { eventName } : {})} onEdit={() => startEditing(invoice, name)} />; })}</div>}
       {invoicesQuery.hasNextPage && <button className="text-button" type="button" disabled={invoicesQuery.isFetchingNextPage} onClick={() => void invoicesQuery.fetchNextPage()}>{invoicesQuery.isFetchingNextPage ? 'Loading...' : 'Load more invoices'}</button>}
     </section>
   </>;
@@ -423,7 +422,7 @@ export function AdminEventInvoices({ eventId, eventName }: { eventId: string; ev
   const invoices = invoicesQuery.data?.pages.flatMap((page) => page.data) ?? [];
   const customers = new Map((customersQuery.data?.pages.flatMap((page) => page.data) ?? []).map((customer) => [customer.id, customer]));
   return <section className="panel"><div className="panel-heading"><div><p className="eyebrow">EVENT BILLING</p><h2>Invoices for {eventName}</h2><p className="muted">Print an issued invoice or save it as a PDF.</p></div></div>
-    {invoicesQuery.isPending ? <p className="muted">Loading event invoices...</p> : invoicesQuery.isError ? <p className="error-message">{invoicesQuery.error.message}</p> : invoices.length === 0 ? <p className="muted">No invoices are linked to this event yet. Create an invoice in Billing and select this event.</p> : <div className="invoice-list">{invoices.map((invoice) => { const customer = customers.get(invoice.customerId); return <InvoiceCard key={invoice.id} invoice={invoice} customerName={customer?.name ?? 'Customer'} {...(customer ? { customerDetails: customer } : {})} eventName={eventName} eventOnly />; })}</div>}
+    {invoicesQuery.isPending ? <LoadingState label="Loading event invoices" layout="cards" className="invoice-list" /> : invoicesQuery.isError ? <ErrorState title="Could not load invoices" message={invoicesQuery.error.message} onRetry={() => void invoicesQuery.refetch()} retrying={invoicesQuery.isFetching} /> : invoices.length === 0 ? <p className="muted">No invoices are linked to this event yet. Create an invoice in Billing and select this event.</p> : <div className="invoice-list">{invoices.map((invoice) => { const customer = customers.get(invoice.customerId); return <InvoiceCard key={invoice.id} invoice={invoice} customerName={customer?.name ?? 'Customer'} {...(customer ? { customerDetails: customer } : {})} eventName={eventName} eventOnly />; })}</div>}
     {invoicesQuery.hasNextPage && <button className="text-button" type="button" disabled={invoicesQuery.isFetchingNextPage} onClick={() => void invoicesQuery.fetchNextPage()}>Load more event invoices</button>}
     {invoices.some((invoice) => !customers.has(invoice.customerId)) && itemsAndLocationsMore(customersQuery.hasNextPage, () => void customersQuery.fetchNextPage())}
     {customersQuery.isError && <p className="muted">Customer contact details could not be loaded for invoice previews.</p>}
@@ -447,10 +446,8 @@ function InvoiceCard({ invoice, customerName, customerDetails, eventName, onEdit
   const waiverDialog = useRef<HTMLDialogElement>(null);
   const waiverTitle = useId();
   const [waiverError, setWaiverError] = useState<string | null>(null);
-  const [creditNoteFeedback, setCreditNoteFeedback] = useState<string | null>(null);
   const [paymentMethod, setPaymentMethod] = useState('UPI');
   const [reference, setReference] = useState('');
-  const [feedback, setFeedback] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [printDocument, setPrintDocument] = useState<InvoiceDocument | null>(null);
   const [pdfError, setPdfError] = useState<string | null>(null);
@@ -490,7 +487,7 @@ function InvoiceCard({ invoice, customerName, customerDetails, eventName, onEdit
 
   const issueMutation = useMutation({
     mutationFn: async () => apiRequest(`/invoices/${invoice.id}/issue`, requireToken(await getToken()), createdInvoiceSchema, { method: 'POST', headers: { 'Idempotency-Key': issueKey } }),
-    onSuccess: async (result) => { setFeedback(`Invoice ${result.data.invoiceNumber ?? ''} issued.`); setErrorMessage(null); await refreshInvoiceBalances(); }
+    onSuccess: async (result) => { toast.success(`Invoice ${result.data.invoiceNumber ?? ''} issued.`); setErrorMessage(null); await refreshInvoiceBalances(); }
   });
   const paymentMutation = useMutation({
     mutationFn: async () => {
@@ -499,7 +496,7 @@ function InvoiceCard({ invoice, customerName, customerDetails, eventName, onEdit
       const body = z.object({ amountMinor: z.number().int().positive(), paymentMethod: z.string().regex(/^[A-Z][A-Z0-9_-]{1,31}$/), reference: z.string().trim().min(1).max(120).optional() }).strict().parse({ amountMinor, paymentMethod: paymentMethod.toUpperCase(), ...(reference.trim() ? { reference } : {}) });
       return apiRequest(`/invoices/${invoice.id}/payments`, requireToken(await getToken()), paymentResponseSchema, { method: 'POST', headers: { 'Idempotency-Key': paymentKey }, body: JSON.stringify(body) });
     },
-    onSuccess: async (result) => { setFeedback(`Payment recorded. Balance due: ${money(result.invoice.dueMinor)}.`); setErrorMessage(null); setPaymentAmount(''); setReference(''); setPaymentKey(newKey()); await refreshInvoiceBalances(); }
+    onSuccess: async (result) => { toast.success(`Payment recorded. Balance due: ${money(result.invoice.dueMinor)}.`); setErrorMessage(null); setPaymentAmount(''); setReference(''); setPaymentKey(newKey()); await refreshInvoiceBalances(); }
   });
   const creditNoteMutation = useMutation({
     mutationFn: async (body: z.infer<typeof waiverRequestSchema>) => {
@@ -507,7 +504,7 @@ function InvoiceCard({ invoice, customerName, customerDetails, eventName, onEdit
     },
     onSuccess: async (result) => {
       waiverDialog.current?.close();
-      setCreditNoteFeedback(`${money(result.data.amountMinor)} waived. Balance due: ${money(result.invoice.dueMinor)}.`);
+      toast.success(`${money(result.data.amountMinor)} waived. Balance due: ${money(result.invoice.dueMinor)}.`);
       setCreditNoteAmount(''); setCreditNoteReason(''); setCreditNoteKey(newKey());
       await refreshInvoiceBalances();
     }
@@ -535,7 +532,6 @@ function InvoiceCard({ invoice, customerName, customerDetails, eventName, onEdit
       return;
     }
     setWaiverError(null);
-    setCreditNoteFeedback(null);
     creditNoteMutation.reset();
     setWaiverToConfirm(waiver.data);
   }
@@ -578,7 +574,7 @@ function InvoiceCard({ invoice, customerName, customerDetails, eventName, onEdit
   </div>;
   const waiverHistory = <div className="payment-history">
     <h4>Waiver history</h4>
-    {creditNotesQuery.isPending ? <p className="muted">Loading waivers…</p>
+    {creditNotesQuery.isPending ? <LoadingState label="Loading waivers" count={1} />
       : creditNotesQuery.isError ? <><p className="error-message" role="alert">Could not load waiver history.</p><button className="text-button" type="button" onClick={() => void creditNotesQuery.refetch()}>Retry waiver history</button></>
       : waivers.length ? waivers.map((note) => <p key={note.id}>{note.creditNoteNumber} · {money(note.amountMinor)} waived · {note.reason} · {new Date(note.createdAt).toLocaleDateString('en-IN')}</p>)
       : <p className="muted">No waivers recorded.</p>}
@@ -596,7 +592,7 @@ function InvoiceCard({ invoice, customerName, customerDetails, eventName, onEdit
       {invoiceTotal}
     </div>
     <div className="invoice-lines-summary">{invoice.lines.map((line, index) => <p key={`${invoice.id}-${index}`}>{line.description} <span>Qty {line.quantity} · {invoiceAmount(linePrice(line))}</span></p>)}</div>
-    {invoice.status === 'DRAFT' ? <div className="invoice-action-row"><button className="button button-secondary button-small" type="button" onClick={() => onEdit?.()}>Edit draft</button><button className="button button-small" type="button" disabled={issueMutation.isPending} onClick={() => { setErrorMessage(null); issueMutation.mutate(); }}>{issueMutation.isPending ? 'Issuing...' : 'Issue invoice'}</button></div> : invoice.dueMinor > 0 && <form className="payment-form" onSubmit={(event) => { event.preventDefault(); setFeedback(null); setErrorMessage(null); paymentMutation.mutate(); }}>
+    {invoice.status === 'DRAFT' ? <div className="invoice-action-row"><button className="button button-secondary button-small" type="button" onClick={() => onEdit?.()}>Edit draft</button><button className="button button-small" type="button" disabled={issueMutation.isPending} onClick={() => { setErrorMessage(null); issueMutation.mutate(); }}>{issueMutation.isPending ? 'Issuing...' : 'Issue invoice'}</button></div> : invoice.dueMinor > 0 && <form className="payment-form" onSubmit={(event) => { event.preventDefault(); setErrorMessage(null); paymentMutation.mutate(); }}>
       <label>Payment (INR)<input type="number" min="0.01" step="0.01" value={paymentAmount} onChange={(event) => { setPaymentAmount(event.target.value); setPaymentKey(newKey()); }} required /></label>
       <label>Method<select value={paymentMethod} onChange={(event) => { setPaymentMethod(event.target.value); setPaymentKey(newKey()); }}><option value="UPI">UPI</option><option value="CASH">Cash</option><option value="BANK_TRANSFER">Bank transfer</option><option value="CARD">Card</option><option value="CHEQUE">Cheque</option></select></label>
       <label>Reference<input value={reference} maxLength={120} onChange={(event) => { setReference(event.target.value); setPaymentKey(newKey()); }} /></label>
@@ -604,7 +600,6 @@ function InvoiceCard({ invoice, customerName, customerDetails, eventName, onEdit
     </form>}
     {(issueMutation.isError || paymentMutation.isError) && <p className="error-message" role="status">{issueMutation.error?.message ?? paymentMutation.error?.message ?? 'The request could not be completed.'}</p>}
     {errorMessage && <p className="error-message" role="status">{errorMessage}</p>}
-    {feedback && <p className="success-message" role="status">{feedback}</p>}
     {invoice.status === 'ISSUED' && <div className="payment-history"><h4>Payments</h4>{payments.length ? payments.map((payment) => <p key={payment.id}>{money(payment.amountMinor)} · {payment.paymentMethod} · {new Date(payment.createdAt).toLocaleDateString()}</p>) : <p className="muted">No payments recorded yet.</p>}{paymentsQuery.hasNextPage && <button className="text-button" type="button" onClick={() => void paymentsQuery.fetchNextPage()}>More payment history</button>}</div>}
     {invoice.status === 'ISSUED' && invoice.dueMinor > 0 && <form className="credit-note-form" onSubmit={reviewWaiver}>
       <div><h4>Balance waiver</h4><p className="muted">Reduce the amount the customer owes. Up to {money(invoice.dueMinor)} can be waived.</p></div>
@@ -624,7 +619,6 @@ function InvoiceCard({ invoice, customerName, customerDetails, eventName, onEdit
         <button className="button button-danger" type="button" disabled={creditNoteMutation.isPending} onClick={() => creditNoteMutation.mutate(waiverToConfirm)}>{creditNoteMutation.isPending ? 'Recording…' : 'Waive balance'}</button>
       </div>
     </dialog>}
-    {creditNoteFeedback && <p className="success-message" role="status">{creditNoteFeedback}</p>}
     {printSheet}
   </article>;
 }

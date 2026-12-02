@@ -1,8 +1,11 @@
 import { useId, useRef, useState, type ReactNode } from 'react';
 import { useAuth } from '@clerk/react';
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowUpRight, ChevronRight, RefreshCw } from 'lucide-react';
+import { ArrowUpRight, ChevronRight } from 'lucide-react';
 import { apiRequest, eventAuditResponseSchema, eventMissingStockResponseSchema, eventsResponseSchema, overviewResponseSchema, type EventAudit } from '../../shared/api.js';
+import { ErrorState, LoadingState } from '../../shared/components/data-state.js';
+import { RefreshButton } from '../../shared/components/tooltip.js';
+import { Skeleton } from '../../shared/components/ui.js';
 import { AdminBilling } from './billing.js';
 import { AdminUserAccess } from './user-access.js';
 
@@ -61,34 +64,35 @@ export function AdminDashboard({ section, onSelect }: { section: AdminSection; o
     {section === 'overview' && <>
     <section className="section-heading">
       <div><p className="eyebrow">ADMIN WORKSPACE</p><h1>Operations overview</h1><p className="muted">Current stock, invoices, and payments.</p></div>
-      <button className="button button-secondary" type="button" onClick={() => void queryClient.invalidateQueries()}><RefreshCw aria-hidden="true" size={16} />Refresh</button>
+      <RefreshButton label="Refresh overview" refreshing={overviewQuery.isFetching || eventsQuery.isFetching || auditQuery.isFetching}
+        onRefresh={() => void queryClient.invalidateQueries({ predicate: (query) => query.queryKey[0] === 'reports' || query.queryKey[0] === 'events' })} />
     </section>
 
     <section className="overview-totals" aria-label="Operations totals">
-      {overviewQuery.isPending && <p className="muted" role="status">Loading operations totals…</p>}
-      {overviewQuery.isError && <p className="error-message" role="alert">{overviewQuery.error.message}</p>}
+      {overviewQuery.isPending && <LoadingState label="Loading operations totals" layout="metrics" className="overview-workspace-metrics" />}
+      {overviewQuery.isError && <ErrorState title="Could not load operations totals" message={overviewQuery.error.message} onRetry={() => void overviewQuery.refetch()} retrying={overviewQuery.isFetching} />}
       {overview && <div className="overview-workspace-metrics">
         <Metric label="Events" value={String(overview.events.count)} detail="View events" onClick={() => onSelect('events')} />
         <Metric label="Available stock" value={String(overview.stock.available)} detail="View stock management" onClick={() => onSelect('stock-management')} />
         <Metric label="Out on event" value={String(overview.stock.outOnEvent)} detail="Units out or awaiting event close" />
       </div>}
       <label className="event-picker overview-event-picker">Choose event
-        <select value={selectedEventId} onChange={(event) => { setSelectedEventId(event.target.value); setCursors(initialActivityCursors); }}>
-          <option value="">Select an event</option>{events.map((event) => <option key={event.id} value={event.id}>{event.name} · {dateTime(event.startsAt)}</option>)}
+        <select value={selectedEventId} disabled={eventsQuery.isPending} onChange={(event) => { setSelectedEventId(event.target.value); setCursors(initialActivityCursors); }}>
+          <option value="">{eventsQuery.isPending ? 'Loading events…' : 'Select an event'}</option>{events.map((event) => <option key={event.id} value={event.id}>{event.name} · {dateTime(event.startsAt)}</option>)}
         </select>
       </label>
       {eventsQuery.isError && <p className="error-message" role="alert">{eventsQuery.error.message}</p>}
       <div className="overview-event-metrics">
         <MissingStockMetric key={selectedEventId} eventId={selectedEventId} eventName={events.find((event) => event.id === selectedEventId)?.name} />
-        <Metric label="Invoice balance due" value={invoiceSummary ? money(invoiceSummary.dueMinor) : '—'} detail={invoiceDetail} />
+        <Metric label="Invoice balance due" value={invoiceSummary ? money(invoiceSummary.dueMinor) : '—'} detail={invoiceDetail} loading={invoiceQuery.isPending} />
       </div>
     </section>
 
     <section className="panel audit-panel" aria-labelledby="event-activity-heading">
       <div className="panel-heading"><h2 id="event-activity-heading">Event activity</h2></div>
       {!selectedEventId && <p className="muted">Choose an event to see its stock, invoices, and payments.</p>}
-      {auditQuery.isPending && selectedEventId && <p className="muted" role="status">Loading event activity…</p>}
-      {auditQuery.isError && <div role="alert"><p className="error-message">{auditQuery.error.message}</p><button className="button button-secondary" type="button" onClick={() => void auditQuery.refetch()}>Retry event activity</button></div>}
+      {auditQuery.isPending && selectedEventId && <LoadingState label="Loading event activity" layout="cards" count={4} className="audit-grid" />}
+      {auditQuery.isError && <ErrorState title="Could not load event activity" message={auditQuery.error.message} onRetry={() => void auditQuery.refetch()} retrying={auditQuery.isFetching} />}
       {audit && <EventActivity audit={audit} loading={auditQuery.isFetching} onNext={(source, cursor) => setCursors((value) => ({ ...value, [source]: cursor }))} />}
     </section>
     </>}
@@ -97,12 +101,12 @@ export function AdminDashboard({ section, onSelect }: { section: AdminSection; o
   </div>;
 }
 
-function Metric({ label, value, detail, onClick, dialog, disabled }: {
-  label: string; value: string; detail: string; onClick?: () => void; dialog?: boolean; disabled?: boolean
+function Metric({ label, value, detail, onClick, dialog, disabled, loading }: {
+  label: string; value: string; detail: string; onClick?: () => void; dialog?: boolean; disabled?: boolean; loading?: boolean
 }) {
   const contents = <>
     <span className="metric-label">{label}</span>
-    <span className="metric-value">{value}</span>
+    {loading ? <Skeleton className="skeleton-metric-value" /> : <span className="metric-value">{value}</span>}
     <span className="metric-detail">{detail}</span>
   </>;
   if (!onClick) return <article className="metric-card">{contents}</article>;
@@ -137,7 +141,7 @@ function MissingStockMetric({ eventId, eventName }: { eventId: string; eventName
     : reportQuery.isError ? 'Unavailable · View details' : 'Loading missing stock…';
 
   return <>
-    <Metric label="Missing items" value={report ? String(report.remainingQuantity) : '—'} detail={detail}
+    <Metric label="Missing items" value={report ? String(report.remainingQuantity) : '—'} detail={detail} loading={Boolean(eventId) && reportQuery.isPending}
       onClick={() => dialog.current?.showModal()} dialog disabled={!eventId} />
     <dialog ref={dialog} className="modal-card missing-stock-dialog" aria-labelledby={dialogTitle}>
       <div className="modal-heading">
@@ -145,7 +149,7 @@ function MissingStockMetric({ eventId, eventName }: { eventId: string; eventName
         <button className="button button-secondary" type="button" onClick={() => dialog.current?.close()}>Close</button>
       </div>
       <div className="missing-stock-dialog-body">
-        {reportQuery.isPending && <p className="muted" role="status">Loading missing stock…</p>}
+        {reportQuery.isPending && <LoadingState label="Loading missing stock" />}
         {reportQuery.isError && !report && <div role="alert"><p className="error-message">Could not load missing stock.</p><button type="button" className="button button-secondary" onClick={() => void reportQuery.refetch()}>Try again</button></div>}
         {report && <>
           {history.length > 0 && <section className="missing-stock-history" aria-label="Missing stock history">

@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import { createRoute } from '@tanstack/react-router';
 import { LogIn } from 'lucide-react';
 import { BrandMark } from '../app/brand.js';
+import { LoadingState } from '../shared/components/data-state.js';
 import { AdminLayout, DriverLayout } from '../app/workspace-layout.js';
 import { ApiError, apiRequest, identityResponseSchema } from '../shared/api.js';
 import { AdminDashboard, type AdminSection } from '../features/admin/dashboard.js';
@@ -80,7 +81,10 @@ function HomePage() {
     }
   });
 
-  if (!isLoaded) return <main className="auth-screen"><p>Loading account...</p></main>;
+  if (!isLoaded) return <main className="auth-screen"><div className="access-card">
+    <div className="access-brand"><BrandMark /><span>Chef &amp; Dish</span></div>
+    <LoadingState label="Loading account" count={2} />
+  </div></main>;
   if (!isSignedIn) return <main className="auth-screen"><section className="login-card">
     <BrandMark /><p className="eyebrow">EVENT OPERATIONS</p>
     <h1>Chef &amp; Dish</h1><p className="muted">{frontendPreview ? `Frontend preview. ${accessNoticeCopy.preview.message}` : 'Sign in to manage event stock and operations.'}</p>

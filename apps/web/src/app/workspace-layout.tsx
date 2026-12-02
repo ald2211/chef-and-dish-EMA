@@ -5,6 +5,7 @@ import {
 } from 'lucide-react';
 import type { AdminSection } from '../features/admin/dashboard.js';
 import { getPublicWorkspaceUrl } from '../shared/workspace-url.js';
+import { Tooltip } from '../shared/components/tooltip.js';
 import { BrandMark } from './brand.js';
 
 const navigation: { label: string; pages: { id: AdminSection; label: string; icon: LucideIcon }[] }[] = [
@@ -33,14 +34,16 @@ function AdminNavigation({ id, active, compact = false, onSelect }: { id?: strin
   return <nav id={id} className="workspace-nav" aria-label="Workspace navigation">
     {navigation.map((group) => <div className="workspace-nav-group" key={group.label}>
       <p className="workspace-nav-label">{group.label}</p>
-      {group.pages.map(({ id, label, icon: Icon }) => <button
+      {group.pages.map(({ id, label, icon: Icon }) => {
+        const button = <button
         key={id}
         type="button"
         className={active === id ? 'nav-item workspace-nav-link active' : 'nav-item workspace-nav-link'}
         aria-current={active === id ? 'page' : undefined}
-        title={compact ? label : undefined}
         onClick={() => onSelect(id)}
-      ><Icon aria-hidden="true" size={19} strokeWidth={1.8} /><span className="workspace-nav-link-label">{label}</span></button>)}
+        ><Icon aria-hidden="true" size={19} strokeWidth={1.8} /><span className="workspace-nav-link-label">{label}</span></button>;
+        return compact ? <Tooltip key={id} label={label} side="right">{button}</Tooltip> : button;
+      })}
     </div>)}
   </nav>;
 }
@@ -119,15 +122,14 @@ export function AdminLayout({ active, onSelect, account, children }: { active: A
     <aside className="admin-sidebar" aria-label="Admin sidebar">
       <div className="workspace-sidebar-heading">
         <WorkspaceBrand />
-        <button
+        <Tooltip label={compact ? 'Expand sidebar' : 'Collapse sidebar'} side="right"><button
           type="button"
           className="workspace-icon-button workspace-sidebar-toggle"
           aria-label={compact ? 'Expand sidebar' : 'Collapse sidebar'}
-          title={compact ? 'Expand sidebar' : 'Collapse sidebar'}
           aria-controls="admin-sidebar-nav"
           aria-expanded={!compact}
           onClick={() => setCompact((current) => !current)}
-        >{compact ? <PanelLeftOpen aria-hidden="true" size={19} /> : <PanelLeftClose aria-hidden="true" size={19} />}</button>
+        >{compact ? <PanelLeftOpen aria-hidden="true" size={19} /> : <PanelLeftClose aria-hidden="true" size={19} />}</button></Tooltip>
       </div>
       <AdminNavigation id="admin-sidebar-nav" active={active} compact={compact} onSelect={onSelect} />
       <CopyWorkspaceLink />

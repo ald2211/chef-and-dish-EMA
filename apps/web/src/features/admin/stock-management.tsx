@@ -1,6 +1,9 @@
 import { useState, type FormEvent } from 'react';
 import { useAuth } from '@clerk/react';
-import { ChevronRight, PackagePlus, RefreshCw } from 'lucide-react';
+import { ChevronRight, PackagePlus } from 'lucide-react';
+import { toast } from 'sonner';
+import { ErrorState, LoadingState } from '../../shared/components/data-state.js';
+import { RefreshButton } from '../../shared/components/tooltip.js';
 import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
 import { apiRequest, itemPageSchema, stockBalancePageSchema, stockMovementPageSchema } from '../../shared/api.js';
@@ -42,7 +45,7 @@ export function AdminStockManagement() {
   const [quantity, setQuantity] = useState('');
   const [reason, setReason] = useState('');
   const [adjustmentKey, setAdjustmentKey] = useState(newKey);
-  const [feedback, setFeedback] = useState<{ error: boolean; text: string } | null>(null);
+  const [feedback, setFeedback] = useState<string | null>(null);
   const [newItem, setNewItem] = useState({ name: '', unit: '', initialQuantity: '0' });
   const [pendingOpeningStock, setPendingOpeningStock] = useState<{ itemId: string; quantity: number; idempotencyKey: string } | null>(null);
 
@@ -95,7 +98,7 @@ export function AdminStockManagement() {
     },
     onSuccess: async ({ data }, input) => {
       setQuantity(''); setReason(''); setRestoreEventId(''); setAdjustmentKey(newKey());
-      setFeedback({ error: false, text: input.action === 'RESTORE' ? `${input.quantity} restored from ${data.eventName ?? 'the event'}.` : 'Stock update recorded in history.' });
+      toast.success(input.action === 'RESTORE' ? `${input.quantity} restored from ${data.eventName ?? 'the event'}.` : 'Stock update recorded in history.');
       await Promise.all([
         client.invalidateQueries({ queryKey: ['inventory', 'stock-summary'] }), client.invalidateQueries({ queryKey: ['inventory', 'balances'] }),
         client.invalidateQueries({ queryKey: ['inventory', 'movements'] }), client.invalidateQueries({ queryKey: ['reports', 'overview'] }),
@@ -106,7 +109,7 @@ export function AdminStockManagement() {
         ] : [])
       ]);
     },
-    onError: (error) => setFeedback({ error: true, text: error.message })
+    onError: (error) => setFeedback(error.message)
   });
   const addItem = useMutation({
     mutationFn: async ({ input, idempotencyKey }: { input: z.infer<typeof itemFormSchema>; idempotencyKey: string }) => {
@@ -129,7 +132,8 @@ export function AdminStockManagement() {
       setSelectedItemId(result.item.id);
       setStockTab('update');
       setPendingOpeningStock(result.openingStockRequest);
-      setFeedback(result.openingStockAdded ? { error: false, text: 'Item added. You can now review its stock history.' } : { error: true, text: `Item was added, but opening stock was not recorded: ${result.stockError} You can add it now in Update Stock.` });
+      if (result.openingStockAdded) toast.success('Item added. You can now review its stock history.');
+      else setFeedback(`Item was added, but opening stock was not recorded: ${result.stockError} You can add it now in Update Stock.`);
       await Promise.all([client.invalidateQueries({ queryKey: ['inventory', 'stock-summary'] }), client.invalidateQueries({ queryKey: ['inventory', 'items'] }), client.invalidateQueries({ queryKey: ['inventory', 'balances'] }), client.invalidateQueries({ queryKey: ['inventory', 'movements'] })]);
     }
   });
@@ -140,7 +144,7 @@ export function AdminStockManagement() {
     }),
     onSuccess: async () => {
       setPendingOpeningStock(null);
-      setFeedback({ error: false, text: 'Opening stock recorded safely.' });
+      toast.success('Opening stock recorded.');
       await Promise.all([client.invalidateQueries({ queryKey: ['inventory', 'stock-summary'] }), client.invalidateQueries({ queryKey: ['inventory', 'balances'] }), client.invalidateQueries({ queryKey: ['inventory', 'movements'] }), client.invalidateQueries({ queryKey: ['reports', 'overview'] })]);
     }
   });
@@ -149,10 +153,10 @@ export function AdminStockManagement() {
     event.preventDefault(); setFeedback(null);
     if (adjustStock.isPending) return;
     const parsed = adjustmentSchema.safeParse({ itemId: selectedItemId, action, quantity: Number(quantity), reason, ...(action === 'RESTORE' ? { eventId: restoreEventId } : {}) });
-    if (!parsed.success) { setFeedback({ error: true, text: parsed.error.issues[0]?.message ?? 'Check the stock update details.' }); return; }
-    if (parsed.data.action === 'REMOVE' && parsed.data.quantity > available) { setFeedback({ error: true, text: `Only ${available} units are available.` }); return; }
-    if (parsed.data.action === 'ADD' && parsed.data.quantity > addedQuantityLimit) { setFeedback({ error: true, text: `You can add up to ${addedQuantityLimit} units.` }); return; }
-    if (parsed.data.action === 'RESTORE' && parsed.data.quantity > quantityLimit) { setFeedback({ error: true, text: `This event has ${quantityLimit} units eligible to restore.` }); return; }
+    if (!parsed.success) { setFeedback(parsed.error.issues[0]?.message ?? 'Check the stock update details.'); return; }
+    if (parsed.data.action === 'REMOVE' && parsed.data.quantity > available) { setFeedback(`Only ${available} units are available.`); return; }
+    if (parsed.data.action === 'ADD' && parsed.data.quantity > addedQuantityLimit) { setFeedback(`You can add up to ${addedQuantityLimit} units.`); return; }
+    if (parsed.data.action === 'RESTORE' && parsed.data.quantity > quantityLimit) { setFeedback(`This event has ${quantityLimit} units eligible to restore.`); return; }
     adjustStock.mutate({ ...parsed.data, idempotencyKey: adjustmentKey });
   }
   function editAdjustment() {
@@ -163,7 +167,7 @@ export function AdminStockManagement() {
   function submitNewItem(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); setFeedback(null);
     const parsed = itemFormSchema.safeParse({ ...newItem, initialQuantity: Number(newItem.initialQuantity) });
-    if (!parsed.success) { setFeedback({ error: true, text: parsed.error.issues[0]?.message ?? 'Check the item details.' }); return; }
+    if (!parsed.success) { setFeedback(parsed.error.issues[0]?.message ?? 'Check the item details.'); return; }
     addItem.mutate({ input: parsed.data, idempotencyKey: newKey() });
   }
   if (selectedItem && showingDetails) return <StockItemDetails item={selectedItem} balances={balances} history={itemHistory} balancesLoading={balancesQuery.isPending} historyLoading={historyQuery.isPending} balancesError={balancesQuery.error?.message} historyError={historyQuery.error?.message} canLoadHistory={historyQuery.hasNextPage} loadingHistory={historyQuery.isFetchingNextPage} onLoadHistory={() => void historyQuery.fetchNextPage()} onBack={() => { setSelectedItem(null); setSelectedItemId(''); setShowingDetails(false); }} />;
@@ -176,8 +180,8 @@ export function AdminStockManagement() {
   }
 
   return <div className="dashboard-grid stock-management-page">
-    <section className="section-heading"><div><p className="eyebrow">INVENTORY</p><h1>Stock management</h1><p className="muted">Keep item quantities accurate and review every change.</p></div><button className="button button-secondary" type="button" onClick={() => void stockQuery.refetch()}><RefreshCw aria-hidden="true" size={16} />Refresh</button></section>
-    {feedback && <p className={feedback.error ? 'error-message' : 'success-message'} role="status">{feedback.text}</p>}
+    <section className="section-heading"><div><p className="eyebrow">INVENTORY</p><h1>Stock management</h1><p className="muted">Keep item quantities accurate and review every change.</p></div><RefreshButton label="Refresh stock" refreshing={stockQuery.isFetching} onRefresh={() => void stockQuery.refetch()} /></section>
+    {feedback && <p className="error-message" role="status">{feedback}</p>}
     {pendingOpeningStock && <div className="stock-opening-retry"><p className="error-message">The item was created, but opening stock was not confirmed. Retry safely with the same request key before recording another quantity.</p><button className="button button-secondary" type="button" disabled={retryOpeningStock.isPending} onClick={() => retryOpeningStock.mutate(pendingOpeningStock)}>{retryOpeningStock.isPending ? 'Checking stock record…' : 'Retry opening stock safely'}</button>{retryOpeningStock.isError && <p className="error-message">{retryOpeningStock.error.message}</p>}</div>}
       <div className="stock-subtabs" role="tablist" aria-label="Stock management actions"><button role="tab" aria-selected={stockTab === 'update'} className={stockTab === 'update' ? 'stock-subtab active' : 'stock-subtab'} type="button" onClick={() => setStockTab('update')}>Update stock</button><button role="tab" aria-selected={stockTab === 'add'} className={stockTab === 'add' ? 'stock-subtab active' : 'stock-subtab'} type="button" onClick={() => setStockTab('add')}>Add item</button></div>
     {stockTab === 'update' && <>
@@ -205,7 +209,7 @@ export function AdminStockManagement() {
         </form>
       </section>
       <section className="panel"><div className="panel-heading stock-list-heading"><div><p className="eyebrow">ITEM STOCK</p><h2>All items</h2><p className="muted">Missing counts reflect finalized reconciliation.</p></div><label className="stock-search">Search items<input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Name or SKU" /></label></div>
-        {stockQuery.isPending ? <p className="muted">Loading items…</p> : stockQuery.isError ? <p className="error-message">{stockQuery.error.message}</p> : filteredItems.length === 0 ? <div className="empty-state"><h2>No stock items found</h2><p className="muted">Add an item or change your search.</p></div> : <>
+        {stockQuery.isPending ? <LoadingState label="Loading stock items" layout="table" /> : stockQuery.isError ? <ErrorState title="Could not load stock items" message={stockQuery.error.message} onRetry={() => void stockQuery.refetch()} retrying={stockQuery.isFetching} /> : filteredItems.length === 0 ? <div className="empty-state"><h2>No stock items found</h2><p className="muted">Add an item or change your search.</p></div> : <>
           <div className="stock-table-wrap stock-catalog-table"><table className="stock-table">
             <thead><tr><th>Item</th><th>Total quantity</th><th>Current</th><th>Available</th><th>Missing</th></tr></thead>
             <tbody>{filteredItems.map((item) => <tr key={item.id}>
@@ -240,8 +244,8 @@ function StockItemDetails({ item, balances, history, balancesLoading, historyLoa
   const total = current + totals.damaged + totals.missing;
   return <div className="dashboard-grid stock-detail-page"><section className="section-heading"><div><button className="text-button stock-back" type="button" onClick={onBack}>← Back to stock management</button><p className="eyebrow">ITEM DETAILS</p><h1>{item.name}</h1><p className="muted">{item.sku} · counted in {item.unit}</p></div><div className="stock-detail-total"><strong>{total}</strong><span>Total tracked units</span></div></section>
     <section className="stock-metric-grid"><StockMetric label="Current" value={current} detail="Available, reserved, on event, or awaiting close" /><StockMetric label="Available" value={totals.available} detail="Ready for use" /><StockMetric label="Missing" value={totals.missing} detail="Confirmed missing" /></section>
-    <section className="panel"><div className="panel-heading"><div><h2>Current quantities</h2></div></div>{balancesLoading ? <p className="muted">Loading balances…</p> : balancesError ? <p className="error-message">{balancesError}</p> : balances.length === 0 ? <p className="muted">No stock recorded for this item yet.</p> : <div className="stock-table-wrap"><table className="stock-table"><thead><tr><th>Available</th><th>Reserved</th><th>On event / awaiting close</th><th>Missing</th></tr></thead><tbody>{balances.map((balance) => <tr key={balance.locationId}><td>{balance.available}</td><td>{balance.reserved}</td><td>{balance.outOnEvent}</td><td>{balance.missing}</td></tr>)}</tbody></table></div>}</section>
-    <section className="panel"><div className="panel-heading"><div><p className="eyebrow">IMMUTABLE HISTORY</p><h2>Stock history</h2><p className="muted">Quantity changes show + when stock is added and − when removed.</p></div></div>{historyLoading ? <p className="muted">Loading history…</p> : historyError ? <p className="error-message">{historyError}</p> : history.length === 0 ? <p className="muted">No stock movements recorded yet.</p> : <div className="stock-history-list">{history.map((entry) => { const delta = entry.quantityDelta; const change = delta > 0 ? `+${delta}` : delta < 0 ? `−${Math.abs(delta)}` : `${entry.reservedDelta ? `Reserved ${entry.reservedDelta > 0 ? '+' : ''}${entry.reservedDelta}` : entry.damagedDelta ? `Damaged ${entry.damagedDelta > 0 ? '+' : ''}${entry.damagedDelta}` : entry.missingDelta ? `Missing ${entry.missingDelta > 0 ? '+' : ''}${entry.missingDelta}` : 'No available quantity change'}`; return <article className="stock-history-row" key={entry.id}><div className="stock-history-main"><strong className={delta > 0 ? 'quantity-positive' : delta < 0 ? 'quantity-negative' : ''}>{change}</strong><div><h3>{entry.operation === 'RESTORE' ? 'Missing stock restored' : entry.operation.replace('_', ' ')}</h3>{entry.eventName && <p className="stock-history-event">Event: {entry.eventName}</p>}<p>{entry.reason}</p></div><time dateTime={entry.createdAt}>{dateTime(entry.createdAt)}</time></div><small>Updated by {entry.actorClerkUserId}</small></article>; })}</div>}{canLoadHistory && <button className="text-button" disabled={loadingHistory} type="button" onClick={onLoadHistory}>{loadingHistory ? 'Loading…' : 'Load more history'}</button>}</section>
+    <section className="panel"><div className="panel-heading"><div><h2>Current quantities</h2></div></div>{balancesLoading ? <LoadingState label="Loading balances" layout="table" /> : balancesError ? <p className="error-message">{balancesError}</p> : balances.length === 0 ? <p className="muted">No stock recorded for this item yet.</p> : <div className="stock-table-wrap"><table className="stock-table"><thead><tr><th>Available</th><th>Reserved</th><th>On event / awaiting close</th><th>Missing</th></tr></thead><tbody>{balances.map((balance) => <tr key={balance.locationId}><td>{balance.available}</td><td>{balance.reserved}</td><td>{balance.outOnEvent}</td><td>{balance.missing}</td></tr>)}</tbody></table></div>}</section>
+    <section className="panel"><div className="panel-heading"><div><p className="eyebrow">IMMUTABLE HISTORY</p><h2>Stock history</h2><p className="muted">Quantity changes show + when stock is added and − when removed.</p></div></div>{historyLoading ? <LoadingState label="Loading history" /> : historyError ? <p className="error-message">{historyError}</p> : history.length === 0 ? <p className="muted">No stock movements recorded yet.</p> : <div className="stock-history-list">{history.map((entry) => { const delta = entry.quantityDelta; const change = delta > 0 ? `+${delta}` : delta < 0 ? `−${Math.abs(delta)}` : `${entry.reservedDelta ? `Reserved ${entry.reservedDelta > 0 ? '+' : ''}${entry.reservedDelta}` : entry.damagedDelta ? `Damaged ${entry.damagedDelta > 0 ? '+' : ''}${entry.damagedDelta}` : entry.missingDelta ? `Missing ${entry.missingDelta > 0 ? '+' : ''}${entry.missingDelta}` : 'No available quantity change'}`; return <article className="stock-history-row" key={entry.id}><div className="stock-history-main"><strong className={delta > 0 ? 'quantity-positive' : delta < 0 ? 'quantity-negative' : ''}>{change}</strong><div><h3>{entry.operation === 'RESTORE' ? 'Missing stock restored' : entry.operation.replace('_', ' ')}</h3>{entry.eventName && <p className="stock-history-event">Event: {entry.eventName}</p>}<p>{entry.reason}</p></div><time dateTime={entry.createdAt}>{dateTime(entry.createdAt)}</time></div><small>Updated by {entry.actorClerkUserId}</small></article>; })}</div>}{canLoadHistory && <button className="text-button" disabled={loadingHistory} type="button" onClick={onLoadHistory}>{loadingHistory ? 'Loading…' : 'Load more history'}</button>}</section>
   </div>;
 }
 

@@ -537,3 +537,11 @@ Immediate next slice: continue Phase 20 with isolated API persistence and browse
 - Mobile admins have a bottom navigation bar and a touch-friendly stock list. Drivers use a branded sticky header with one-handed trip controls. No API or migration changes are required.
 - Web lint, typecheck, unit tests, and production build passed. Chromium passed 27 checks across five viewport widths, including mobile navigation, brand assets, and driver controls.
 - Deploy the web build to expose the updated interface and home-screen assets over HTTPS.
+
+## Shared UI feedback and loading (2026-12-02)
+
+- Added a themed Sonner toaster for successful stock, event, invoice, invitation, access, and driver actions. Form and query errors stay beside the controls that can resolve them.
+- Adapted shadcn-style buttons and skeletons to the existing stylesheet. Initial dashboard metrics, event cards, stock and user tables, invoice cards, and driver lists reserve the shape of the loaded content.
+- Refresh controls use labelled icon buttons with Radix tooltips and a busy state. Background refreshes keep current data visible. Compact sidebar controls also have hover and keyboard tooltips.
+- Web lint, typecheck, 12 unit tests, the production build, and 35 fixture-based Chromium checks passed at five viewport widths.
+- This is a web-only update. Deploy the frontend build with the updated dependency lockfile.

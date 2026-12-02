@@ -233,7 +233,10 @@ test('admin adjusts stock without choosing a warehouse', async ({ page }) => {
   const submission = page.waitForRequest('**/inventory/stock-adjustments');
   await page.getByRole('button', { name: 'Add stock', exact: true }).click();
   expect((await submission).postDataJSON()).toEqual({ itemId, quantityDelta: 2, reason: 'Opening stock count' });
-  await expect(page.getByRole('status')).toContainText('Stock update recorded in history.');
+  const notices = page.getByRole('region', { name: /Notifications/ });
+  await expect(notices.getByText('Stock update recorded in history.')).toBeVisible();
+  await notices.getByRole('button', { name: 'Close toast' }).click();
+  await expect(notices.getByText('Stock update recorded in history.')).toHaveCount(0);
   await itemRow.getByRole('button', { name: new RegExp(item.name) }).click();
   await expect(page.getByRole('columnheader', { name: 'Missing', exact: true })).toBeVisible();
   await expect(page.getByRole('columnheader', { name: 'Damaged', exact: true })).toHaveCount(0);
@@ -287,10 +290,10 @@ test('admin restores missing stock and sees the event name in item history', asy
   const request = await submission;
   expect(request.postDataJSON()).toEqual({ itemId, eventId, quantity: 2, reason });
   expect(request.headers()['idempotency-key']).toMatch(/^[0-9a-f-]{36}$/);
-  await expect(page.getByRole('status')).toContainText(`2 restored from ${event.name}.`);
-  const itemRow = page.getByRole('row', { name: new RegExp(item.name) });
-  await expect(itemRow.getByRole('cell').last()).toHaveText('1');
-  await itemRow.getByRole('button', { name: new RegExp(item.name) }).click();
+  await expect(page.getByRole('region', { name: /Notifications/ }).getByText(`2 restored from ${event.name}.`)).toBeVisible();
+  const stockItem = page.getByRole('list', { name: 'Item stock' }).getByRole('button', { name: new RegExp(item.name) });
+  await expect(stockItem).toContainText('Missing 1');
+  await stockItem.click();
   const historyEntry = page.getByRole('article').filter({ hasText: 'Missing stock restored' });
   await expect(historyEntry).toContainText(`Event: ${event.name}`);
   await expect(historyEntry).toContainText('+2');
@@ -370,7 +373,7 @@ test('admin loads event items into an invoice draft and enters one total discoun
     customerId, eventId, taxRateBps: 1800, invoiceDiscountRateBps: 500,
     lines: [{ description: item.name, quantity: 100, linePriceMinor: 50000 }]
   });
-  await expect(form.getByText('Invoice draft saved.', { exact: false })).toBeVisible();
+  await expect(page.getByRole('region', { name: /Notifications/ }).getByText('Invoice draft saved.', { exact: false })).toBeVisible();
   await page.getByRole('button', { name: 'Edit draft' }).click();
   await expect(percentage).toHaveAttribute('aria-pressed', 'true');
   await expect(percentageInput).toHaveValue('5');
@@ -409,7 +412,7 @@ test('admin adds a named missing item to an invoice draft', async ({ page }) => 
   const submission = page.waitForRequest('**/invoices');
   await form.getByRole('button', { name: 'Save invoice draft' }).click();
   expect((await submission).postDataJSON().lines).toEqual([line]);
-  await expect(form.getByText('Invoice draft saved.', { exact: false })).toBeVisible();
+  await expect(page.getByRole('region', { name: /Notifications/ }).getByText('Invoice draft saved.', { exact: false })).toBeVisible();
 });
 
 test('admin searches country codes and saves a customer phone in international format', async ({ page }) => {
@@ -578,7 +581,7 @@ test('admin confirms a balance waiver and sees waiver history in Billing and Eve
   await expect(review).toHaveCount(0);
   expect(attempts).toBe(1);
 
-  await page.getByRole('button', { name: 'Events', exact: true }).click();
+  await page.getByRole('navigation', { name: 'Workspace navigation' }).getByRole('button', { name: 'Events', exact: true }).click();
   await page.locator('article').filter({ has: page.getByRole('heading', { name: event.name }) })
     .getByRole('button', { name: 'Open event' }).click();
   await page.getByRole('button', { name: 'Invoices', exact: true }).click();
@@ -604,7 +607,7 @@ for (const width of widths) {
     });
     await page.goto('/');
     if (width < 1024) await page.getByRole('button', { name: 'Open navigation' }).click();
-    await page.getByRole('button', { name: 'Events', exact: true }).click();
+    await page.getByRole('navigation', { name: 'Workspace navigation' }).getByRole('button', { name: 'Events', exact: true }).click();
     const card = (name: string) => page.locator('article').filter({ has: page.getByRole('heading', { name, exact: true }) });
     const driversTab = page.getByRole('navigation', { name: 'Event details sections' }).getByRole('button', { name: 'Drivers', exact: true });
     await card(assigned.name).getByRole('button', { name: 'Open event' }).click();
@@ -620,7 +623,7 @@ for (const width of widths) {
     await remove.click();
     await dialog.getByRole('button', { name: 'Remove driver' }).click();
     await expect(dialog).toHaveCount(0);
-    await expect(page.getByRole('status')).toContainText('Driver removed.');
+    await expect(page.getByRole('region', { name: /Notifications/ }).getByText('Driver removed.')).toBeVisible();
     await expect(remove).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Remove Noor Shah' })).toBeVisible();
     expect(removalRequests).toBe(1);
@@ -663,7 +666,7 @@ for (const width of widths) {
     });
     await page.goto('/');
     if (width < 1024) await page.getByRole('button', { name: 'Open navigation' }).click();
-    await page.getByRole('button', { name: 'Events', exact: true }).click();
+    await page.getByRole('navigation', { name: 'Workspace navigation' }).getByRole('button', { name: 'Events', exact: true }).click();
     await page.getByRole('button', { name: 'Open event' }).click();
     const activate = page.getByRole('button', { name: 'Make active' });
     const guidance = page.getByText('Assign at least one driver in the Drivers tab to make this event active.');
@@ -695,7 +698,7 @@ test('admin allocates stock and releases unused quantities from event details', 
   await page.setViewportSize({ width: 1440, height: 900 });
   await mockWorkspace(page, 'ADMIN');
   await page.goto('/');
-  await page.getByRole('button', { name: 'Events', exact: true }).click();
+  await page.getByRole('navigation', { name: 'Workspace navigation' }).getByRole('button', { name: 'Events', exact: true }).click();
   await page.getByRole('button', { name: 'Open event' }).click();
   await expect(page.getByRole('navigation', { name: 'Event details sections' }).getByRole('button', { name: 'Workers & earnings' })).toHaveCount(0);
   await page.getByRole('button', { name: 'Stock allocation' }).click();
@@ -745,7 +748,7 @@ test('WhatsApp stock allocation sharing formats quantities from every checklist 
   await page.context().route('https://wa.me/**', (route) => route.fulfill({ body: 'WhatsApp checklist test fixture' }));
   await page.goto('/');
   await page.getByRole('button', { name: 'Open navigation' }).click();
-  await page.getByRole('button', { name: 'Events', exact: true }).click();
+  await page.getByRole('navigation', { name: 'Workspace navigation' }).getByRole('button', { name: 'Events', exact: true }).click();
   await page.getByRole('button', { name: 'Open event' }).click();
   await page.getByRole('button', { name: 'Stock allocation' }).click();
   const share = page.getByRole('link', { name: 'Share on WhatsApp' });
@@ -787,7 +790,7 @@ test('driver records partial and completed checklist loads and reports missing i
   const load = page.waitForRequest('**/inventory/load-trips');
   await page.getByRole('button', { name: 'Record load trip' }).click();
   expect((await load).postDataJSON()).toEqual({ eventId, lines: [{ itemId, quantity: 25 }] });
-  await expect(page.getByRole('status').filter({ hasText: 'LOAD trip recorded' })).toBeVisible();
+  await expect(page.getByRole('region', { name: /Notifications/ }).getByText('Load trip recorded.')).toBeVisible();
   await expect(checklist).toContainText('25 of 50 loaded · 25 remaining');
 
   await plate.check();
@@ -804,7 +807,7 @@ test('driver records partial and completed checklist loads and reports missing i
   const unload = page.waitForRequest('**/inventory/unload-trips');
   await page.getByRole('button', { name: 'Record unload trip' }).click();
   expect((await unload).postDataJSON()).toEqual({ eventId, lines: [{ itemId, quantity: 1, missingQuantity: 1 }] });
-  await expect(page.getByRole('status').filter({ hasText: 'UNLOAD trip recorded' })).toBeVisible();
+  await expect(page.getByRole('region', { name: /Notifications/ }).getByText('Unload trip recorded.')).toBeVisible();
   await expect(page.getByText('4 still to return · 1 reported missing · 1 returned and awaiting close')).toBeVisible();
   await expect(page.getByText('0 damaged', { exact: false })).toHaveCount(0);
   await assertNoPageOverflow(page);
@@ -826,7 +829,7 @@ for (const width of [390, 1440]) {
     });
     await page.goto('/');
     if (width < 1024) await page.getByRole('button', { name: 'Open navigation' }).click();
-    await page.getByRole('button', { name: 'Events', exact: true }).click();
+    await page.getByRole('navigation', { name: 'Workspace navigation' }).getByRole('button', { name: 'Events', exact: true }).click();
     await page.getByRole('button', { name: 'Open event' }).click();
     const tabs = page.getByRole('navigation', { name: 'Event details sections' });
     const overviewTab = tabs.getByRole('button', { name: 'Overview' });
@@ -879,7 +882,7 @@ test('event overview and reconciliation separate missing reports from returns', 
   }] } }));
   await page.goto('/');
   await page.getByRole('button', { name: 'Open navigation' }).click();
-  await page.getByRole('button', { name: 'Events', exact: true }).click();
+  await page.getByRole('navigation', { name: 'Workspace navigation' }).getByRole('button', { name: 'Events', exact: true }).click();
   await page.getByRole('button', { name: 'Open event' }).click();
   const itemRow = page.getByRole('row', { name: /White dinner plate/ });
   await expect(itemRow.getByRole('cell').last()).toHaveText('0');
@@ -956,6 +959,7 @@ for (const width of widths) {
     await page.keyboard.press('Escape');
     await expect(accounts.getByRole('button', { name: 'Verify account' })).toHaveCount(0);
     await confirm('Verify account');
+    await expect(page.getByRole('region', { name: /Notifications/ }).getByText('User access updated')).toBeVisible();
     await expect(accounts.getByText('Verified', { exact: true })).toBeVisible();
     await expect(accounts.getByText('Unassigned', { exact: true })).toBeVisible();
 
@@ -1295,7 +1299,7 @@ for (const width of widths) {
       });
       await page.screenshot({ path: testInfo.outputPath('driver.png'), fullPage: true });
       await submit.click();
-      await expect(page.getByRole('status').filter({ hasText: 'LOAD trip recorded' })).toBeVisible();
+      await expect(page.getByRole('region', { name: /Notifications/ }).getByText('Load trip recorded.')).toBeVisible();
       await page.getByRole('button', { name: 'Unload return' }).click();
       await expect(page.getByRole('button', { name: 'Unload return' })).toHaveAttribute('aria-pressed', 'true');
       await expect(page.getByLabel('Return warehouse')).toHaveCount(0);
@@ -1306,7 +1310,7 @@ for (const width of widths) {
   });
 }
 
-test('admin loading and retry states and driver empty state', async ({ page }) => {
+test('admin loading and retry states and driver empty state', async ({ page }, testInfo) => {
   await mockWorkspace(page, 'ADMIN');
   let unavailable = true;
   let sendError = () => {};
@@ -1318,18 +1322,65 @@ test('admin loading and retry states and driver empty state', async ({ page }) =
   });
   await page.goto('/');
   try {
-    await expect(page.getByRole('status').filter({ hasText: 'Loading operations totals' })).toBeVisible();
+    const loader = page.getByRole('status').filter({ hasText: 'Loading operations totals' });
+    await expect(loader).toBeVisible();
+    await expect(loader.locator('.skeleton-metric')).toHaveCount(3);
+    await expect(loader.getByRole('button')).toHaveCount(0);
+    for (const width of [390, 1440]) {
+      await page.setViewportSize({ width, height: 844 });
+      await assertNoPageOverflow(page);
+      await page.screenshot({ path: testInfo.outputPath(`overview-loading-${width}.png`) });
+    }
   } finally {
     sendError();
   }
   await expect(page.getByRole('alert').filter({ hasText: 'Could not load operations totals' })).toBeVisible({ timeout: 15_000 });
   unavailable = false;
   await page.getByRole('button', { name: 'Try again' }).click();
-  await expect(page.getByRole('region', { name: 'Operations totals' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Operations totals' }).getByText('View events')).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: 'Loading operations totals' })).toHaveCount(0);
   await page.unroute('**/api/v1/**');
   await mockWorkspace(page, 'DRIVER', { empty: true });
   await page.reload();
   await expect(page.getByText('No events assigned yet')).toBeVisible();
+});
+
+test('icon-only refresh shows a tooltip on hover and keyboard focus and keeps existing totals while refreshing', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await mockWorkspace(page, 'ADMIN');
+  let completeRefresh = () => {};
+  const response = new Promise<void>((resolve) => { completeRefresh = resolve; });
+  let requests = 0;
+  await page.route('**/api/v1/reports/overview', async (route) => {
+    requests += 1;
+    if (requests > 1) await response;
+    return route.fallback();
+  });
+  await page.goto('/');
+  const refresh = page.getByRole('button', { name: 'Refresh overview' });
+  await expect(refresh).toBeEnabled();
+  await expect(refresh).toHaveText('');
+  await refresh.hover();
+  const tooltip = page.getByRole('tooltip');
+  await expect(tooltip).toHaveText('Refresh overview');
+  await page.getByRole('heading', { name: 'Operations overview' }).hover();
+  await page.mouse.move(420, 265, { steps: 5 });
+  await expect(tooltip).toHaveCount(0);
+  await refresh.focus();
+  await expect(tooltip).toHaveText('Refresh overview');
+  await page.keyboard.press('Escape');
+  await expect(tooltip).toHaveCount(0);
+  await expect(refresh).toBeFocused();
+  await refresh.press('Enter');
+  try {
+    await expect(refresh).toHaveAttribute('aria-busy', 'true');
+    await expect(page.getByRole('region', { name: 'Operations totals' }).getByText('View events')).toBeVisible();
+    await expect(page.getByRole('status').filter({ hasText: 'Loading operations totals' })).toHaveCount(0);
+  } finally {
+    completeRefresh();
+  }
+  await expect(refresh).toBeEnabled();
+  expect(requests).toBe(2);
 });
 
 test('operations overview loads activity after choosing an event and resets pagination on change', async ({ page }) => {
@@ -1533,6 +1584,6 @@ test('driver can retry a failed trip without losing the item or quantity', async
   await expect(quantity).toHaveValue('3');
   await expect(plate).toBeChecked();
   await record.click();
-  await expect(page.getByRole('status').filter({ hasText: 'LOAD trip recorded' })).toBeVisible();
+  await expect(page.getByRole('region', { name: /Notifications/ }).getByText('Load trip recorded.')).toBeVisible();
   expect(keys).toEqual([expect.any(String), keys[0]]);
 });

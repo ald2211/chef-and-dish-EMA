@@ -2,6 +2,8 @@ import { useState } from 'react';
 import { useAuth } from '@clerk/react';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowDownToLine, ArrowRight, ArrowUpFromLine, Check, Plus } from 'lucide-react';
+import { toast } from 'sonner';
+import { ErrorState, LoadingState } from '../../shared/components/data-state.js';
 import { z } from 'zod';
 import { apiRequest, eventStockLinesSchema, eventsResponseSchema, itemPageSchema, tripListSchema, tripResponseSchema, type EventAllocation } from '../../shared/api.js';
 import { useEventAllocations } from '../inventory/event-allocations.js';
@@ -43,7 +45,7 @@ export function DriverOperations() {
   const [operation, setOperation] = useState<'LOAD' | 'UNLOAD'>('LOAD');
   const [lines, setLines] = useState<TripLineForm[]>([]);
   const [idempotencyKey, setIdempotencyKey] = useState(newIdempotencyKey);
-  const [feedback, setFeedback] = useState<{ kind: 'error' | 'success'; message: string } | null>(null);
+  const [feedback, setFeedback] = useState<string | null>(null);
   const [correctionTripId, setCorrectionTripId] = useState<string | null>(null);
   const [correctionReason, setCorrectionReason] = useState('');
 
@@ -87,7 +89,7 @@ export function DriverOperations() {
   const hasReleasedSelection = choosingLoad && allocationsQuery.isSuccess && lines.some((line) => !itemCapacity.has(line.itemId));
   const currentStock = operation === 'LOAD' ? allocationsQuery : outstandingQuery;
 
-  const checklist = allocationsQuery.isPending ? <p className="muted" role="status">Loading the checklist…</p>
+  const checklist = allocationsQuery.isPending ? <LoadingState label="Loading the checklist" />
     : allocationsQuery.isError ? <p className="error-message" role="alert">Could not load the checklist. <button type="button" className="text-button" onClick={() => void allocationsQuery.refetch()}>Retry checklist</button></p>
     : allocations.length === 0 ? <p className="muted">No items allocated yet. Ask an admin to allocate stock for this event.</p>
     : <DriverLoadChecklist rows={allocations} selected={choosingLoad ? lines : []}
@@ -114,7 +116,7 @@ export function DriverOperations() {
   function submitTrip(formEvent: React.FormEvent<HTMLFormElement>) {
     formEvent.preventDefault();
     if (tripMutation.isPending) return;
-    if (selectedEvent?.status !== 'ACTIVE') { setFeedback({ kind: 'error', message: 'Loading and unloading are available only while the event is active.' }); return; }
+    if (selectedEvent?.status !== 'ACTIVE') { setFeedback('Loading and unloading are available only while the event is active.'); return; }
     const parsedLines = lines.map((line) => {
       const base = { itemId: line.itemId, quantity: Number(line.quantity) };
       if (operation === 'LOAD') return base;
@@ -122,12 +124,15 @@ export function DriverOperations() {
       return { ...base, ...(historicalDamage ? { damagedQuantity: historicalDamage } : {}), missingQuantity: Number(line.missingQuantity) };
     });
     const parsed = tripRequestSchema.safeParse({ eventId, lines: parsedLines });
-    if (!parsed.success) { setFeedback({ kind: 'error', message: parsed.error.issues[0]?.message ?? 'Check the trip details.' }); return; }
-    if (correctionTripId && !correctionReason.trim()) { setFeedback({ kind: 'error', message: 'Enter why this trip needs correction.' }); return; }
+    if (!parsed.success) { setFeedback(parsed.error.issues[0]?.message ?? 'Check the trip details.'); return; }
+    if (correctionTripId && !correctionReason.trim()) { setFeedback('Enter why this trip needs correction.'); return; }
     tripMutation.mutate({ body: parsed.data, correctionTripId, reason: correctionReason.trim(), operation }, {
       onSuccess: async (result) => {
         const missingCount = result.data.lines.reduce((sum, line) => sum + line.missingQuantity, 0);
-        setFeedback({ kind: 'success', message: `${result.data.operation} trip recorded. ${missingCount ? `${missingCount} reported missing. An admin will review the report during reconciliation.` : ''}` });
+        setFeedback(null);
+        const recorded = result.data.operation === 'LOAD' ? 'Load trip recorded.' : 'Unload trip recorded.';
+        if (missingCount) toast.success(recorded, { description: `${missingCount} reported missing. An admin will review the report during reconciliation.` });
+        else toast.success(recorded);
         setLines(operation === 'LOAD' ? [] : [blankLine()]); setIdempotencyKey(newIdempotencyKey());
         setCorrectionTripId(null); setCorrectionReason('');
         await Promise.all([
@@ -140,7 +145,7 @@ export function DriverOperations() {
           queryClient.invalidateQueries({ queryKey: ['reports', 'event-missing-stock', eventId] })
         ]);
       }, onError: (error) => {
-        setFeedback({ kind: 'error', message: error.message });
+        setFeedback(error.message);
         if (operation === 'LOAD') void allocationsQuery.refetch();
         else void outstandingQuery.refetch();
       }
@@ -160,8 +165,8 @@ export function DriverOperations() {
 
   if (!eventId) return <div className="driver-layout driver-workspace">
     <section className="section-heading driver-heading"><div><p className="eyebrow">DRIVER WORKSPACE</p><h1>Your events</h1><p className="muted">Open an event to load or return equipment and review its trip history.</p></div><span className="driver-live-badge"><i /> Live stock limits</span></section>
-    {eventsQuery.isPending && <section className="panel"><p className="muted">Loading your assigned events…</p></section>}
-    {eventsQuery.isError && <section className="panel driver-notice error-message" role="alert">Could not load your assigned events: {eventsQuery.error.message}<button className="button button-secondary" type="button" onClick={() => void eventsQuery.refetch()}>Try again</button></section>}
+    {eventsQuery.isPending && <LoadingState label="Loading your assigned events" layout="cards" className="driver-event-list" />}
+    {eventsQuery.isError && <section className="panel"><ErrorState title="Could not load your assigned events" message={eventsQuery.error.message} onRetry={() => void eventsQuery.refetch()} retrying={eventsQuery.isFetching} /></section>}
     {!eventsQuery.isPending && !eventsQuery.isError && events.length === 0 && <section className="panel driver-empty"><strong>No events assigned yet</strong><span>Ask your admin to assign you to an event. It will appear here when it is ready.</span></section>}
     {events.length > 0 && <section className="driver-event-list">{events.map((event) => <button className="driver-event-card" type="button" key={event.id} onClick={() => { setEventId(event.id); setOperation('LOAD'); setLines([]); setFeedback(null); setIdempotencyKey(newIdempotencyKey()); setCorrectionTripId(null); setCorrectionReason(''); }}>
       <span className={`status-badge ${event.status.toLowerCase()}`}>{event.status === 'UPCOMING' ? 'Upcoming' : event.status === 'ACTIVE' ? 'Active' : 'Closed'}</span><strong>{event.name}</strong><span className="driver-event-meta">{new Date(event.startsAt).toLocaleString()} · {event.location}</span><span className="driver-event-action">Open event <ArrowRight aria-hidden="true" size={17} /></span>
@@ -187,7 +192,7 @@ export function DriverOperations() {
           {moreAllocations}
           {hasReleasedSelection && <p className="error-message" role="status">An allocation selected for this trip was released. <button type="button" className="text-button" onClick={() => changeForm(() => setLines((current) => current.filter((line) => itemCapacity.has(line.itemId))))}>Remove released items</button></p>}
         </div>}
-        {operation === 'UNLOAD' && outstandingQuery.isPending && <p className="muted">Loading outstanding stock…</p>}
+        {operation === 'UNLOAD' && outstandingQuery.isPending && <LoadingState label="Loading outstanding stock" layout="table" />}
         {operation === 'UNLOAD' && outstandingQuery.isError && <p className="error-message" role="alert">Could not load outstanding stock. <button type="button" className="text-button" onClick={() => void outstandingQuery.refetch()}>Retry outstanding stock</button></p>}
         {operation === 'UNLOAD' && <p className="muted reservation-guidance">Record the quantities you returned and report any missing items for admin review.</p>}
         {operation === 'UNLOAD' && outstandingQuery.isSuccess && <p className="muted" aria-live="polite">
@@ -204,16 +209,16 @@ export function DriverOperations() {
           </div>)}
           <div className="list-more-row">{itemsQuery.hasNextPage && <button className="text-button" type="button" disabled={itemsQuery.isFetchingNextPage} onClick={() => void itemsQuery.fetchNextPage()}>Load more items</button>}{operation === 'LOAD' && moreAllocations}</div>
         </>}
-        {feedback && <p className={feedback.kind === 'success' ? 'success-message' : 'error-message'} role="status">{feedback.message}</p>}
+        {feedback && <p className="error-message" role="status">{feedback}</p>}
         <button className="button trip-submit" type="submit" disabled={tripMutation.isPending || !lines.length || hasReleasedSelection || (!correctionTripId && (currentStock.isPending || currentStock.isError))}><Check aria-hidden="true" size={18} />{tripMutation.isPending ? 'Saving trip…' : correctionTripId ? 'Save correction' : `Record ${operation === 'LOAD' ? 'load' : 'unload'} trip`}</button>
       </form>
     </section>}
     {eventId && <>
       <section className="panel driver-data-panel"><div className="driver-panel-title"><div><p className="eyebrow">EVENT TOTALS</p><h2>Items moved so far</h2><p className="muted">Totals across the latest 100 trips, with corrected trips counted once.</p></div></div>
-        {tripsQuery.isError ? <p className="error-message" role="alert">Could not load event totals: {tripsQuery.error.message}</p> : tripsQuery.isLoading ? <p className="muted">Loading event totals…</p> : totals.size === 0 ? <div className="driver-empty"><strong>No stock trips yet</strong><span>Totals appear after any assigned driver records a load or return.</span></div> : <div className="driver-total-grid">{[...totals].map(([itemId, total]) => <article className="driver-total-card" key={itemId}><strong>{itemById.get(itemId)?.name ?? itemId}</strong><div><span><b>{total.loaded}</b> loaded</span><span><b>{total.returned}</b> returned</span>{(total.damaged > 0 || total.missing > 0) && <span className="driver-total-notes">{total.damaged > 0 && <>{total.damaged} damaged</>}{total.damaged > 0 && total.missing > 0 && " · "}{total.missing > 0 && <>{total.missing} reported missing</>}</span>}</div></article>)}</div>}
+        {tripsQuery.isError ? <p className="error-message" role="alert">Could not load event totals: {tripsQuery.error.message}</p> : tripsQuery.isLoading ? <LoadingState label="Loading event totals" layout="cards" className="driver-total-grid" /> : totals.size === 0 ? <div className="driver-empty"><strong>No stock trips yet</strong><span>Totals appear after any assigned driver records a load or return.</span></div> : <div className="driver-total-grid">{[...totals].map(([itemId, total]) => <article className="driver-total-card" key={itemId}><strong>{itemById.get(itemId)?.name ?? itemId}</strong><div><span><b>{total.loaded}</b> loaded</span><span><b>{total.returned}</b> returned</span>{(total.damaged > 0 || total.missing > 0) && <span className="driver-total-notes">{total.damaged > 0 && <>{total.damaged} damaged</>}{total.damaged > 0 && total.missing > 0 && " · "}{total.missing > 0 && <>{total.missing} reported missing</>}</span>}</div></article>)}</div>}
       </section>
       <section className="panel driver-data-panel"><div className="driver-panel-title"><div><p className="eyebrow">TRIP HISTORY</p><h2>Recent event activity</h2><p className="muted">Latest 100 trips, including returned items and corrections.</p></div></div>
-        {tripsQuery.isError ? <p className="error-message" role="alert">Could not load trip history.</p> : tripsQuery.isLoading ? <p className="muted">Loading trip history…</p> : tripPage.length === 0 ? <div className="driver-empty"><strong>Nothing recorded yet</strong><span>Once a trip is saved, you’ll see its items and quantities here.</span></div> : <div className="driver-history-list">{tripPage.map((trip, index) => <article className="driver-history-card" key={trip.id}><span className={`driver-history-icon ${trip.operation.toLowerCase()}`}>{trip.operation === 'LOAD' ? '↑' : '↓'}</span><div className="driver-history-content"><div className="driver-history-heading"><div><strong>{trip.operation === 'LOAD' ? 'Loaded items' : 'Returned items'}</strong>{trip.correctsTripId && <span className="driver-correction-tag">Correction</span>}</div><time>{new Date(trip.createdAt).toLocaleString()}</time></div><p className="muted">Recorded by {trip.actorDisplayName ?? 'Name unavailable'}</p><ul>{trip.lines.map((line) => <li key={line.itemId}><span>{itemById.get(line.itemId)?.name ?? line.itemId}</span><strong>{trip.operation === 'LOAD' ? `${line.quantity} loaded` : `${line.quantity} returned`}</strong>{line.damagedQuantity > 0 && <small>{line.damagedQuantity} damaged</small>}{line.missingQuantity > 0 && <small>{line.missingQuantity} reported missing</small>}</li>)}</ul>{trip.correctionReason && <p className="driver-history-reason">Reason: {trip.correctionReason}</p>}{selectedEvent?.status === 'ACTIVE' && index === 0 && trip.actorClerkUserId === userId && !correctionTripId && !tripMutation.isPending && <button type="button" className="text-button" title="Fix your latest recorded quantities and keep the original trip in the history" onClick={() => { setIdempotencyKey(newIdempotencyKey()); setFeedback(null); setCorrectionTripId(trip.id); setOperation(trip.operation); setCorrectionReason(''); setLines(trip.lines.map((line) => ({ rowId: crypto.randomUUID(), itemId: line.itemId, quantity: String(line.quantity), missingQuantity: String(line.missingQuantity) }))); window.scrollTo({ top: 0, behavior: 'smooth' }); }}>Correct this trip</button>}</div></article>)}</div>}
+        {tripsQuery.isError ? <p className="error-message" role="alert">Could not load trip history.</p> : tripsQuery.isLoading ? <LoadingState label="Loading trip history" /> : tripPage.length === 0 ? <div className="driver-empty"><strong>Nothing recorded yet</strong><span>Once a trip is saved, you’ll see its items and quantities here.</span></div> : <div className="driver-history-list">{tripPage.map((trip, index) => <article className="driver-history-card" key={trip.id}><span className={`driver-history-icon ${trip.operation.toLowerCase()}`}>{trip.operation === 'LOAD' ? '↑' : '↓'}</span><div className="driver-history-content"><div className="driver-history-heading"><div><strong>{trip.operation === 'LOAD' ? 'Loaded items' : 'Returned items'}</strong>{trip.correctsTripId && <span className="driver-correction-tag">Correction</span>}</div><time>{new Date(trip.createdAt).toLocaleString()}</time></div><p className="muted">Recorded by {trip.actorDisplayName ?? 'Name unavailable'}</p><ul>{trip.lines.map((line) => <li key={line.itemId}><span>{itemById.get(line.itemId)?.name ?? line.itemId}</span><strong>{trip.operation === 'LOAD' ? `${line.quantity} loaded` : `${line.quantity} returned`}</strong>{line.damagedQuantity > 0 && <small>{line.damagedQuantity} damaged</small>}{line.missingQuantity > 0 && <small>{line.missingQuantity} reported missing</small>}</li>)}</ul>{trip.correctionReason && <p className="driver-history-reason">Reason: {trip.correctionReason}</p>}{selectedEvent?.status === 'ACTIVE' && index === 0 && trip.actorClerkUserId === userId && !correctionTripId && !tripMutation.isPending && <button type="button" className="text-button" title="Fix your latest recorded quantities and keep the original trip in the history" onClick={() => { setIdempotencyKey(newIdempotencyKey()); setFeedback(null); setCorrectionTripId(trip.id); setOperation(trip.operation); setCorrectionReason(''); setLines(trip.lines.map((line) => ({ rowId: crypto.randomUUID(), itemId: line.itemId, quantity: String(line.quantity), missingQuantity: String(line.missingQuantity) }))); window.scrollTo({ top: 0, behavior: 'smooth' }); }}>Correct this trip</button>}</div></article>)}</div>}
       </section>
     </>}
   </div>;
