@@ -554,6 +554,22 @@ function EventDetails({ event, driverNames, drivers, assigning, assignmentError,
     ['invoices', 'Invoices', ReceiptText],
     ['reconciliation', 'Reconciliation', ClipboardCheck]
   ] as const;
+  function selectSection(section: typeof tab, focus = false) {
+    setTab(section);
+    const trigger = document.getElementById(`${tabsId}-tab-${section}`);
+    const strip = trigger?.parentElement;
+    if (!trigger || !strip) return;
+    if (focus) {
+      trigger.focus({ preventScroll: true });
+      strip.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+    if (strip.scrollWidth <= strip.clientWidth) return;
+
+    const tabBounds = trigger.getBoundingClientRect();
+    const stripBounds = strip.getBoundingClientRect();
+    const offset = tabBounds.left + tabBounds.width / 2 - (stripBounds.left + stripBounds.width / 2);
+    strip.scrollTo({ left: strip.scrollLeft + offset });
+  }
   return <div className="dashboard-grid event-detail-page">
     <nav className="event-breadcrumb" aria-label="Breadcrumb">
       <ol>
@@ -601,10 +617,7 @@ function EventDetails({ event, driverNames, drivers, assigning, assignmentError,
     <div className="event-detail-tabs" role="tablist" aria-label="Event details sections">
       {sections.map(([section, label, Icon], index) => <button key={section} type="button" role="tab"
         id={`${tabsId}-tab-${section}`} aria-controls={`${tabsId}-panel-${section}`} aria-selected={tab === section} tabIndex={tab === section ? 0 : -1}
-        onClick={(event) => {
-          setTab(section);
-          event.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-        }} onKeyDown={(event) => {
+        onClick={() => selectSection(section)} onKeyDown={(event) => {
           const last = sections.length - 1;
           const target = event.key === 'ArrowLeft' ? (index + last) % sections.length
             : event.key === 'ArrowRight' ? (index + 1) % sections.length
@@ -612,10 +625,7 @@ function EventDetails({ event, driverNames, drivers, assigning, assignmentError,
           const next = sections[target]?.[0];
           if (!next) return;
           event.preventDefault();
-          setTab(next);
-          const trigger = document.getElementById(`${tabsId}-tab-${next}`);
-          trigger?.focus({ preventScroll: true });
-          trigger?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+          selectSection(next, true);
         }}>
         <Icon aria-hidden="true" size={16} />{label}
       </button>)}
@@ -638,12 +648,9 @@ function EventDetails({ event, driverNames, drivers, assigning, assignmentError,
             : reconciliation ? 'Stock review is complete. Close the event to release returned stock.'
               : 'Review driver returns and confirm any missing items in Reconciliation before closing.'}</p>
           {reconciliation && <p className="metric-detail">Reviewed <time dateTime={reconciliation.createdAt}>{dateTime(reconciliation.createdAt)}</time></p>}
-          {event.status !== 'CLOSED' && !reconciliation && <button className="text-button event-closeout-link" type="button" onClick={() => {
-            setTab('reconciliation');
-            const reconciliationTab = document.getElementById(`${tabsId}-tab-reconciliation`);
-            reconciliationTab?.focus({ preventScroll: true });
-            reconciliationTab?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-          }}>Reconciliation <ChevronRight size={14} aria-hidden="true" /></button>}
+          {event.status !== 'CLOSED' && !reconciliation && <button className="text-button event-closeout-link" type="button" onClick={() => selectSection('reconciliation', true)}>
+            Reconciliation <ChevronRight size={14} aria-hidden="true" />
+          </button>}
         </article>
       </section>
       <section className="panel event-stock-summary" aria-label="Event Stock Summary">

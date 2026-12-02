@@ -1071,7 +1071,26 @@ for (const width of widths) {
       await expect(allocation).toBeFocused();
       await expect(allocation).toHaveAttribute('aria-selected', 'true');
       await expect(page.getByRole('tabpanel', { name: 'Stock allocation' })).toBeVisible();
-      await allocation.press('End');
+      if (width === 390) {
+        await page.emulateMedia({ reducedMotion: 'no-preference' });
+        await expect(sections).toHaveCSS('scroll-behavior', 'smooth');
+        const positions = await sections.evaluate(async (strip) => {
+          const samples = [strip.scrollLeft];
+          document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true, cancelable: true }));
+          for (let frame = 0; frame < 32; frame += 1) {
+            await new Promise(requestAnimationFrame);
+            samples.push(strip.scrollLeft);
+          }
+          return samples;
+        });
+        const first = positions[0] ?? 0;
+        const last = positions.at(-1) ?? 0;
+        expect(positions.some((position) => position > first && position < last)).toBe(true);
+        await page.emulateMedia({ reducedMotion: 'reduce' });
+        await expect(sections).toHaveCSS('scroll-behavior', 'auto');
+      } else {
+        await allocation.press('End');
+      }
       await expect(sections.getByRole('tab', { name: 'Reconciliation' })).toBeFocused();
       if (width === 390) expect(await sections.evaluate((element) => element.scrollLeft)).toBeGreaterThan(0);
       await sections.getByRole('tab', { name: 'Reconciliation' }).press('Home');
@@ -1132,15 +1151,76 @@ test('admin allocates stock and releases unused quantities from event details', 
   const share = page.getByRole('link', { name: 'Share on WhatsApp' });
   await expect(page.getByText('No stock has been allocated to this event.', { exact: false })).toBeVisible();
   await expect(share).toHaveCount(0);
+  const manage = page.getByRole('button', { name: 'Manage allocation', exact: true });
+  const quantityField = page.getByRole('spinbutton', { name: 'Quantity' });
+  await expect(quantityField).toBeHidden();
+  const editor = page.locator('.event-allocation-editor');
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  const toggleAndSample = () => editor.evaluate(async (element) => {
+    const content = element.querySelector('.allocation-editor-content');
+    if (!content) throw new Error('Allocation editor content is missing.');
+    const heights = [content.clientHeight];
+    element.querySelector('button')?.click();
+    for (let frame = 0; frame < 24; frame += 1) {
+      await new Promise(requestAnimationFrame);
+      heights.push(content.clientHeight);
+    }
+    return heights;
+  });
+  const opening = await toggleAndSample();
+  expect(opening.some((height) => height > 0 && height < (opening.at(-1) ?? 0))).toBe(true);
+  await expect(manage).toHaveAttribute('aria-expanded', 'true');
+  const closing = await toggleAndSample();
+  expect(closing.some((height) => height > 0 && height < (closing[0] ?? 0))).toBe(true);
+  expect(closing.at(-1)).toBe(0);
+  await expect(quantityField).toBeHidden();
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await expect(editor.locator('.allocation-editor-content')).toHaveCSS('transition-duration', '0s');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await manage.press('Enter');
+  await expect(quantityField).toBeEnabled();
+  await expect(quantityField).toHaveAccessibleDescription('Choose an item to see its quantity limit.');
+  const allocate = page.getByRole('button', { name: 'Allocate stock', exact: true });
+  await quantityField.pressSequentially('6');
+  await expect(quantityField).toHaveValue('6');
+  await expect(allocate).toBeDisabled();
+  const writes: string[] = [];
+  page.on('request', (request) => {
+    if (request.url().includes('/reservations') && request.method() === 'POST') writes.push(request.url());
+  });
   await page.getByRole('combobox', { name: 'Item', exact: true }).selectOption(itemId);
-  await page.getByRole('spinbutton', { name: 'Quantity' }).fill('25');
+  await expect(quantityField).toHaveValue('6');
+  for (const [value, message] of [
+    ['', 'Enter a quantity.'],
+    ['0', 'Enter a whole number greater than zero.'],
+    ['-2', 'Enter a whole number greater than zero.'],
+    ['1.5', 'Enter a whole number greater than zero.'],
+    ['43', 'Only 42 available to allocate.']
+  ] as const) {
+    await quantityField.fill(value);
+    await allocate.click();
+    await expect(quantityField).toBeFocused();
+    await expect(quantityField).toHaveAccessibleDescription(message);
+  }
+  expect(writes).toHaveLength(0);
+  await quantityField.fill('25');
+  await manage.click();
+  await expect(quantityField).toBeHidden();
+  await manage.click();
+  await expect(quantityField).toHaveValue('25');
   const allocation = page.waitForRequest((request) => request.url().includes('/reservations') && request.method() === 'POST');
-  await page.getByRole('button', { name: 'Allocate stock', exact: true }).click();
+  await allocate.click();
   expect((await allocation).postDataJSON()).toEqual({ action: 'RESERVE', itemId, quantity: 25, reason: 'Event stock allocation' });
   await expect(page.getByRole('list', { name: 'Allocated items' })).toContainText('0 loaded · 25 remaining');
+  await quantityField.fill('5');
   await page.getByRole('combobox', { name: 'Action' }).selectOption('RELEASE');
+  await expect(quantityField).toHaveValue('5');
   await page.getByRole('combobox', { name: 'Item', exact: true }).selectOption(itemId);
-  await page.getByRole('spinbutton', { name: 'Quantity' }).fill('5');
+  await quantityField.fill('26');
+  await page.getByRole('button', { name: 'Release stock', exact: true }).click();
+  await expect(quantityField).toHaveAccessibleDescription('Only 25 reserved units can be released.');
+  expect(writes).toHaveLength(1);
+  await quantityField.fill('5');
   await page.getByRole('button', { name: 'Release stock', exact: true }).click();
   await expect(page.getByRole('list', { name: 'Allocated items' })).toContainText('0 loaded · 20 remaining');
   await expect(share).toBeVisible();
@@ -1155,13 +1235,16 @@ test('admin allocates stock and releases unused quantities from event details', 
   expect(shareUrl.searchParams.get('text')).toBe(
     `*${event.name}*\n26 Nov 2026\n\n${item.name}: 20`
   );
-  await assertNoPageOverflow(page);
-  await page.screenshot({ path: testInfo.outputPath('allocation.png'), fullPage: true });
-  await page.setViewportSize({ width: 390, height: 844 });
-  await expect(share).toBeVisible();
-  await expect(page.getByRole('list', { name: 'Allocated items' })).toContainText('20 remaining to load');
-  await assertNoPageOverflow(page);
-  await page.screenshot({ path: testInfo.outputPath('allocation-mobile.png'), fullPage: true });
+  for (const width of widths) {
+    await page.setViewportSize({ width, height: 844 });
+    await expect(share).toBeVisible();
+    await expect(quantityField).toBeVisible();
+    await expect(page.getByRole('list', { name: 'Allocated items' })).toContainText('20 remaining to load');
+    await assertNoPageOverflow(page);
+    if (width === 390 || width === 1440) {
+      await page.locator('.event-allocation-editor').screenshot({ path: testInfo.outputPath(`allocation-editor-${width}.png`) });
+    }
+  }
 });
 
 test('WhatsApp stock allocation sharing formats quantities from every checklist page', async ({ page }) => {

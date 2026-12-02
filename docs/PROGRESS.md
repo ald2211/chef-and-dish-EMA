@@ -630,3 +630,13 @@ Immediate next slice: continue Phase 20 with isolated API persistence and browse
 - Allocation and release entries read as sentences with quantity, unit, item, actor when available, and a date and time. The dashboard and allocation history share the same unit formatting.
 - Allocated Items labels the reservation quantity as **remaining to load**, or **unused** for read-only allocations. The count comes from the existing reservation data. No API or database migration is required.
 - Web lint, typecheck, 12 unit tests, and three Chromium checks passed. Reviewed allocation history at 390px and 1440px.
+
+## Stock allocation editor
+
+- Moved the allocation and release form behind a collapsed-by-default Manage allocation disclosure. Inputs remain available when reopening it. Action and Item use native selects styled with the shadcn pattern while Radix package approval is pending.
+- Quantity must be a positive whole number and fit the item's available or reserved stock. The editor shows inline limits and errors. The existing API validation and authoritative stock checks still apply. No migration is required.
+- Web lint, typecheck, 12 web unit tests, eight stock workflow tests, and seven targeted Chromium checks passed. Checked the open editor at five widths and reviewed it at 390px and 1440px.
+- Manage allocation now animates its height and opacity in both directions. Event detail tabs glide toward the selected tab and settle near tab boundaries after swiping. Reduced-motion settings skip both animations.
+- Web lint, typecheck, 12 unit tests, and eight Chromium checks passed. Browser checks measured intermediate heights and scroll positions and verified the reduced-motion behavior.
+- Quantity can be entered before choosing an item and is kept when switching actions. Saving still requires an item and applies the item's available or reserved limit.
+- Web lint, typecheck, 12 unit tests, and two Chromium checks passed. The allocation check types into Quantity on a 390px viewport before choosing an item.

@@ -97,6 +97,7 @@ test('admin and assigned driver complete an event stock lifecycle', async ({ pag
   }
   await eventCard.getByRole('button', { name: eventName, exact: true }).click();
   await page.getByRole('tab', { name: 'Stock allocation' }).click();
+  await page.getByRole('button', { name: 'Manage allocation', exact: true }).click();
   const allocationPicker = page.getByRole('combobox', { name: 'Item', exact: true });
   const itemId = await allocationPicker.getByRole('option').filter({ hasText: itemName }).getAttribute('value');
   if (!itemId) throw new Error('The new item is missing from the allocation picker.');
