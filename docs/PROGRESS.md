@@ -652,3 +652,27 @@ Immediate next slice: continue Phase 20 with isolated API persistence and browse
 - Driver trip history uses the admin view's compact disclosure rows. Expanding a trip shows item quantities, shortage notes, and the correction action when the driver can use it. No API or database migration is required.
 - Web lint, typecheck, 12 unit tests, and eight Chromium checks passed. Verified five widths and reviewed 390px and 1440px screenshots. The live Clerk and Atlas journey requires the dedicated test configuration.
 - Closed and Upcoming driver notices place the explanation on a new line below the status title. Targeted lint, web typecheck, 12 unit tests, and a 390px Chromium check passed.
+
+## Driver event order and load checklist
+
+- The driver's Events screen uses the same newest-first event ID order as the Admin Events screen. The API contract and existing permissions are unchanged.
+- The Load Checklist uses an expanded-by-default shadcn-style disclosure. It preserves item selections and quantities when folded and reopens if a hidden quantity needs correction. Item progress stays next to the item name, and the quantity stepper uses its own full-width row on phones.
+- Web lint, typecheck, 12 unit tests, and seven Chromium checks passed. Checked five viewport widths and reviewed the checklist at 390px and 1440px.
+
+## Driver unload form
+
+- Redesigned unloading with a return status summary and a collapsible item form. The item selector spans the phone layout above side-by-side quantity fields. The shadcn-style Native Select is shared with stock allocation.
+- The form validates item selection, duplicate items, whole quantities, and the combined return and missing counts against remaining stock. Missing is optional and defaults to zero. Errors reopen a folded checklist and focus the affected input. Existing API stock guards still apply. No migration is required.
+- Web lint, typecheck, 12 unit tests, and seven Chromium checks passed. Verified five viewport widths and reviewed the unload editor at 390px and 1440px.
+
+## Driver trip correction conflicts
+
+- Driver corrections recheck shared trip history before opening. If a newer trip arrives while editing, the form keeps the draft visible, disables saving it, and directs the driver to the refreshed history.
+- A latest-trip conflict from the API triggers an immediate history refresh. The existing server rule, transaction handling, and API contract still apply.
+- Web lint, typecheck, 12 web unit tests, eight stock workflow tests, and six Chromium checks passed. A browser fixture verified a newer trip arriving both before opening and while saving a correction.
+
+## Driver checklist visibility and correction details
+
+- Unload corrections show the current item quantity still to return alongside the original trip quantities. Empty load and unload checklists are hidden while corrections remain available in Trip History.
+- Trip History uses the same shadcn-style disclosure as the checklists. Added the shadcn-first component rule to `AGENTS.md`. No API or database migration is required.
+- Web lint, typecheck, 12 unit tests, and eight Chromium checks passed. Checked five screen widths and reviewed the driver layout at 390px and 1440px.

@@ -61,6 +61,9 @@ docs/decisions
 ```
 Each API module: `domain/`, `application/`, `infrastructure/`, `presentation/`.
 
+## Frontend components
+- Before building or changing a UI control or pattern, such as a select, dialog, tab, or disclosure, check the official shadcn/ui documentation and existing workspace components. Reuse the matching component or adapt its accessible pattern to the workspace theme and mobile layout. Get approval before adding dependencies.
+
 ## Agent workflow — minimize tokens
 1. Before changes, inspect only relevant files; summarize the current phase and list a short plan (max 6 bullets).
 2. Work on ONE phase and a small vertical slice at a time. Ask before major architectural changes or new dependencies.

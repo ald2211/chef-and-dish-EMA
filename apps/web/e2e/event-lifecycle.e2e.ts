@@ -143,7 +143,8 @@ test('admin and assigned driver complete an event stock lifecycle', async ({ pag
       await sharedChecklist.getByRole('checkbox', { name: itemName }).check();
       await expect(sharedChecklist.getByRole('spinbutton', { name: /Quantity to load/ })).toHaveValue('2');
       await observer.getByRole('button', { name: 'Record load trip' }).click();
-      await expect(sharedChecklist).toContainText('4 of 4 loaded · Done');
+      await expect(observer.getByText('No items are left to load.')).toBeVisible();
+      await expect(sharedChecklist).toBeHidden();
       await driverPage.bringToFront();
     }
 

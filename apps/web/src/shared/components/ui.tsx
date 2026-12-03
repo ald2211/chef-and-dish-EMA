@@ -1,5 +1,5 @@
 import type { ComponentProps, ReactNode } from 'react';
-import { LoaderCircle } from 'lucide-react';
+import { ChevronDown, LoaderCircle } from 'lucide-react';
 
 // Source-owned shadcn/ui primitives, adapted to the workspace tokens.
 const buttonVariants = {
@@ -21,6 +21,14 @@ export function Button({ className = '', variant = 'default', size = 'default', 
 
 export function Input({ className = '', ...props }: ComponentProps<'input'>) {
   return <input data-slot="input" className={`w-full min-w-0 rounded-md border bg-card text-foreground ${className}`} {...props} />;
+}
+
+// shadcn Native Select styling with the browser's keyboard and touch behavior.
+export function NativeSelect({ className = '', children, ...props }: ComponentProps<'select'>) {
+  return <span className="native-select-field">
+    <select className={`native-select ${className}`} {...props}>{children}</select>
+    <ChevronDown size={15} aria-hidden="true" />
+  </span>;
 }
 
 export function Skeleton({ className = '' }: { className?: string }) {

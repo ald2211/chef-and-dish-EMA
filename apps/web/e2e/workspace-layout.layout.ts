@@ -1287,7 +1287,57 @@ test('WhatsApp stock allocation sharing formats quantities from every checklist 
   await assertNoPageOverflow(page);
 });
 
-test('driver records partial and completed checklist loads and reports missing items', async ({ page }) => {
+test('driver checks the latest shared trip before correcting and preserves a stale draft', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mockWorkspace(page, 'DRIVER');
+  const original = {
+    id: '64b000000000000000000040', eventId, locationId, actorClerkUserId: 'layout-user',
+    actorDisplayName: 'Layout Driver', operation: 'LOAD', createdAt: '2026-11-26T13:00:00Z', lines: [{ itemId, quantity: 4 }]
+  };
+  const newer = { ...original, id: '64b000000000000000000041', createdAt: '2026-11-26T13:01:00Z' };
+  const otherDriverTrip = {
+    ...original, id: '64b000000000000000000042', createdAt: '2026-11-26T13:02:00Z',
+    actorClerkUserId: 'other-driver', actorDisplayName: 'Dev Rao'
+  };
+  let serverTrips = [original];
+  let writes = 0;
+  await page.route(`**/inventory/events/${eventId}/trips?*`, (route) => route.fulfill({ json: { data: serverTrips } }));
+  await page.route(`**/inventory/trips/${newer.id}/corrections`, async (route) => {
+    writes += 1;
+    serverTrips = [otherDriverTrip, newer, original];
+    await route.fulfill({ status: 409, json: { error: { code: 'TRIP_NOT_LATEST', message: 'Only the latest trip for this event can be corrected.', requestId: 'layout-test' } } });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: /Riverside reception/ }).click();
+  const history = page.locator('.event-trip-list');
+  await history.locator('summary').first().click();
+  const correct = page.getByRole('button', { name: 'Correct this trip' });
+  await expect(correct).toBeEnabled();
+  serverTrips = [newer, original];
+  await correct.click();
+  await expect(page.getByText('A newer trip was recorded. Review the latest entry in Trip History.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Save correction' })).toHaveCount(0);
+  expect(writes).toBe(0);
+
+  await history.locator('summary').first().click();
+  await correct.click();
+  const reason = page.getByLabel('Why are you correcting this trip?');
+  await reason.fill('Count checked again');
+  const quantity = page.getByLabel('Loaded quantity');
+  await quantity.fill('3');
+  const save = page.getByRole('button', { name: 'Save correction' });
+  await save.click();
+  await expect(page.getByText('A newer trip was recorded for this event. Cancel this correction and review the latest entry in Trip History.')).toBeVisible();
+  await expect(history.locator('summary').first()).toContainText('Dev Rao');
+  await expect(reason).toHaveValue('Count checked again');
+  await expect(quantity).toHaveValue('3');
+  await expect(save).toBeDisabled();
+  expect(writes).toBe(1);
+  await page.getByRole('button', { name: 'Cancel correction' }).click();
+  await expect(correct).toHaveCount(0);
+});
+
+test('driver records partial and completed checklist loads and reports missing items', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await mockWorkspace(page, 'DRIVER');
   await page.goto('/');
@@ -1312,20 +1362,96 @@ test('driver records partial and completed checklist loads and reports missing i
   await plate.check();
   await expect(quantity).toHaveValue('25');
   await page.getByRole('button', { name: 'Record load trip' }).click();
-  await expect(checklist).toContainText('50 of 50 loaded · Done');
-  await expect(plate).toBeChecked();
-  await expect(plate).toBeDisabled();
+  await expect(page.getByText('No items are left to load.')).toBeVisible();
+  await expect(checklist).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Record load trip' })).toBeHidden();
 
   await page.getByRole('button', { name: 'Unload return' }).click();
   await expect(page.getByLabel('Damaged', { exact: true })).toHaveCount(0);
-  await page.getByLabel('Item 1').selectOption(itemId);
+  const itemPick = page.getByLabel('Item 1');
+  const returned = page.getByLabel('Returned intact');
+  const missing = page.getByLabel('Reported missing');
+  const saveReturn = page.getByRole('button', { name: 'Record unload trip' });
+  const writes: string[] = [];
+  page.on('request', (request) => { if (request.url().endsWith('/unload-trips') && request.method() === 'POST') writes.push(request.url()); });
+  await saveReturn.click();
+  await expect(itemPick).toHaveAccessibleDescription('Choose an item to unload.');
+  await itemPick.selectOption(itemId);
+  await returned.fill('');
+  await saveReturn.click();
+  await expect(returned).toHaveAccessibleDescription('Enter a whole number of 0 or more.');
+  await returned.fill('0');
+  await missing.fill('0');
+  await saveReturn.click();
+  await expect(returned).toHaveAccessibleDescription('Enter at least one returned or missing unit.');
+  await returned.fill('1');
+  await missing.fill('1.5');
+  await saveReturn.click();
+  await expect(missing).toHaveAccessibleDescription('Enter a whole number of 0 or more.');
+  await returned.fill('6');
+  await missing.fill('1');
+  await page.getByText('Unload checklist', { exact: true }).click();
+  await expect(returned).toBeHidden();
+  await saveReturn.click();
+  await expect(returned).toBeFocused();
+  await expect(returned).toHaveAccessibleDescription('Returned and missing quantities combined cannot exceed 6 still to return.');
+  await returned.fill('1');
+  await page.getByRole('button', { name: 'Add item', exact: true }).click();
+  await page.getByLabel('Item 2').selectOption(itemId);
+  await saveReturn.click();
+  await expect(page.getByLabel('Item 2')).toHaveAccessibleDescription('Choose each item only once per trip.');
+  expect(writes).toHaveLength(0);
+  await page.getByRole('button', { name: 'Remove item line 2' }).click();
+  for (const width of widths) {
+    await page.setViewportSize({ width, height: 844 });
+    await expect(returned).toHaveValue('1');
+    await assertNoPageOverflow(page);
+    if (width === 390 || width === 1440) {
+      await page.locator('.driver-unload-items').screenshot({ path: testInfo.outputPath(`unload-${width}.png`) });
+    }
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
   await page.getByLabel('Reported missing').fill('1');
   const unload = page.waitForRequest('**/inventory/unload-trips');
   await page.getByRole('button', { name: 'Record unload trip' }).click();
   expect((await unload).postDataJSON()).toEqual({ eventId, lines: [{ itemId, quantity: 1, missingQuantity: 1 }] });
   await expect(page.getByRole('region', { name: /Notifications/ }).getByText('Unload trip recorded.')).toBeVisible();
-  await expect(page.getByText('4 still to return · 1 reported missing · 1 returned and awaiting close')).toBeVisible();
+  await expect(page.locator('.driver-unload-status dd')).toHaveText(['4', '1', '1']);
   await expect(page.getByText('0 damaged', { exact: false })).toHaveCount(0);
+  await assertNoPageOverflow(page);
+});
+
+test('driver hides an empty unload and can expand trip history to correct it', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mockWorkspace(page, 'DRIVER');
+  await page.route(`**/inventory/events/${eventId}/outstanding`, (route) => route.fulfill({ json: { hasRecordedUnload: true, data: [{
+    itemId, locationId, quantity: 5, remainingToReturnQuantity: 0, reportedMissingQuantity: 5, reportedDamagedQuantity: 0, awaitingCloseQuantity: 10
+  }] } }));
+  await page.route(`**/inventory/events/${eventId}/trips?*`, (route) => route.fulfill({ json: { data: [{
+    id: '64b000000000000000000040', eventId, locationId, actorClerkUserId: 'layout-user', actorDisplayName: 'Layout Driver',
+    operation: 'UNLOAD', createdAt: '2026-11-26T13:00:00Z', lines: [{ itemId, quantity: 10, missingQuantity: 5 }]
+  }] } }));
+  await page.goto('/');
+  await page.getByRole('button', { name: /Riverside reception/ }).click();
+  await page.getByRole('button', { name: 'Unload return' }).click();
+  await expect(page.getByText('No items are left to unload.')).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Items on this unload' })).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Record unload trip' })).toBeHidden();
+  await expect(page.locator('.driver-unload-status dd')).toHaveText(['0', '5', '10']);
+
+  const history = page.getByRole('region', { name: 'Trip history' });
+  const historyToggle = history.locator('.driver-checklist-disclosure > summary');
+  const trip = history.locator('.event-trip').first();
+  await expect(trip).toBeVisible();
+  await historyToggle.press('Enter');
+  await expect(trip).toBeHidden();
+  await historyToggle.click();
+  await trip.locator('summary').click();
+  await trip.getByRole('button', { name: 'Correct this trip' }).click();
+  await expect(page.getByText('0 currently still to return for this item')).toBeVisible();
+  await expect(page.getByText('Original trip: 10 returned · 5 reported missing')).toBeVisible();
+  await expect(page.getByLabel('Returned intact')).toHaveValue('10');
+  await expect(page.getByLabel('Reported missing')).toHaveValue('5');
   await assertNoPageOverflow(page);
 });
 
@@ -1830,9 +1956,11 @@ for (const width of widths) {
       page.on('pageerror', (error) => errors.push(error.message));
       page.on('console', (message) => { if (message.type() === 'error') errors.push(message.text()); });
       await mockWorkspace(page, 'DRIVER');
+      await page.route('**/api/v1/events', (route) => route.fulfill({ json: { data: [event, { ...upcomingEvent, startsAt: '2026-11-25T12:00:00Z' }] } }));
       await page.goto('/');
       await expect(page.getByRole('heading', { name: 'Your events' })).toBeVisible();
       await expect(page.getByRole('complementary', { name: 'Admin sidebar' })).toHaveCount(0);
+      await expect(page.locator('.driver-event-card').first()).toContainText(upcomingEvent.name);
       const eventCard = page.getByRole('button', { name: /Riverside reception/ });
       await eventCard.click();
       const breadcrumb = page.getByRole('navigation', { name: 'Breadcrumb' });
@@ -1849,6 +1977,23 @@ for (const width of widths) {
       await quantity.fill('2');
       await expect(quantity).toHaveAttribute('inputmode', 'numeric');
       const submit = page.getByRole('button', { name: 'Record load trip' });
+      const disclosure = page.locator('.trip-form .driver-checklist-disclosure');
+      const toggleChecklist = disclosure.locator('summary');
+      const checklist = page.getByRole('list', { name: 'Load checklist' });
+      await expect(toggleChecklist).toContainText('1 selected');
+      await toggleChecklist.press('Enter');
+      await expect(checklist).toBeHidden();
+      await toggleChecklist.click();
+      await expect(quantity).toHaveValue('2');
+      if (width === 390) {
+        await quantity.fill('');
+        await toggleChecklist.click();
+        await expect(checklist).toBeHidden();
+        await submit.click();
+        await expect(quantity).toBeFocused();
+        await quantity.fill('2');
+        expect((await quantity.boundingBox())?.y ?? 0).toBeGreaterThan((await plate.boundingBox())?.y ?? 0);
+      }
       for (const control of [submit, quantity]) {
         expect((await control.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(48);
       }

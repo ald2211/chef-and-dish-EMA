@@ -7,7 +7,7 @@ import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-q
 import { z } from 'zod';
 import { apiRequest, eventAuditResponseSchema, itemPageSchema } from '../../shared/api.js';
 import { Tooltip } from '../../shared/components/tooltip.js';
-import { Spinner } from '../../shared/components/ui.js';
+import { NativeSelect, Spinner } from '../../shared/components/ui.js';
 import { useEventAllocations } from '../inventory/event-allocations.js';
 import { formatStockQuantity } from '../inventory/stock-quantity.js';
 
@@ -146,14 +146,14 @@ export function AdminEventStockAllocation({ eventId, eventName, eventStartsAt, r
       <div id={editorId} className="allocation-editor-content" inert={!editorOpen}>
         <div className="allocation-editor-body">
           <form className="event-allocation-form" noValidate onSubmit={submit}>
-            <label>Action<span className="allocation-select-field"><select className="allocation-select" disabled={save.isPending} value={action} onChange={(event) => changeForm(() => {
+            <label>Action<NativeSelect disabled={save.isPending} value={action} onChange={(event) => changeForm(() => {
               setAction(event.target.value === 'RELEASE' ? 'RELEASE' : 'RESERVE');
               setItemId('');
-            })}><option value="RESERVE">Allocate stock</option><option value="RELEASE">Release unused stock</option></select><ChevronDown size={15} aria-hidden="true" /></span></label>
-            <label>Item<span className="allocation-select-field"><select className="allocation-select" required disabled={save.isPending} value={itemId} onChange={(event) => changeForm(() => setItemId(event.target.value))}>
+            })}><option value="RESERVE">Allocate stock</option><option value="RELEASE">Release unused stock</option></NativeSelect></label>
+            <label>Item<NativeSelect required disabled={save.isPending} value={itemId} onChange={(event) => changeForm(() => setItemId(event.target.value))}>
               <option value="">Choose an item</option>
               {selectable.map((item) => <option key={item.id} value={item.id}>{item.name} ({item.limit} {action === 'RESERVE' ? 'available' : 'remaining'})</option>)}
-            </select><ChevronDown size={15} aria-hidden="true" /></span></label>
+            </NativeSelect></label>
             <label>Quantity<input name="quantity" required disabled={save.isPending} type="number" inputMode="numeric" step="1" min="1" max={selected?.limit}
               aria-invalid={quantityError ? true : undefined} aria-describedby={quantityMessageId}
               value={quantity} onBlur={() => { if (quantity) setQuantityTouched(true); }}
