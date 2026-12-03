@@ -676,3 +676,50 @@ Immediate next slice: continue Phase 20 with isolated API persistence and browse
 - Unload corrections show the current item quantity still to return alongside the original trip quantities. Empty load and unload checklists are hidden while corrections remain available in Trip History.
 - Trip History uses the same shadcn-style disclosure as the checklists. Added the shadcn-first component rule to `AGENTS.md`. No API or database migration is required.
 - Web lint, typecheck, 12 unit tests, and eight Chromium checks passed. Checked five screen widths and reviewed the driver layout at 390px and 1440px.
+
+## Event driver assignment picker
+
+- The Event Details Drivers tab uses one shadcn-style searchable picker for names and email addresses. It excludes assigned drivers and keeps the separate Assign driver confirmation. A failed assignment keeps the selection available for retry.
+- Reused the searchable picker in the overview event filter. No API, dependency, or database migration changes.
+- Web lint, typecheck, 12 unit tests, and 11 targeted Chromium checks passed. A follow-up run verified that search results clear the mobile navigation and covered five screen widths.
+- Events list cards now use the same driver assignment form and searchable picker as Event Details. Confirmation and retry behavior are shared, with assignment errors displayed on the relevant card.
+- Web lint, typecheck, 12 unit tests, and 11 Chromium checks passed for the shared assignment form. Verified a failed assignment and successful retry at 390px, and visually reviewed the card picker at 390px and 1440px.
+- Driver pickers animate open and closed on both screens. The Events list assignment panel also animates, and the forms use less space while keeping 44px mobile touch targets. Motion follows the reduced-motion setting.
+- Web lint, typecheck, 12 unit tests, and 11 Chromium checks passed for the motion and sizing update. Checked five widths, including opening and closing on mobile and desktop. No API or database changes.
+
+## Stock management forms and history
+
+- Add item and Update stock use the event modal pattern. The item picker searches loaded names and SKUs, with additional catalog pages available from the form. Update type and restoration event use the workspace Native Select. Desktop rows and mobile items have a pencil action that preselects the item.
+- Added field-level Zod feedback and quantity checks for additions, removals, and restorations. Opening stock retries keep the original idempotency key and are available from the item details.
+- Item history uses the existing movement cursor with 20 rows per page. The neutral history label reads “No change.” No API, dependency, or migration changes.
+- Verified desktop and mobile layouts at five viewport widths. Ran web lint, typecheck, 12 unit tests, and eight targeted Chromium checks with mocked API responses.
+- Mobile stock rows show the item name, SKU, and available and missing counts with a separate pencil action. Mobile item details hide the unit, and the Add item form stacks fields on narrow phones. Web lint, typecheck, 12 unit tests, and seven Chromium checks across five widths passed.
+- Stock item details share the event breadcrumb pattern. The parent returns to Stock management and the item name is marked as the current page. Web lint, typecheck, 12 unit tests, and nine Chromium checks passed. No API or database changes.
+
+## Customer management and billing controls
+
+- Add customer opens inline. Add and Edit customer share trimmed name, email, address, and international phone validation with field-level feedback. The customer list has a separate edit action, and selecting a customer opens their filtered invoice register.
+- Billing uses searchable customer and event pickers, Native Select for balance and payment method, and compact invoice actions. Mobile forms stack on narrow screens.
+- `PUT /customers/{customerId}` replaces an unlocked billing profile and clears omitted optional details. The server rejects edits for any existing issued invoice. New issuance locks the profile in the same MongoDB transaction, so concurrent edits cannot rewrite issued billing details. Existing records need no backfill. The OpenAPI contract documents the update and lock status.
+- API and web lint and typecheck passed, along with 127 API tests, 12 web unit tests, OpenAPI validation, and 11 Chromium checks with mocked API responses. Checked five viewport widths.
+
+## Billing workspace navigation and validation
+
+- Customers and Invoices have separate tabs. Customer selection shows a scoped invoice list with its own empty state, and breadcrumbs return to the directory or invoice list. Invoices open as compact rows, while draft, payment, and waiver forms expand when needed.
+- Customer name and international phone are required when creating or updating a profile. Existing profiles without a phone remain readable. The OpenAPI write contract reflects the requirement. No database backfill is required.
+- Billing validates draft quantities, amounts, totals, tax and discounts, and checks payment and waiver amounts against the amount due before submission.
+- API and web lint and typecheck passed, along with 128 API tests, 12 web unit tests, OpenAPI validation, and 11 Chromium checks with mocked API responses. Reviewed the empty customer invoice view and checked five viewport widths.
+- Billing invoice details put print, PDF, and WhatsApp actions inside a collapsed Invoice documents section. Mobile touch tests verify that selecting an invoice or filter produces zero downloads and explicitly saving the PDF produces one. Checked five viewport widths. No API changes.
+- On mobile, Customer, Event, and Balance share an animated Filters disclosure with an active-filter count. Desktop filters remain visible. The disclosure respects reduced-motion preferences. No API changes.
+- Invoices and Customers tab panels now fade in over 180 ms. The transition is disabled when reduced motion is enabled. No API changes.
+- The Customers and Invoices lists now show one server page at a time with first, previous, current page, and next controls. Changing invoice filters or customer search starts at page one. Customer list search runs on the server across names, email, and phone. The OpenAPI customer list documents the search parameter. No database migration is required.
+- Verified pagination and filter changes across five screen widths. API and web lint and typecheck, OpenAPI validation, six customer API tests, 12 web unit tests, and eight Chromium checks passed.
+
+## User Management search and invitations
+
+- The directory uses a search input group, a 300 ms debounce, and an icon refresh at the right edge of the toolbar. Search starts on page one. The directory requests one 25-account server page and keeps the offset for previous pages.
+- Search typing stays inside the input component. The directory mounts only the visible table or mobile list, and in-tab queries are disabled while their tab is hidden.
+- The invitation form has a compact channel toggle, field-level validation, and larger touch targets on phones. Pending email invitations are shown in groups of ten from the existing pending list. Access-change dialogs validate optional audit reasons. No API or database changes.
+- Web lint, typecheck, 12 unit tests, and 12 targeted Chromium checks passed. Checked five viewport widths and verified a single request for rapid typing and no invitation request while the directory is open.
+- The email invitation uses a send icon with a tooltip beside the email field. Field and API errors render below the controls so the send action stays aligned on mobile and desktop.
+- WhatsApp invitations use a labeled icon beside the country code and mobile number. Invalid numbers keep the action disabled, with feedback below the row.

@@ -107,9 +107,7 @@ export const openApiDocument = {
       get: { summary: 'List customer records (admin only)', security: [{ bearerAuth: [] }], parameters: [
         { name: 'limit', in: 'query', required: false, schema: { type: 'integer', minimum: 1, maximum: 100, default: 50 } },
         { name: 'after', in: 'query', required: false, schema: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' } },
-        { name: 'customerId', in: 'query', required: false, schema: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' } },
-        { name: 'eventId', in: 'query', required: false, schema: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' } },
-        { name: 'balance', in: 'query', required: false, schema: { type: 'string', enum: ['PENDING', 'SETTLED', 'DRAFT'] } }
+        { name: 'search', in: 'query', required: false, description: 'Literal, case-insensitive match on name, email, or phone. Keep the same search when using a cursor.', schema: { type: 'string', maxLength: 254 } }
       ], responses: {
         '200': { description: 'Customer page', content: { 'application/json': { schema: { $ref: '#/components/schemas/CustomerPage' } } } },
         '400': { description: 'Invalid pagination query', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
@@ -125,10 +123,28 @@ export const openApiDocument = {
         '503': { description: 'Authentication is not configured', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
       } }
     },
+    '/customers/{customerId}': {
+      put: { summary: 'Update billing details before a customer has an issued invoice (admin only)', security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'customerId', in: 'path', required: true, schema: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' } }],
+        requestBody: { required: true, description: 'The full billing profile. Omitted optional values are cleared.', content: { 'application/json': { schema: { $ref: '#/components/schemas/CreateCustomerRequest' } } } },
+        responses: {
+          '200': { description: 'Customer updated', content: { 'application/json': { schema: { type: 'object', required: ['data'], properties: { data: { $ref: '#/components/schemas/Customer' } } } } } },
+          '400': { description: 'Invalid customer ID or billing details', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+          '401': { description: 'Authentication is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+          '403': { description: 'Administrator access is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+          '404': { description: 'CUSTOMER_NOT_FOUND', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+          '409': { description: 'CUSTOMER_BILLING_LOCKED because an invoice has been issued', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+          '503': { description: 'Authentication is not configured', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
+        }
+      }
+    },
     '/invoices': {
       get: { summary: 'List invoices (admin only)', security: [{ bearerAuth: [] }], parameters: [
         { name: 'limit', in: 'query', required: false, schema: { type: 'integer', minimum: 1, maximum: 100, default: 50 } },
-        { name: 'after', in: 'query', required: false, schema: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' } }
+        { name: 'after', in: 'query', required: false, schema: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' } },
+        { name: 'customerId', in: 'query', required: false, schema: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' } },
+        { name: 'eventId', in: 'query', required: false, schema: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' } },
+        { name: 'balance', in: 'query', required: false, schema: { type: 'string', enum: ['PENDING', 'SETTLED', 'DRAFT'] } }
       ], responses: {
         '200': { description: 'Invoice page', content: { 'application/json': { schema: { $ref: '#/components/schemas/InvoicePage' } } } },
         '400': { description: 'Invalid pagination query', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
@@ -542,8 +558,8 @@ export const openApiDocument = {
       UpdateEventRequest: { type: 'object', additionalProperties: false, required: ['name', 'startsAt', 'location', 'status'], properties: { name: { type: 'string', minLength: 1, maxLength: 160 }, startsAt: { type: 'string', format: 'date-time' }, location: { type: 'string', minLength: 1, maxLength: 240 }, status: { type: 'string', enum: ['UPCOMING', 'ACTIVE', 'CLOSED'] } } },
       Event: { type: 'object', required: ['id', 'name', 'startsAt', 'location', 'status', 'assignedDriverClerkUserIds'], properties: { id: { type: 'string' }, name: { type: 'string' }, startsAt: { type: 'string', format: 'date-time' }, location: { type: 'string' }, status: { type: 'string', enum: ['UPCOMING', 'ACTIVE', 'CLOSED'] }, assignedDriverClerkUserIds: { type: 'array', items: { type: 'string' } } } },
       EventPage: { type: 'object', required: ['data', 'pagination'], properties: { data: { type: 'array', items: { $ref: '#/components/schemas/Event' } }, pagination: { type: 'object', required: ['nextCursor'], dependentRequired: { page: ['totalPages'], totalPages: ['page'] }, properties: { nextCursor: { type: ['string', 'null'] }, page: { type: 'integer', minimum: 1 }, totalPages: { type: 'integer', minimum: 1 } } } } },
-      CreateCustomerRequest: { type: 'object', additionalProperties: false, required: ['name'], properties: { name: { type: 'string', minLength: 1, maxLength: 160 }, billingEmail: { type: 'string', format: 'email', maxLength: 254 }, phone: { type: 'string', minLength: 3, maxLength: 40 }, billingAddress: { type: 'string', minLength: 1, maxLength: 500 } } },
-      Customer: { type: 'object', required: ['id', 'name'], properties: { id: { type: 'string' }, name: { type: 'string' }, billingEmail: { type: 'string', format: 'email' }, phone: { type: 'string' }, billingAddress: { type: 'string' } } },
+      CreateCustomerRequest: { type: 'object', additionalProperties: false, required: ['name', 'phone'], properties: { name: { type: 'string', minLength: 1, maxLength: 160 }, billingEmail: { type: 'string', format: 'email', maxLength: 254 }, phone: { type: 'string', pattern: '^\\+[1-9][0-9]{2,14}$' }, billingAddress: { type: 'string', minLength: 1, maxLength: 500 } } },
+      Customer: { type: 'object', required: ['id', 'name', 'billingLocked'], properties: { id: { type: 'string' }, name: { type: 'string' }, billingEmail: { type: 'string', format: 'email' }, phone: { type: 'string' }, billingAddress: { type: 'string' }, billingLocked: { type: 'boolean', description: 'An issued invoice protects this billing profile from edits.' } } },
       CustomerPage: { type: 'object', required: ['data', 'pagination'], properties: { data: { type: 'array', items: { $ref: '#/components/schemas/Customer' } }, pagination: { type: 'object', required: ['nextCursor'], properties: { nextCursor: { type: ['string', 'null'] } } } } },
       InvoiceFinancialSummary: { type: 'object', required: ['currency', 'issuedCount', 'totalMinor', 'paidMinor', 'creditedMinor', 'dueMinor'], properties: { currency: { type: 'string', const: 'INR' }, issuedCount: { type: 'integer', minimum: 0 }, totalMinor: { type: 'integer', minimum: 0 }, paidMinor: { type: 'integer', minimum: 0 }, creditedMinor: { type: 'integer', minimum: 0 }, dueMinor: { type: 'integer', minimum: 0 } } },
       OperationsOverview: { type: 'object', required: ['generatedAt', 'events', 'stock', 'invoices'], properties: { generatedAt: { type: 'string', format: 'date-time' }, events: { type: 'object', required: ['count'], properties: { count: { type: 'integer', minimum: 0 } } }, stock: { type: 'object', required: ['balanceCount', 'available', 'reserved', 'outOnEvent', 'damaged', 'missing'], properties: { balanceCount: { type: 'integer', minimum: 0 }, available: { type: 'integer', minimum: 0 }, reserved: { type: 'integer', minimum: 0 }, outOnEvent: { type: 'integer', minimum: 0 }, damaged: { type: 'integer', minimum: 0 }, missing: { type: 'integer', minimum: 0 } } }, invoices: { $ref: '#/components/schemas/InvoiceFinancialSummary' } } },

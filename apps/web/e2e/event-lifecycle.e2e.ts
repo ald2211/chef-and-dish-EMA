@@ -41,12 +41,13 @@ test('admin and assigned driver complete an event stock lifecycle', async ({ pag
 
   await page.getByRole('button', { name: 'Stock management' }).click();
   await expect(page.getByRole('tab', { name: 'Locations' })).toHaveCount(0);
-  await page.getByRole('tab', { name: 'Add item' }).click();
-  await page.getByLabel('Item name').fill(itemName);
-  await page.getByLabel('Unit').fill('piece');
-  await expect(page.getByLabel('Opening location')).toHaveCount(0);
-  await page.getByLabel('Opening quantity').fill('5');
-  await page.getByRole('button', { name: 'Add item' }).click();
+  await page.getByRole('button', { name: 'Add item', exact: true }).click();
+  const addItem = page.getByRole('dialog', { name: 'Add item' });
+  await addItem.getByLabel('Item name').fill(itemName);
+  await addItem.getByLabel('Unit').fill('piece');
+  await expect(addItem.getByLabel('Opening location')).toHaveCount(0);
+  await addItem.getByLabel('Opening quantity').fill('5');
+  await addItem.getByRole('button', { name: 'Add item', exact: true }).click();
   await expect(page.getByRole('status').filter({ hasText: 'Item added.' })).toBeVisible();
 
   await page.getByRole('button', { name: 'Events', exact: true }).click();
@@ -83,17 +84,18 @@ test('admin and assigned driver complete an event stock lifecycle', async ({ pag
   const eventCard = page.locator('.managed-event-card').filter({ hasText: eventName });
   await expect(eventCard).toBeVisible();
   let firstDriverName = '';
+  await eventCard.getByRole('button', { name: `Assign driver for ${eventName}`, exact: true }).click();
   for (const email of driverEmails) {
-    await eventCard.getByLabel('Search drivers').fill(email);
-    const driverOption = eventCard.getByLabel('Driver').locator('option').filter({ hasText: email });
+    await eventCard.getByRole('button', { name: /^Driver / }).click();
+    await eventCard.getByRole('combobox', { name: 'Search by name or email' }).fill(email);
+    const driverOption = eventCard.getByRole('option').filter({ hasText: email });
     await expect(driverOption).toHaveCount(1);
-    const driverId = await driverOption.getAttribute('value');
-    if (!driverId) throw new Error('Driver option did not contain an application account ID.');
-    const label = await driverOption.textContent() ?? '';
-    if (email === driverEmail) firstDriverName = label.replace(` · ${email}`, '').trim();
-    await eventCard.getByLabel('Driver').selectOption(driverId);
-    await eventCard.getByRole('button', { name: 'Assign' }).click();
-    await expect(driverOption).toHaveCount(0);
+    const label = (await driverOption.locator('.searchable-picker-name').textContent())?.trim() ?? '';
+    if (!label) throw new Error('Driver option did not contain a display name.');
+    if (email === driverEmail) firstDriverName = label;
+    await driverOption.click();
+    await eventCard.getByRole('button', { name: 'Assign driver', exact: true }).click();
+    await expect(eventCard.locator('.managed-event-metadata')).toContainText(label);
   }
   await eventCard.getByRole('button', { name: eventName, exact: true }).click();
   await page.getByRole('tab', { name: 'Stock allocation' }).click();

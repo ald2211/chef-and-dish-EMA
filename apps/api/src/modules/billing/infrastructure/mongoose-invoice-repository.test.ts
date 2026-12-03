@@ -5,6 +5,21 @@ import { MongooseInvoiceRepository } from './mongoose-invoice-repository.js';
 
 afterEach(() => vi.restoreAllMocks());
 
+it('locks the billing profile in the issue transaction before numbering or writing the invoice', async () => {
+  const customerId = new Types.ObjectId();
+  const invoiceId = new Types.ObjectId();
+  const session = new mongoose.mongo.MongoClient('mongodb://127.0.0.1:27017').startSession();
+  vi.spyOn(mongoose, 'startSession').mockResolvedValue(session);
+  vi.spyOn(session, 'withTransaction').mockImplementation(async (run) => run(session));
+  const queries = vi.spyOn(mongoose.Query.prototype, 'exec').mockResolvedValueOnce({ _id: invoiceId, customerId });
+  const lockBillingDetails = vi.fn().mockRejectedValue(new Error('Customer profile lock failed'));
+  const repository = new MongooseInvoiceRepository({ lockBillingDetails });
+
+  await expect(repository.issue(invoiceId.toHexString(), 'request-key', 'admin')).rejects.toThrow('Customer profile lock failed');
+  expect(lockBillingDetails).toHaveBeenCalledWith(customerId.toHexString(), session);
+  expect(queries).toHaveBeenCalledTimes(1);
+});
+
 describe('invoice financial summary', () => {
   it('scopes issued invoices to the selected event and subtracts payments and waivers', async () => {
     const eventId = new Types.ObjectId();

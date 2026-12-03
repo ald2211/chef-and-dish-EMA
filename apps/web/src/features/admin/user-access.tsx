@@ -1,13 +1,15 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { useAuth } from '@clerk/react';
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type InfiniteData } from '@tanstack/react-query';
-import { Ellipsis, Search } from 'lucide-react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Ellipsis, Search, UserRoundPlus, UsersRound, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { z } from 'zod';
 import { apiRequest } from '../../shared/api.js';
 import { EmptyState, ErrorState, LoadingState } from '../../shared/components/data-state.js';
 import { ModalCloseButton } from '../../shared/components/modal.js';
-import { RefreshButton } from '../../shared/components/tooltip.js';
+import { PageNavigation } from '../../shared/components/page-navigation.js';
+import { RefreshButton, Tooltip } from '../../shared/components/tooltip.js';
+import { Button, Input, NativeSelect, Spinner } from '../../shared/components/ui.js';
 import { UserInvitations } from './user-invitations.js';
 
 function requireToken(token: string | null): string {
@@ -24,6 +26,10 @@ const usersResponseSchema = z.object({
   data: z.array(applicationUserSchema),
   pagination: z.object({ nextOffset: z.number().int().nonnegative().nullable() })
 });
+const reasonSchema = z.string().trim().min(3, 'Use at least 3 characters for the reason.').max(500);
+const USERS_PAGE_SIZE = 25;
+const MOBILE_DIRECTORY = '(width < 768px)';
+const emptyAccounts: Account[] = [];
 const auditResponseSchema = z.object({ data: z.array(z.object({
   id: z.string(), actorClerkUserId: z.string(), targetClerkUserId: z.string(),
   previousRole: roleSchema, newRole: roleSchema, previousVerified: z.boolean(), newVerified: z.boolean(),
@@ -66,23 +72,24 @@ export function AdminUserAccess() {
   const { getToken, userId } = useAuth();
   const queryClient = useQueryClient();
   const [tab, setTab] = useState<'users' | 'invite'>('users');
-  const [search, setSearch] = useState('');
-  const [query, setQuery] = useState('');
+  const [directory, setDirectory] = useState({ query: '', index: 0, offsets: [0] });
+  const directoryPanel = useRef<HTMLElement>(null);
   const [showAudit, setShowAudit] = useState(false);
   const [selection, setSelection] = useState<{ user: Account; action: Action } | null>(null);
-  const usersQuery = useInfiniteQuery({
-    queryKey: ['application-users', query],
-    initialPageParam: 0,
-    queryFn: async ({ pageParam }) => {
-      const params = new URLSearchParams({ limit: '25', offset: String(pageParam) });
-      if (query) params.set('query', query);
-      return apiRequest('/users?' + params, requireToken(await getToken()), usersResponseSchema);
-    },
-    getNextPageParam: (page) => page.pagination.nextOffset ?? undefined
+  const offset = directory.offsets[directory.index] ?? 0;
+  const usersQuery = useQuery({
+    queryKey: ['application-users', directory.query, offset],
+    enabled: tab === 'users',
+    staleTime: 30_000,
+    queryFn: async ({ signal }) => {
+      const params = new URLSearchParams({ limit: String(USERS_PAGE_SIZE), offset: String(offset) });
+      if (directory.query) params.set('query', directory.query);
+      return apiRequest('/users?' + params, requireToken(await getToken()), usersResponseSchema, { signal });
+    }
   });
   const auditQuery = useQuery({
     queryKey: ['user-access-audit'],
-    enabled: showAudit,
+    enabled: showAudit && tab === 'users',
     queryFn: async () => apiRequest('/users/access-audit', requireToken(await getToken()), auditResponseSchema)
   });
   const changeMutation = useMutation({
@@ -91,11 +98,11 @@ export function AdminUserAccess() {
       { method: 'PATCH', body: JSON.stringify({ ...change, reason }) }
     ),
     onSuccess: ({ data }, { user }) => {
-      queryClient.setQueriesData<InfiniteData<z.infer<typeof usersResponseSchema>>>(
+      queryClient.setQueriesData<z.infer<typeof usersResponseSchema>>(
         { queryKey: ['application-users'] },
-        (current) => current && { ...current, pages: current.pages.map((page) => ({
-          ...page, data: page.data.map((account) => account.clerkUserId === data.clerkUserId ? { ...account, ...data } : account)
-        })) }
+        (current) => current?.data.some((account) => account.clerkUserId === data.clerkUserId)
+          ? { ...current, data: current.data.map((account) => account.clerkUserId === data.clerkUserId ? { ...account, ...data } : account) }
+          : current
       );
       setSelection(null);
       toast.success('User access updated', { description: user.displayName + ' · ' + statusLabels[accountStatus(data)] + ' · ' + roleLabel(data.role) });
@@ -107,25 +114,38 @@ export function AdminUserAccess() {
     }
   });
 
-  const users = [...new Map(usersQuery.data?.pages.flatMap((page) => page.data.map((user) => [user.clerkUserId, user]))).values()];
-  const names = new Map(users.map((user) => [user.clerkUserId, user.displayName]));
+  const users = usersQuery.data?.data ?? emptyAccounts;
+  const nextOffset = usersQuery.data?.pagination.nextOffset ?? null;
+  const names = useMemo(() => new Map(showAudit
+    ? queryClient.getQueriesData<z.infer<typeof usersResponseSchema>>({ queryKey: ['application-users'] })
+      .flatMap(([, page]) => page?.data.map((user) => [user.clerkUserId, user.displayName] as const) ?? [])
+    : users.map((user) => [user.clerkUserId, user.displayName] as const)), [queryClient, showAudit, users]);
 
-  function select(user: Account, action: Action) {
-    changeMutation.reset();
+  const resetChange = changeMutation.reset;
+  const select = useCallback((user: Account, action: Action) => {
+    resetChange();
     setSelection({ user, action });
-  }
+  }, [resetChange]);
 
-  function clearSearch() {
-    setSearch('');
-    setQuery('');
+  const searchUsers = useCallback((query: string) => {
+    setDirectory((current) => current.query === query ? current : { query, index: 0, offsets: [0] });
+  }, []);
+
+  function goToPage(index: number, after?: number) {
+    setDirectory((current) => ({
+      ...current, index, offsets: after === undefined ? current.offsets : [...current.offsets.slice(0, index), after]
+    }));
+    window.requestAnimationFrame(() => {
+      directoryPanel.current?.focus({ preventScroll: true });
+      directoryPanel.current?.scrollIntoView({ block: 'start' });
+    });
   }
 
   return <div className="dashboard-grid account-page">
     <section className="section-heading account-page-heading">
       <div><h1>User Management</h1><p className="muted">Invite users, verify sign-ins, and manage workspace access.</p></div>
-      {tab === 'users' && <RefreshButton label="Refresh users" refreshing={usersQuery.isFetching} onRefresh={() => void usersQuery.refetch()} />}
     </section>
-    <div className="stock-subtabs" role="tablist" aria-label="User Management views" onKeyDown={(event) => {
+    <div className="event-detail-tabs" role="tablist" aria-label="User Management views" onKeyDown={(event) => {
       if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
       event.preventDefault();
       const next = event.key === 'Home' ? 'users' : event.key === 'End' || tab === 'users' ? 'invite' : 'users';
@@ -133,48 +153,23 @@ export function AdminUserAccess() {
       event.currentTarget.querySelector<HTMLButtonElement>('#account-tab-' + next)?.focus();
     }}>
       <button type="button" role="tab" id="account-tab-users" aria-controls="account-view-users" aria-selected={tab === 'users'} tabIndex={tab === 'users' ? 0 : -1}
-        className={tab === 'users' ? 'stock-subtab active' : 'stock-subtab'} onClick={() => setTab('users')}>Users</button>
+        onClick={() => setTab('users')}><UsersRound size={16} aria-hidden="true" />Users</button>
       <button type="button" role="tab" id="account-tab-invite" aria-controls="account-view-invite" aria-selected={tab === 'invite'} tabIndex={tab === 'invite' ? 0 : -1}
-        className={tab === 'invite' ? 'stock-subtab active' : 'stock-subtab'} onClick={() => setTab('invite')}>Invite users</button>
+        onClick={() => setTab('invite')}><UserRoundPlus size={16} aria-hidden="true" />Invite users</button>
     </div>
     <div className="dashboard-grid account-tab-panel" role="tabpanel" id="account-view-users" aria-labelledby="account-tab-users" hidden={tab !== 'users'}>
-      <section className="panel account-directory" aria-label="User directory">
-        <form className="account-toolbar" onSubmit={(event) => { event.preventDefault(); setQuery(search.trim()); }}>
-          <label className="account-search">
-            <span className="sr-only">Search users</span>
-            <Search size={16} aria-hidden="true" />
-            <input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search name or email" maxLength={100} />
-          </label>
-          <button className="button button-secondary" type="submit">Search</button>
-          {query && <button className="text-button" type="button" onClick={clearSearch}>Clear search</button>}
-        </form>
+      <section ref={directoryPanel} tabIndex={-1} className="panel account-directory" aria-label="User directory">
+        <UserSearch onQuery={searchUsers} refreshing={usersQuery.isFetching} onRefresh={() => void usersQuery.refetch()} />
         {usersQuery.isPending ? <LoadingState label="Loading user directory" layout="table" />
           : usersQuery.isError && !usersQuery.data ? <ErrorState title="Could not load users" message={usersQuery.error.message} onRetry={() => void usersQuery.refetch()} />
-          : users.length ? <>
-            <table className="account-table">
-              <caption className="sr-only">Application user accounts</caption>
-              <thead><tr><th scope="col">User</th><th scope="col">Role</th><th scope="col">Status</th><th scope="col">Last sign-in</th><th scope="col"><span className="sr-only">Actions</span></th></tr></thead>
-              <tbody>{users.map((user) => <tr key={user.clerkUserId}>
-                <th scope="row"><AccountName user={user} self={user.clerkUserId === userId} /></th>
-                <td>{roleLabel(user.role)}</td>
-                <td><AccountBadge user={user} /></td>
-                <td className="account-date">{user.lastSignedInAt ? dateTime.format(new Date(user.lastSignedInAt)) : 'Unavailable'}</td>
-                <td className="account-actions-cell"><AccountActions user={user} self={user.clerkUserId === userId} onSelect={(action) => select(user, action)} /></td>
-              </tr>)}</tbody>
-            </table>
-            <ul className="account-mobile-list" aria-label="Application user accounts">
-              {users.map((user) => <li key={user.clerkUserId}>
-                <AccountName user={user} self={user.clerkUserId === userId} />
-                <AccountActions user={user} self={user.clerkUserId === userId} onSelect={(action) => select(user, action)} />
-                <div className="account-mobile-meta"><span>{roleLabel(user.role)}</span><AccountBadge user={user} /></div>
-              </li>)}
-            </ul>
-          </> : <EmptyState title={usersQuery.hasNextPage ? 'No signed-in accounts on this page' : query ? 'No matching accounts' : 'No signed-in accounts yet'}
-            message={usersQuery.hasNextPage ? 'Load more users to continue.' : query ? 'Try another name or email address.' : 'Accounts appear after signing in.'} />}
-        {usersQuery.isFetchNextPageError && <p className="error-message" role="alert">{usersQuery.error.message}</p>}
-        {usersQuery.hasNextPage && <div className="account-page-footer"><button className="button button-secondary" type="button" disabled={usersQuery.isFetching} onClick={() => void usersQuery.fetchNextPage()}>
-          {usersQuery.isFetchingNextPage ? 'Loading…' : 'Load more users'}
-        </button></div>}
+          : users.length ? <AccountResults users={users} ownUserId={userId} onSelect={select} />
+          : <EmptyState centered title={nextOffset !== null ? 'No signed-in accounts on this page' : directory.query ? 'No matching accounts' : 'No signed-in accounts yet'}
+            message={nextOffset !== null ? 'Go to the next page to continue.' : directory.query ? 'Try another name or email address.' : 'Accounts appear after signing in.'} />}
+        {usersQuery.isError && usersQuery.data && <p className="error-message" role="alert">{usersQuery.error.message}</p>}
+        <PageNavigation label="Users pagination" index={directory.index} hasNext={nextOffset !== null} busy={usersQuery.isFetching}
+          loadingNext={directory.index > 0 && usersQuery.isPending && usersQuery.isFetching}
+          onFirst={() => goToPage(0)} onPrevious={() => goToPage(directory.index - 1)}
+          onNext={() => { if (nextOffset !== null) goToPage(directory.index + 1, nextOffset); }} />
       </section>
       <details className="panel account-audit" onToggle={(event) => setShowAudit(event.currentTarget.open)}>
         <summary>Recent access changes</summary>
@@ -203,6 +198,61 @@ export function AdminUserAccess() {
     />}
   </div>;
 }
+
+function UserSearch({ onQuery, refreshing, onRefresh }: { onQuery: (query: string) => void; refreshing: boolean; onRefresh: () => void }) {
+  const [value, setValue] = useState('');
+  const input = useRef<HTMLInputElement>(null);
+  const query = value.trim();
+  useEffect(() => {
+    const timer = window.setTimeout(() => onQuery(query), 300);
+    return () => window.clearTimeout(timer);
+  }, [onQuery, query]);
+
+  return <form className="account-toolbar" role="search" aria-label="User search" onSubmit={(event) => { event.preventDefault(); onQuery(query); }}>
+    <div className="account-search" data-slot="input-group">
+      <Search size={16} aria-hidden="true" />
+      <Input ref={input} type="search" aria-label="Search users" placeholder="Search name or email" autoComplete="off"
+        value={value} maxLength={100} onChange={(event) => setValue(event.target.value)} />
+      {value && <Tooltip label="Clear search"><Button variant="ghost" size="icon" aria-label="Clear search" onClick={() => {
+        setValue(''); onQuery(''); input.current?.focus();
+      }}><X size={15} aria-hidden="true" /></Button></Tooltip>}
+    </div>
+    <RefreshButton label="Refresh users" refreshing={refreshing} onRefresh={onRefresh} />
+  </form>;
+}
+
+const AccountResults = memo(function AccountResults({ users, ownUserId, onSelect }: {
+  users: Account[]; ownUserId: string | null | undefined; onSelect: (user: Account, action: Action) => void
+}) {
+  const [mobile, setMobile] = useState(() => window.matchMedia(MOBILE_DIRECTORY).matches);
+  useEffect(() => {
+    const media = window.matchMedia(MOBILE_DIRECTORY);
+    const sync = () => setMobile(media.matches);
+    media.addEventListener('change', sync);
+    sync();
+    return () => media.removeEventListener('change', sync);
+  }, []);
+
+  if (mobile) return <ul className="account-mobile-list" aria-label="Application user accounts">
+    {users.map((user) => <li key={user.clerkUserId}>
+      <AccountName user={user} self={user.clerkUserId === ownUserId} />
+      <AccountActions user={user} self={user.clerkUserId === ownUserId} onSelect={(action) => onSelect(user, action)} />
+      <div className="account-mobile-meta"><span>{roleLabel(user.role)}</span><AccountBadge user={user} /></div>
+    </li>)}
+  </ul>;
+
+  return <table className="account-table">
+    <caption className="sr-only">Application user accounts</caption>
+    <thead><tr><th scope="col">User</th><th scope="col">Role</th><th scope="col">Status</th><th scope="col">Last sign-in</th><th scope="col"><span className="sr-only">Actions</span></th></tr></thead>
+    <tbody>{users.map((user) => <tr key={user.clerkUserId}>
+      <th scope="row"><AccountName user={user} self={user.clerkUserId === ownUserId} /></th>
+      <td>{roleLabel(user.role)}</td>
+      <td><AccountBadge user={user} /></td>
+      <td className="account-date">{user.lastSignedInAt ? dateTime.format(new Date(user.lastSignedInAt)) : 'Unavailable'}</td>
+      <td className="account-actions-cell"><AccountActions user={user} self={user.clerkUserId === ownUserId} onSelect={(action) => onSelect(user, action)} /></td>
+    </tr>)}</tbody>
+  </table>;
+});
 
 function AccountName({ user, self }: { user: Account; self: boolean }) {
   return <div className="account-name">
@@ -257,6 +307,7 @@ function AccountDialog({ user, action, pending, error, onClose, onSave }: {
   const dialog = useRef<HTMLDialogElement>(null);
   const [role, setRole] = useState(user.role);
   const [reason, setReason] = useState('');
+  const [reasonError, setReasonError] = useState('');
   const destructive = action === 'block' || action === 'deactivate' || (action === 'role' && role === null);
   useEffect(() => { dialog.current?.showModal(); }, []);
   function close() {
@@ -269,7 +320,9 @@ function AccountDialog({ user, action, pending, error, onClose, onSave }: {
     if (pending || action === 'details') return;
     if (action === 'role' && role === user.role) return;
     const change = action === 'role' ? { role } : actionChanges[action];
-    onSave(change, reason.trim() || actionLabels[action]);
+    const parsed = reasonSchema.safeParse(reason.trim() || actionLabels[action]);
+    if (!parsed.success) { setReasonError(parsed.error.issues[0]?.message ?? 'Enter a valid reason.'); return; }
+    onSave(change, parsed.data);
   }
   return <dialog ref={dialog} className="modal-card account-dialog" aria-labelledby="account-dialog-title" onCancel={(event) => { event.preventDefault(); close(); }}>
     <div className="modal-heading"><h2 id="account-dialog-title">{actionLabels[action]}</h2><ModalCloseButton disabled={pending} onClick={close} /></div>
@@ -286,21 +339,23 @@ function AccountDialog({ user, action, pending, error, onClose, onSave }: {
     </> : <form className="account-dialog-form" onSubmit={submit}>
       {action === 'role' ? <>
         <label htmlFor="account-role">Workspace role</label>
-        <select id="account-role" value={role ?? ''} disabled={pending} onChange={(event) => {
+        <NativeSelect id="account-role" value={role ?? ''} disabled={pending} onChange={(event) => {
           const parsed = roleSchema.safeParse(event.target.value || null);
           if (parsed.success) setRole(parsed.data);
         }}>
           <option value="">Unassigned</option><option value="ADMIN">Administrator</option><option value="DRIVER">Driver</option>
-        </select>
+        </NativeSelect>
         {role === null && user.role && <p className="muted">Removing the role stops workspace access until a role is assigned again.</p>}
       </> : <p className="muted">{actionDescriptions[action]}</p>}
       <label htmlFor="account-reason">Reason <span className="muted">(optional)</span></label>
-      <textarea id="account-reason" value={reason} maxLength={500} disabled={pending} onChange={(event) => setReason(event.target.value)} rows={2} />
+      <textarea id="account-reason" value={reason} maxLength={500} disabled={pending} aria-invalid={Boolean(reasonError)}
+        aria-describedby={reasonError ? 'account-reason-error' : undefined} onChange={(event) => { setReason(event.target.value); setReasonError(''); }} rows={2} />
+      {reasonError && <p id="account-reason-error" className="error-message" role="alert">{reasonError}</p>}
       {error && <p className="error-message" role="alert">{error}</p>}
       <div className="modal-actions">
         <button className="button button-secondary" type="button" disabled={pending} onClick={close}>Cancel</button>
-        <button className={destructive ? 'button button-danger' : 'button'} type="submit" disabled={pending || (action === 'role' && role === user.role) || (reason.trim().length > 0 && reason.trim().length < 3)}>
-          {pending ? 'Saving…' : action === 'role' ? 'Save role' : actionLabels[action]}
+        <button className={destructive ? 'button button-danger' : 'button'} type="submit" disabled={pending || (action === 'role' && role === user.role)}>
+          {pending && <Spinner />}{pending ? 'Saving…' : action === 'role' ? 'Save role' : actionLabels[action]}
         </button>
       </div>
     </form>}

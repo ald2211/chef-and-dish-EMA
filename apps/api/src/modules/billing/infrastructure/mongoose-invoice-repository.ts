@@ -1,6 +1,8 @@
-import mongoose, { Types } from 'mongoose';
+import mongoose, { Types, type ClientSession } from 'mongoose';
 import { AppError } from '../../../shared/errors/app-error.js';
 import { decimalToSafeInteger } from '../../../shared/numbers/decimal-to-safe-integer.js';
+import type { CustomerBillingLock, CustomerInvoiceReader } from '../../customers/application/customer-repository.js';
+import { MongooseCustomerRepository } from '../../customers/infrastructure/mongoose-customer-repository.js';
 import type { Invoice, InvoiceCreditNote, InvoiceFinancialSummary, InvoicePage, NewInvoice } from '../domain/invoice.js';
 import type { CreditNotePage, InvoicePayment, PaymentPage } from '../domain/invoice.js';
 import type { InvoiceListFilter, InvoiceRepository, NewInvoiceCreditNote, NewInvoicePayment } from '../application/invoice-repository.js';
@@ -120,7 +122,17 @@ function isDuplicateKeyError(error: unknown): error is { code: number; keyPatter
   return typeof error === 'object' && error !== null && 'code' in error && error.code === 11000;
 }
 
-export class MongooseInvoiceRepository implements InvoiceRepository {
+export class MongooseInvoiceRepository implements InvoiceRepository, CustomerInvoiceReader {
+  constructor(private readonly customerBilling: CustomerBillingLock<ClientSession> = new MongooseCustomerRepository()) {}
+
+  async findIssuedCustomerIds(customerIds: string[]): Promise<string[]> {
+    if (customerIds.length === 0) return [];
+    const issued = await InvoiceModel.distinct('customerId', {
+      customerId: { $in: customerIds.map((id) => new Types.ObjectId(id)) }, status: 'ISSUED'
+    }).exec();
+    return issued.map((id) => id.toHexString());
+  }
+
   async createDraft(invoice: NewInvoice): Promise<Invoice> {
     const [row] = await InvoiceModel.create([{
       ...invoice,
@@ -466,6 +478,7 @@ export class MongooseInvoiceRepository implements InvoiceRepository {
           const row = await InvoiceModel.findOne({ _id: new Types.ObjectId(id), status: 'DRAFT' })
             .session(session).lean<InvoiceRow>().exec();
           if (!row) throw new AppError(409, 'INVOICE_ALREADY_ISSUED', 'Invoice is no longer a draft.');
+          await this.customerBilling.lockBillingDetails(row.customerId.toHexString(), session);
           const issuedAt = new Date();
           const year = issuedAt.getUTCFullYear();
           const sequence = await InvoiceSequenceModel.findOneAndUpdate(

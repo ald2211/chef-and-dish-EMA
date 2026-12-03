@@ -6,7 +6,7 @@ export interface Customer {
   billingAddress?: string;
 }
 
-export type NewCustomer = Omit<Customer, 'id'>;
+export type NewCustomer = Omit<Customer, 'id' | 'phone'> & { phone: string };
 
 export interface CustomerPage {
   customers: Customer[];

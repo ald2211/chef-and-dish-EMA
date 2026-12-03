@@ -4,7 +4,7 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tansta
 import { ArrowDownToLine, ArrowRight, ArrowUpFromLine, CalendarDays, Check, History, MapPin, Pencil, Plus, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { ErrorState, LoadingState } from '../../shared/components/data-state.js';
-import { EventBreadcrumb } from '../../shared/components/event-breadcrumb.js';
+import { WorkspaceBreadcrumb } from '../../shared/components/workspace-breadcrumb.js';
 import { NativeSelect } from '../../shared/components/ui.js';
 import { z } from 'zod';
 import { ApiError, apiRequest, eventStockLinesSchema, eventsResponseSchema, itemPageSchema, tripListSchema, tripResponseSchema, type EventAllocation } from '../../shared/api.js';
@@ -273,7 +273,7 @@ export function DriverOperations() {
 
   const eventName = selectedEvent?.name ?? 'Event stock';
   return <div className="driver-layout driver-workspace driver-event-detail">
-    <EventBreadcrumb eventName={eventName} onBack={backToEvents} disabled={tripMutation.isPending} />
+    <WorkspaceBreadcrumb parentLabel="Events" currentLabel={eventName} backLabel="All events" onBack={backToEvents} disabled={tripMutation.isPending} />
     <section className="driver-event-summary" aria-labelledby="driver-event-title">
       <div className="driver-event-summary-heading">
         <h1 id="driver-event-title" ref={eventHeading} tabIndex={-1}>{eventName}</h1>

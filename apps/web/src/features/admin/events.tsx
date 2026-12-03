@@ -6,7 +6,8 @@ import { EmptyState, ErrorState, LoadingState } from '../../shared/components/da
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
 import { apiRequest, apiRequestNoContent, eventAuditResponseSchema, eventSchema, eventStockLinesSchema, itemPageSchema } from '../../shared/api.js';
-import { EventBreadcrumb } from '../../shared/components/event-breadcrumb.js';
+import { WorkspaceBreadcrumb } from '../../shared/components/workspace-breadcrumb.js';
+import { SearchablePicker } from '../../shared/components/searchable-picker.js';
 import { EventTripEntry } from '../inventory/event-trip-entry.js';
 import { Modal } from '../../shared/components/modal.js';
 import { Tooltip } from '../../shared/components/tooltip.js';
@@ -182,7 +183,7 @@ export function AdminEvents() {
     drivers={driversQuery.data?.data ?? []}
     assigning={assign.isPending}
     assignmentError={assign.isError ? assign.error.message : undefined}
-    onAssign={(clerkUserId) => assign.mutate({ eventId: openedEvent.id, clerkUserId })}
+    onAssign={(clerkUserId, onSuccess) => assign.mutate({ eventId: openedEvent.id, clerkUserId }, { onSuccess })}
     onEventUpdated={(event) => setOpenedEvent((current) => current?.id === event.id && current.status === 'UPCOMING' ? event : current)}
     statusChanging={changeStatus.isPending}
     statusError={changeStatus.isError ? changeStatus.error.message : undefined}
@@ -228,7 +229,9 @@ export function AdminEvents() {
           {hasFilters && <Button variant="outline" onClick={resetFilters}><RotateCcw size={15} aria-hidden="true" />Clear filters</Button>}
         </div>
         : <div className="managed-event-list">{events.map((event) => <EventCard key={event.id} event={event} driverNames={driverNames}
-          drivers={driversQuery.data?.data ?? []} assigning={assign.isPending} onAssign={(clerkUserId) => assign.mutate({ eventId: event.id, clerkUserId })}
+          drivers={driversQuery.data?.data ?? []} assigning={assign.isPending}
+          assignmentError={assign.isError && assign.variables?.eventId === event.id ? assign.error.message : undefined}
+          onAssign={(clerkUserId, onSuccess) => assign.mutate({ eventId: event.id, clerkUserId }, { onSuccess })}
           onOpen={() => { assign.reset(); setOpenedEvent(event); }} onEdit={() => editEvent(event)}
           onDelete={() => { remove.reset(); setSelected(event); setModal('delete'); }} />)}</div>}
       {(events.length > 0 || pageNumber > 1) && <nav className="event-pagination" aria-label="Events pagination">
@@ -499,7 +502,7 @@ function EventStockItems({ totals, names }: { totals: ReadonlyMap<string, EventS
   </>;
 }
 
-function EventDetails({ event, driverNames, drivers, assigning, assignmentError, onAssign, onEventUpdated, statusChanging, statusError, onChangeStatus, onBack, onEdit }: { event: z.infer<typeof pageSchema>['data'][number]; driverNames: Map<string, string>; drivers: z.infer<typeof driversSchema>['data']; assigning: boolean; assignmentError: string | undefined; onAssign: (clerkUserId: string) => void; onEventUpdated: (event: z.infer<typeof eventSchema>) => void; statusChanging: boolean; statusError: string | undefined; onChangeStatus: (status: 'ACTIVE' | 'CLOSED') => void; onBack: () => void; onEdit: () => void }) {
+function EventDetails({ event, driverNames, drivers, assigning, assignmentError, onAssign, onEventUpdated, statusChanging, statusError, onChangeStatus, onBack, onEdit }: { event: z.infer<typeof pageSchema>['data'][number]; driverNames: Map<string, string>; drivers: z.infer<typeof driversSchema>['data']; assigning: boolean; assignmentError: string | undefined; onAssign: (clerkUserId: string, onSuccess: () => void) => void; onEventUpdated: (event: z.infer<typeof eventSchema>) => void; statusChanging: boolean; statusError: string | undefined; onChangeStatus: (status: 'ACTIVE' | 'CLOSED') => void; onBack: () => void; onEdit: () => void }) {
   const needsDriver = event.status === 'UPCOMING' && event.assignedDriverClerkUserIds.length === 0;
   const { getToken } = useAuth();
   const heading = useRef<HTMLHeadingElement>(null);
@@ -573,7 +576,7 @@ function EventDetails({ event, driverNames, drivers, assigning, assignmentError,
     strip.scrollTo({ left: strip.scrollLeft + offset });
   }
   return <div className="dashboard-grid event-detail-page">
-    <EventBreadcrumb eventName={event.name} onBack={onBack} />
+    <WorkspaceBreadcrumb parentLabel="Events" currentLabel={event.name} backLabel="All events" onBack={onBack} />
     <section className="event-detail-hero" aria-labelledby="event-detail-heading">
       <div className="event-detail-title">
         <span className={`status-badge ${event.status.toLowerCase()}`}>{labels[event.status]}</span>
@@ -689,16 +692,14 @@ function EventEditButton({ label, disabled, onClick, variant = 'ghost' }: { labe
   </EventActionTooltip>;
 }
 
-function EventCard({ event, driverNames, drivers, assigning, onAssign, onOpen, onEdit, onDelete }: {
+function EventCard({ event, driverNames, drivers, assigning, assignmentError, onAssign, onOpen, onEdit, onDelete }: {
   event: z.infer<typeof eventSchema>; driverNames: Map<string, string>; drivers: z.infer<typeof driversSchema>['data'];
-  assigning: boolean; onAssign: (id: string) => void; onOpen: () => void; onEdit: () => void; onDelete: () => void
+  assigning: boolean; assignmentError: string | undefined; onAssign: AssignDriver; onOpen: () => void; onEdit: () => void; onDelete: () => void
 }) {
-  const [query, setQuery] = useState('');
-  const [driverId, setDriverId] = useState('');
   const [assignOpen, setAssignOpen] = useState(false);
+  const [assignmentOpened, setAssignmentOpened] = useState(false);
   const assignId = useId();
   const assigned = new Set(event.assignedDriverClerkUserIds);
-  const choices = drivers.filter((driver) => !assigned.has(driver.clerkUserId) && `${driver.displayName} ${driver.emailAddress ?? ''}`.toLowerCase().includes(query.toLowerCase()));
   const assignmentLabel = assignOpen ? 'Hide driver assignment' : 'Assign driver';
   return <article className="managed-event-card">
     <div className="managed-event-heading">
@@ -708,8 +709,8 @@ function EventCard({ event, driverNames, drivers, assigning, onAssign, onOpen, o
       </div>
       <div className="managed-event-actions">
         {event.status !== 'CLOSED' && <Tooltip label={assignmentLabel}>
-          <Button variant="ghost" size="icon" aria-label={`${assignmentLabel} for ${event.name}`} aria-expanded={assignOpen} aria-controls={assignOpen ? assignId : undefined}
-            onClick={() => setAssignOpen((open) => !open)}><UserRoundPlus aria-hidden="true" size={17} /></Button>
+          <Button variant="ghost" size="icon" aria-label={`${assignmentLabel} for ${event.name}`} aria-expanded={assignOpen} aria-controls={assignmentOpened ? assignId : undefined}
+            onClick={() => { setAssignmentOpened(true); setAssignOpen((open) => !open); }}><UserRoundPlus aria-hidden="true" size={17} /></Button>
         </Tooltip>}
         <EventEditButton label={`Edit ${event.name}`} disabled={event.status !== 'UPCOMING'} onClick={onEdit} />
         <Tooltip label="Delete event"><Button className="event-delete-action" variant="ghost" size="icon" aria-label={`Delete ${event.name}`} onClick={onDelete}><Trash2 aria-hidden="true" size={16} /></Button></Tooltip>
@@ -720,17 +721,41 @@ function EventCard({ event, driverNames, drivers, assigning, onAssign, onOpen, o
       <span><MapPin aria-hidden="true" size={15} />{event.location}</span>
       <span><UsersRound aria-hidden="true" size={15} />{assigned.size ? `Drivers: ${event.assignedDriverClerkUserIds.map((id) => driverNames.get(id) ?? id).join(', ')}` : 'No drivers assigned'}</span>
     </div>
-    {event.status !== 'CLOSED' && assignOpen && <form id={assignId} className="event-assign-form managed-event-assign" onSubmit={(formEvent) => {
-      formEvent.preventDefault();
-      if (driverId && choices.some((driver) => driver.clerkUserId === driverId)) onAssign(driverId);
-    }}>
-      <label>Search drivers<input type="search" value={query} onChange={(searchEvent) => { setQuery(searchEvent.target.value); setDriverId(''); }} placeholder="Name or email" /></label>
-      <label>Driver<select value={driverId} onChange={(driverEvent) => setDriverId(driverEvent.target.value)}><option value="">Select driver</option>
-        {choices.map((driver) => <option key={driver.clerkUserId} value={driver.clerkUserId}>{driver.displayName}{driver.emailAddress ? ` · ${driver.emailAddress}` : ''}</option>)}
-      </select></label>
-      <Button disabled={assigning || !choices.some((driver) => driver.clerkUserId === driverId)} type="submit" aria-busy={assigning}>{assigning && <Spinner />}{assigning ? 'Assigning…' : 'Assign'}</Button>
-    </form>}
+    {event.status !== 'CLOSED' && assignmentOpened && <div id={assignId} className="managed-event-assignment-panel"
+      data-state={assignOpen ? 'open' : 'closed'} inert={!assignOpen}>
+      <div className="managed-event-assignment-content">
+        <DriverAssignmentForm compact drivers={drivers} assigned={assigned}
+          busy={assigning} assigning={assigning} error={assignmentError} onAssign={onAssign} />
+      </div>
+    </div>}
   </article>;
+}
+
+type AssignDriver = (clerkUserId: string, onSuccess: () => void) => void;
+
+function DriverAssignmentForm({ compact = false, drivers, assigned, busy, assigning, error, onAssign }: {
+  compact?: boolean; drivers: z.infer<typeof driversSchema>['data']; assigned: ReadonlySet<string>;
+  busy: boolean; assigning: boolean; error: string | undefined; onAssign: AssignDriver
+}) {
+  const [driverId, setDriverId] = useState('');
+  const choices = drivers.filter((driver) => !assigned.has(driver.clerkUserId))
+    .map((driver) => ({ id: driver.clerkUserId, name: driver.displayName, detail: driver.emailAddress }));
+  const selected = choices.some((driver) => driver.id === driverId);
+  return <form className={compact ? 'driver-assign-form managed-event-assign' : 'driver-assign-form'} onSubmit={(submitEvent) => {
+    submitEvent.preventDefault();
+    if (selected && !busy) onAssign(driverId, () => setDriverId(''));
+  }}>
+    {!compact && <h3>Assign a driver</h3>}
+    <SearchablePicker className="event-driver-picker" options={choices} value={driverId} onChange={setDriverId}
+      label="Driver" listLabel="Available drivers" placeholder="Select driver" searchLabel="Search by name or email"
+      noMatches="No drivers match your search." disabled={busy || choices.length === 0} />
+    <Button className="button-small" type="submit" disabled={!selected || busy} aria-busy={assigning}>
+      {assigning ? <Spinner /> : <UserRoundPlus size={16} aria-hidden="true" />}{assigning ? 'Assigning…' : 'Assign driver'}
+    </Button>
+    {drivers.length === 0 && <p className="muted">No driver accounts are available. Add or enable a driver in User Management first.</p>}
+    {drivers.length > 0 && choices.length === 0 && <p className="muted">All available drivers are assigned to this event.</p>}
+    {error && <p className="error-message" role="alert">{error}</p>}
+  </form>;
 }
 
 function EventDriverAssignments({ event, driverNames, drivers, assigning, error, onAssign, onEventUpdated }: {
@@ -739,13 +764,11 @@ function EventDriverAssignments({ event, driverNames, drivers, assigning, error,
   drivers: z.infer<typeof driversSchema>['data'];
   assigning: boolean;
   error: string | undefined;
-  onAssign: (clerkUserId: string) => void;
+  onAssign: AssignDriver;
   onEventUpdated: (event: z.infer<typeof eventSchema>) => void;
 }) {
   const { getToken } = useAuth();
   const client = useQueryClient();
-  const [search, setSearch] = useState('');
-  const [driverId, setDriverId] = useState('');
   const [driverToRemove, setDriverToRemove] = useState<string | null>(null);
   const removeDriver = useMutation({
     mutationFn: async (clerkUserId: string) => apiRequest(
@@ -761,7 +784,6 @@ function EventDriverAssignments({ event, driverNames, drivers, assigning, error,
   });
   const closeRemoval = () => { if (!removeDriver.isPending) setDriverToRemove(null); };
   const assigned = new Set(event.assignedDriverClerkUserIds);
-  const choices = drivers.filter((driver) => !assigned.has(driver.clerkUserId) && `${driver.displayName} ${driver.emailAddress ?? ''}`.toLowerCase().includes(search.trim().toLowerCase()));
   return <section className="panel">
     <div className="panel-heading event-driver-heading"><div><h2>Assigned drivers</h2><p className="muted">Assigned drivers can see this event in their driver app.</p></div>
       <span className="event-driver-count"><UsersRound size={15} aria-hidden="true" />{assigned.size}</span>
@@ -786,14 +808,9 @@ function EventDriverAssignments({ event, driverNames, drivers, assigning, error,
         <button className="button button-danger" type="button" disabled={event.status !== 'UPCOMING' || removeDriver.isPending} aria-busy={removeDriver.isPending} onClick={() => removeDriver.mutate(driverToRemove)}>{removeDriver.isPending && <Spinner />}{removeDriver.isPending ? 'Removing…' : 'Remove driver'}</button>
       </div>
     </Modal>}
-    {event.status === 'CLOSED' ? <p className="muted">This event is closed, so driver assignments can no longer be changed.</p> : <form className="event-assign-form event-detail-assign-form" onSubmit={(submitEvent) => { submitEvent.preventDefault(); if (driverId) { onAssign(driverId); setDriverId(''); setSearch(''); } }}>
-      <h3>Assign a driver</h3>
-      <label>Search drivers<input type="search" value={search} onChange={(changeEvent) => { setSearch(changeEvent.target.value); setDriverId(''); }} placeholder="Name or email" /></label>
-      <label>Driver<select value={driverId} onChange={(changeEvent) => setDriverId(changeEvent.target.value)} required><option value="">Select driver</option>{choices.map((driver) => <option key={driver.clerkUserId} value={driver.clerkUserId}>{driver.displayName}{driver.emailAddress ? ` · ${driver.emailAddress}` : ''}</option>)}</select></label>
-      <button className="button button-small" type="submit" disabled={!driverId || assigning || removeDriver.isPending} aria-busy={assigning}>{assigning ? <Spinner /> : <UserRoundPlus size={16} aria-hidden="true" />}{assigning ? 'Assigning…' : 'Assign driver'}</button>
-      {drivers.length === 0 && <p className="muted">No driver accounts are available. Add or enable a driver in User Management first.</p>}
-      {error && <p className="error-message" role="alert">{error}</p>}
-    </form>}
+    {event.status === 'CLOSED' ? <p className="muted">This event is closed, so driver assignments can no longer be changed.</p>
+      : <DriverAssignmentForm drivers={drivers} assigned={assigned} busy={assigning || removeDriver.isPending}
+        assigning={assigning} error={error} onAssign={onAssign} />}
   </section>;
 }
 

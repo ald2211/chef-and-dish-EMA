@@ -1,4 +1,21 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
+
+async function expectDisclosureMotion(trigger: Locator, open: boolean) {
+  const opacities = await trigger.evaluate(async (button) => {
+    if (!(button instanceof HTMLButtonElement)) throw new Error('Disclosure trigger is missing.');
+    button.click();
+    const samples: number[] = [];
+    for (let frame = 0; frame < 24; frame += 1) {
+      await new Promise(requestAnimationFrame);
+      const content = document.getElementById(button.getAttribute('aria-controls') ?? '');
+      if (content) samples.push(Number(getComputedStyle(content).opacity));
+    }
+    return samples;
+  });
+  expect(opacities.some((opacity) => opacity > 0 && opacity < 1)).toBe(true);
+  expect(opacities.at(-1)).toBe(open ? 1 : 0);
+  await expect(trigger).toHaveAttribute('aria-expanded', String(open));
+}
 
 const widths = [360, 390, 768, 1024, 1440];
 const eventId = '64b000000000000000000001';
@@ -557,15 +574,27 @@ test('admin adds an item with a generated SKU and a custom unit', async ({ page 
   await page.goto('/');
   await page.getByRole('button', { name: 'Open navigation' }).click();
   await page.getByRole('button', { name: 'Stock management', exact: true }).click();
-  await page.getByRole('tab', { name: 'Add item' }).click();
-  await expect(page.getByLabel('Unique SKU')).toHaveCount(0);
-  await page.getByRole('textbox', { name: 'Item name' }).fill(counter.name);
-  await page.getByRole('textbox', { name: 'Unit' }).fill(counter.unit);
-  const submission = page.waitForRequest('**/inventory/items');
   await page.getByRole('button', { name: 'Add item', exact: true }).click();
+  const add = page.getByRole('dialog', { name: 'Add item' });
+  await expect(add.getByLabel('Unique SKU')).toHaveCount(0);
+  await add.getByLabel('Item name').fill('   ');
+  await add.getByLabel('Unit', { exact: true }).fill(`  ${counter.unit}  `);
+  await add.getByLabel('Opening quantity').fill('1.5');
+  await add.getByRole('button', { name: 'Add item', exact: true }).click();
+  await expect(add.getByLabel('Item name')).toHaveAccessibleDescription('Enter an item name.');
+  await expect(add.getByLabel('Opening quantity')).toHaveAccessibleDescription('Enter a whole number.');
+  await add.getByLabel('Item name').fill(`  ${counter.name}  `);
+  await add.getByLabel('Opening quantity').fill('0');
+  await assertNoPageOverflow(page);
+  const submission = page.waitForRequest('**/inventory/items');
+  await add.getByRole('button', { name: 'Add item', exact: true }).click();
   expect((await submission).postDataJSON()).toEqual(counter);
+  await expect(add).toHaveCount(0);
   await expect(page.getByRole('heading', { name: counter.name })).toBeVisible();
-  await expect(page.getByText(`${sku} · counted in ${counter.unit}`)).toBeVisible();
+  await expect(page.getByText(sku, { exact: true })).toBeVisible();
+  await expect(page.locator('.stock-detail-unit')).toBeHidden();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(page.getByText(`counted in ${counter.unit}`)).toBeVisible();
   await assertNoPageOverflow(page);
 });
 
@@ -577,23 +606,32 @@ test('admin adjusts stock without choosing a warehouse', async ({ page }) => {
   await page.getByRole('button', { name: 'Stock management', exact: true }).click();
   await expect(page.getByRole('tab', { name: 'Locations' })).toHaveCount(0);
   await expect(page.getByLabel('Location', { exact: true })).toHaveCount(0);
-  const picker = page.getByRole('combobox', { name: 'Item', exact: true });
-  await expect(picker.locator('option')).toHaveText(['Choose item', item.name]);
   const itemRow = page.getByRole('row', { name: new RegExp(item.name) });
   await expect(page.getByRole('columnheader', { name: 'Missing', exact: true })).toBeVisible();
   await expect(page.getByRole('columnheader', { name: 'Damaged', exact: true })).toHaveCount(0);
-  await expect(itemRow.getByRole('cell').last()).toHaveText('3');
-  await picker.selectOption(itemId);
-  await page.getByLabel('Quantity').fill('2');
-  await page.getByLabel('Reason').fill('Opening stock count');
+  await expect(itemRow.getByRole('cell', { name: '3', exact: true })).toBeVisible();
+  await itemRow.getByRole('button', { name: `Update stock for ${item.name}` }).click();
+  const update = page.getByRole('dialog', { name: 'Update stock' });
+  await expect(update.getByRole('button', { name: `Item ${item.name}` })).toBeVisible();
+  await update.getByLabel('Update type').selectOption('REMOVE');
+  await update.getByLabel('Quantity').fill('43');
+  await update.getByLabel('Reason').fill('   ');
+  await update.getByRole('button', { name: 'Remove stock', exact: true }).click();
+  await expect(update.getByLabel('Reason')).toHaveAccessibleDescription('Enter a reason for this update.');
+  await update.getByLabel('Reason').fill('  Opening stock count  ');
+  await update.getByRole('button', { name: 'Remove stock', exact: true }).click();
+  await expect(update.getByLabel('Quantity')).toHaveAccessibleDescription('Only 42 units are available.');
+  await update.getByLabel('Update type').selectOption('ADD');
+  await update.getByLabel('Quantity').fill('2');
   const submission = page.waitForRequest('**/inventory/stock-adjustments');
-  await page.getByRole('button', { name: 'Add stock', exact: true }).click();
+  await update.getByRole('button', { name: 'Add stock', exact: true }).click();
   expect((await submission).postDataJSON()).toEqual({ itemId, quantityDelta: 2, reason: 'Opening stock count' });
+  await expect(update).toHaveCount(0);
   const notices = page.getByRole('region', { name: /Notifications/ });
   await expect(notices.getByText('Stock update recorded in history.')).toBeVisible();
   await notices.getByRole('button', { name: 'Close toast' }).click();
   await expect(notices.getByText('Stock update recorded in history.')).toHaveCount(0);
-  await itemRow.getByRole('button', { name: new RegExp(item.name) }).click();
+  await itemRow.getByRole('button', { name: new RegExp(`^${item.name}`) }).click();
   await expect(page.getByRole('columnheader', { name: 'Missing', exact: true })).toBeVisible();
   await expect(page.getByRole('columnheader', { name: 'Damaged', exact: true })).toHaveCount(0);
   await expect(page.getByRole('table').locator('tbody td').last()).toHaveText('3');
@@ -613,6 +651,8 @@ test('admin restores missing stock and sees the event name in item history', asy
     availableBefore: 42, availableAfter: 44, reason, actorClerkUserId: 'layout-user',
     createdAt: '2026-11-30T12:00:00Z'
   };
+  const historyCursor = '64b000000000000000000035';
+  const olderMovement = { ...movement, id: 'load-movement', operation: 'LOAD', quantityDelta: 0, missingDelta: 0, reason: 'Loaded for event' };
   let restored = false;
   await page.route('**/inventory/stock-restorations/sources?*', (route) => route.fulfill({ json: {
     data: [{ eventId, eventName: event.name, startsAt: event.startsAt, quantity: restored ? 1 : 3 }], pagination
@@ -621,7 +661,12 @@ test('admin restores missing stock and sees the event name in item history', asy
     restored = true;
     return route.fulfill({ status: 201, json: { data: movement } });
   });
-  await page.route('**/inventory/movements?*', (route) => route.fulfill({ json: { data: restored ? [movement] : [], pagination } }));
+  await page.route('**/inventory/movements?*', (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    expect(params.get('limit')).toBe('20');
+    if (params.get('after') === historyCursor) return route.fulfill({ json: { data: [olderMovement], pagination } });
+    return route.fulfill({ json: { data: restored ? [movement] : [], pagination: { nextCursor: historyCursor } } });
+  });
   await page.route('**/inventory/items/stock-summary?*', (route) => route.fulfill({ json: {
     data: [{ ...item, ...stockBalance(itemId), available: restored ? 44 : 42, current: restored ? 50 : 48, missing: restored ? 1 : 3, total: 51 }], pagination
   } }));
@@ -632,28 +677,42 @@ test('admin restores missing stock and sees the event name in item history', asy
   await page.goto('/');
   await page.getByRole('button', { name: 'Open navigation' }).click();
   await page.getByRole('button', { name: 'Stock management', exact: true }).click();
-  await page.getByRole('combobox', { name: 'Item', exact: true }).selectOption(itemId);
-  await page.getByRole('combobox', { name: 'Update type', exact: true }).selectOption('RESTORE');
-  await page.getByRole('combobox', { name: 'Event', exact: true }).selectOption(eventId);
-  await expect(page.getByText('3 still missing from this event.')).toBeVisible();
-  const quantity = page.getByRole('spinbutton', { name: /Quantity/ });
+  await page.getByRole('button', { name: 'Update stock', exact: true }).click();
+  const update = page.getByRole('dialog', { name: 'Update stock' });
+  await update.getByRole('button', { name: 'Item Choose item' }).click();
+  const search = update.getByRole('combobox', { name: 'Search by name or SKU' });
+  await search.fill(item.sku);
+  await expect(update.getByRole('option', { name: new RegExp(item.name) })).toBeVisible();
+  await search.press('Enter');
+  await update.getByRole('combobox', { name: 'Update type', exact: true }).selectOption('RESTORE');
+  await update.getByRole('combobox', { name: 'Event', exact: true }).selectOption(eventId);
+  await expect(update.getByText('3 still missing from this event.')).toBeVisible();
+  const quantity = update.getByRole('spinbutton', { name: /Quantity/ });
   await expect(quantity).toHaveAttribute('max', '3');
   await quantity.fill('2');
-  await page.getByLabel('Reason').fill(reason);
+  await update.getByLabel('Reason').fill(reason);
   await assertNoPageOverflow(page);
   const submission = page.waitForRequest('**/inventory/stock-restorations');
-  await page.getByRole('button', { name: 'Restore stock', exact: true }).click();
+  await update.getByRole('button', { name: 'Restore stock', exact: true }).click();
   const request = await submission;
   expect(request.postDataJSON()).toEqual({ itemId, eventId, quantity: 2, reason });
   expect(request.headers()['idempotency-key']).toMatch(/^[0-9a-f-]{36}$/);
   await expect(page.getByRole('region', { name: /Notifications/ }).getByText(`2 restored from ${event.name}.`)).toBeVisible();
-  const stockItem = page.getByRole('list', { name: 'Item stock' }).getByRole('button', { name: new RegExp(item.name) });
+  const stockItem = page.getByRole('list', { name: 'Item stock' }).getByRole('button', { name: new RegExp(`^${item.name}`) });
   await expect(stockItem).toContainText('Missing 1');
   await stockItem.click();
   const historyEntry = page.getByRole('article').filter({ hasText: 'Missing stock restored' });
   await expect(historyEntry).toContainText(`Event: ${event.name}`);
   await expect(historyEntry).toContainText('+2');
   await expect(historyEntry).toContainText(reason);
+  const historyPages = page.getByRole('navigation', { name: 'Stock history pagination' });
+  await historyPages.getByRole('button', { name: 'Next page' }).click();
+  await expect(historyPages.locator('[aria-current="page"]')).toHaveText('2');
+  await expect(page.getByText('No change', { exact: true })).toBeVisible();
+  await expect(historyEntry).toHaveCount(0);
+  await expect(historyPages.getByRole('button', { name: 'Next page' })).toBeDisabled();
+  await historyPages.getByRole('button', { name: 'First page' }).click();
+  await expect(historyEntry).toBeVisible();
   await assertNoPageOverflow(page);
 });
 
@@ -670,6 +729,7 @@ test('admin loads event items into an invoice draft and enters one total discoun
   let saved = false;
   await page.route('**/customers?*', (route) => route.fulfill({ json: { data: [{ id: customerId, name: 'Riverside' }], pagination } }));
   await page.route('**/invoices?*', (route) => route.fulfill({ json: { data: saved ? [invoice] : [], pagination } }));
+  await page.route(`**/invoices/${invoice.id}`, (route) => route.fulfill({ json: { data: invoice } }));
   await page.route('**/invoices', (route) => {
     saved = true;
     return route.fulfill({ status: 201, json: { data: invoice } });
@@ -682,8 +742,15 @@ test('admin loads event items into an invoice draft and enters one total discoun
   await page.getByRole('button', { name: 'Open navigation' }).click();
   await page.getByRole('button', { name: 'Customers & billing' }).click();
   const form = page.getByRole('group', { name: 'Invoice draft' });
-  await form.getByRole('combobox', { name: 'Customer', exact: true }).selectOption(customerId);
-  await form.getByRole('combobox', { name: 'Event (optional)', exact: true }).selectOption(eventId);
+  const create = page.getByRole('button', { name: 'Create invoice draft' });
+  await expect(form).toHaveCount(0);
+  await create.click();
+  await form.getByRole('button', { name: 'Customer Choose a customer' }).click();
+  await form.getByRole('combobox', { name: 'Search customers by name or email' }).fill('river');
+  await form.getByRole('option', { name: 'Riverside', exact: true }).click();
+  await form.getByRole('button', { name: 'Event (optional) No event' }).click();
+  await form.getByRole('combobox', { name: 'Search events', exact: true }).fill(event.name);
+  await form.getByRole('option', { name: event.name, exact: true }).click();
   const load = form.getByRole('button', { name: 'Load event items' });
   await load.click();
   await expect(form.getByRole('textbox', { name: 'Description' })).toHaveValue(item.name);
@@ -697,6 +764,10 @@ test('admin loads event items into an invoice draft and enters one total discoun
   await form.getByRole('spinbutton', { name: 'Tax rate (%)' }).fill('18');
   const discount = form.getByRole('textbox', { name: 'Total discount (INR)' });
   const save = form.getByRole('button', { name: 'Save invoice draft' });
+  await quantity.fill('1.5');
+  await save.click();
+  await expect(form.getByText('Line 1: enter a positive whole quantity.')).toBeVisible();
+  await quantity.fill('100');
   await discount.fill('501');
   await save.click();
   await expect(form.getByText('The total discount cannot exceed the invoice subtotal.')).toBeVisible();
@@ -730,6 +801,8 @@ test('admin loads event items into an invoice draft and enters one total discoun
     lines: [{ description: item.name, quantity: 100, linePriceMinor: 50000 }]
   });
   await expect(page.getByRole('region', { name: /Notifications/ }).getByText('Invoice draft saved.', { exact: false })).toBeVisible();
+  await expect(form).toHaveCount(0);
+  await page.getByRole('button', { name: 'Open draft for Riverside' }).click();
   await page.getByRole('button', { name: 'Edit draft' }).click();
   await expect(percentage).toHaveAttribute('aria-pressed', 'true');
   await expect(percentageInput).toHaveValue('5');
@@ -758,8 +831,11 @@ test('admin adds a named missing item to an invoice draft', async ({ page }) => 
   await page.getByRole('button', { name: 'Open navigation' }).click();
   await page.getByRole('button', { name: 'Customers & billing' }).click();
   const form = page.getByRole('group', { name: 'Invoice draft' });
-  await form.getByRole('combobox', { name: 'Customer', exact: true }).selectOption(customerId);
-  await form.getByRole('combobox', { name: 'Event (optional)', exact: true }).selectOption(eventId);
+  await page.getByRole('button', { name: 'Create invoice draft' }).click();
+  await form.getByRole('button', { name: 'Customer Choose a customer' }).click();
+  await form.getByRole('option', { name: 'Riverside', exact: true }).click();
+  await form.getByRole('button', { name: 'Event (optional) No event' }).click();
+  await form.getByRole('option', { name: event.name, exact: true }).click();
   await expect(form.getByText(`${description} · Qty 2`)).toBeVisible();
   await form.getByRole('button', { name: 'Add charge line' }).click();
   await expect(form.getByRole('textbox', { name: 'Description' })).toHaveValue(description);
@@ -782,6 +858,12 @@ test('admin searches country codes and saves a customer phone in international f
   await page.getByRole('button', { name: 'Open navigation' }).click();
   await page.getByRole('button', { name: 'Customers & billing' }).click();
 
+  await page.getByRole('tab', { name: 'Customers' }).click();
+  const add = page.getByRole('button', { name: 'Add customer', exact: true });
+  await expect(add).toHaveText('');
+  await expect(add).toHaveAttribute('aria-expanded', 'false');
+  await add.click();
+  const form = page.locator('.customer-add-editor').locator('form');
   const defaultCode = page.getByRole('button', { name: 'Country code +91, India' });
   await defaultCode.click();
   const search = page.getByRole('searchbox', { name: 'Search countries or codes' });
@@ -803,17 +885,122 @@ test('admin searches country codes and saves a customer phone in international f
   const phone = page.getByRole('textbox', { name: 'Phone', exact: true });
   await expect(phone).toBeFocused();
   await expect(page.getByRole('button', { name: 'Country code +44, United Kingdom' })).toBeVisible();
-  await page.getByRole('textbox', { name: 'Name', exact: true }).fill('Riverside');
+  const name = form.getByRole('textbox', { name: 'Name', exact: true });
+  const email = form.getByRole('textbox', { name: 'Billing email', exact: true });
+  await name.fill('    ');
+  await email.fill('invalid-address');
   await phone.fill('+91 98765 43210');
-  const save = page.getByRole('button', { name: 'Add customer', exact: true });
+  const save = form.getByRole('button', { name: 'Save customer', exact: true });
   await save.click();
-  await expect(page.getByText('Enter a phone number that matches the selected country code.')).toBeVisible();
+  await expect(name).toBeFocused();
+  await expect(name).toHaveAccessibleDescription('Enter the customer name.');
+  await expect(email).toHaveAccessibleDescription('Enter a valid billing email.');
+  await expect(phone).toHaveAccessibleDescription('Enter a phone number that matches the selected country code.');
+  await name.fill('  Riverside  ');
+  await email.fill('');
+  await phone.clear();
+  await save.click();
+  await expect(phone).toHaveAccessibleDescription('Enter a phone number.');
   await phone.fill('020 7946 0958');
   const submission = page.waitForRequest('**/customers');
   await save.click();
   expect((await submission).postDataJSON()).toEqual({ name: 'Riverside', phone: '+442079460958' });
   await expect(page.getByText('Customer created.')).toBeVisible();
-  await expect(defaultCode).toBeVisible();
+  await expect(add).toHaveAttribute('aria-expanded', 'false');
+});
+
+test('admin can edit draft-only customers and open a customer invoice list', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mockWorkspace(page, 'ADMIN');
+  const editable = { id: '64b000000000000000000009', name: 'Riverside', billingEmail: 'old@example.test', phone: '+442079460958', billingLocked: false };
+  const locked = { id: '64b000000000000000000010', name: 'Garden Hall', billingLocked: true };
+  const invoice = {
+    id: '64b000000000000000000018', customerId: locked.id, currency: 'INR', status: 'ISSUED',
+    invoiceNumber: 'INV-2026-018', lines: [{ description: item.name, quantity: 1, lineSubtotalMinor: 50000, discountMinor: 0 }],
+    subtotalMinor: 50000, discountMinor: 0, taxRateBps: 0, taxMinor: 0, totalMinor: 50000,
+    paidMinor: 50000, creditedMinor: 0, dueMinor: 0, paymentStatus: 'PAID', createdAt: event.startsAt
+  };
+  let savedProfile = editable;
+  let updates = 0;
+  await page.route('**/customers?*', (route) => route.fulfill({ json: { data: [savedProfile, locked], pagination } }));
+  await page.route(`**/customers/${editable.id}`, (route) => {
+    updates += 1;
+    expect(route.request().method()).toBe('PUT');
+    expect(route.request().postDataJSON()).toEqual({ name: 'Riverside Catering', phone: editable.phone });
+    savedProfile = { ...editable, name: 'Riverside Catering', billingEmail: '' };
+    return route.fulfill({ json: { data: savedProfile } });
+  });
+  await page.route('**/invoices?*', (route) => {
+    const customerId = new URL(route.request().url()).searchParams.get('customerId');
+    return route.fulfill({ json: { data: customerId === locked.id ? [invoice, { ...invoice, id: '64b000000000000000000019', invoiceNumber: 'INV-2026-019' }] : [], pagination } });
+  });
+  await page.route('**/invoices/*/payments?*', (route) => route.fulfill({ json: { data: [], pagination } }));
+  await page.route('**/invoices/*/credit-notes?*', (route) => route.fulfill({ json: { data: [], pagination } }));
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Open navigation' }).click();
+  await page.getByRole('button', { name: 'Customers & billing' }).click();
+  const tabs = page.getByRole('tablist', { name: 'Customers and billing sections' });
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  for (const name of ['Customers', 'Invoices']) {
+    const tab = tabs.getByRole('tab', { name, exact: true });
+    const animated = await tab.evaluate(async (button) => {
+      if (!(button instanceof HTMLButtonElement)) return false;
+      button.click();
+      await new Promise(requestAnimationFrame);
+      const panel = document.getElementById(button.getAttribute('aria-controls') ?? '');
+      return panel?.getAnimations().some((animation) => animation.playState === 'running') ?? false;
+    });
+    expect(animated).toBe(true);
+    await expect(tab).toHaveAttribute('aria-selected', 'true');
+  }
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.getByRole('tab', { name: 'Customers' }).click();
+  const customers = page.getByRole('list', { name: 'Customer list' });
+  await expect(page.getByRole('tabpanel', { name: 'Customers' })).toHaveCSS('animation-name', 'none');
+  await expect(customers.getByText('Billing locked')).toBeVisible();
+  await expect(customers.getByRole('button', { name: 'Edit customer Garden Hall' })).toHaveCount(0);
+  for (const width of widths) {
+    await page.setViewportSize({ width, height: 844 });
+    await assertNoPageOverflow(page);
+    if (width === 390 || width === 1440) await customers.screenshot({ path: testInfo.outputPath(`customers-${width}.png`) });
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  await customers.getByRole('button', { name: 'Edit customer Riverside' }).click();
+  const editor = page.getByRole('dialog', { name: 'Edit customer' });
+  await expect(editor.getByRole('button', { name: 'Country code +44, United Kingdom' })).toBeVisible();
+  await editor.getByLabel('Name', { exact: true }).fill('   ');
+  await editor.getByRole('button', { name: 'Save changes' }).click();
+  await expect(editor.getByLabel('Name', { exact: true })).toHaveAccessibleDescription('Enter the customer name.');
+  const editPhone = editor.getByLabel('Phone', { exact: true });
+  await editPhone.clear();
+  await editor.getByRole('button', { name: 'Save changes' }).click();
+  await expect(editPhone).toHaveAccessibleDescription('Enter a phone number.');
+  expect(updates).toBe(0);
+  await editPhone.fill(editable.phone);
+  await editor.getByLabel('Name', { exact: true }).fill('  Riverside Catering  ');
+  await editor.getByLabel('Billing email').fill('');
+  await editor.getByRole('button', { name: 'Save changes' }).click();
+  await expect(editor).toHaveCount(0);
+  await expect(customers.getByRole('button', { name: 'View invoices for Riverside Catering' })).toBeVisible();
+  expect(updates).toBe(1);
+  const register = page.getByRole('region', { name: 'Invoices and payments' });
+  await customers.getByRole('button', { name: 'View invoices for Riverside Catering' }).click();
+  await expect(register.getByText('This customer has no invoices yet.')).toBeVisible();
+  await expect(page.getByRole('tab', { name: 'Invoices' })).toHaveAttribute('aria-selected', 'true');
+  const breadcrumb = page.getByRole('navigation', { name: 'Breadcrumb' });
+  await expect(breadcrumb.locator('[aria-current="page"]')).toHaveText('Riverside Catering');
+  await assertNoPageOverflow(page);
+  await page.screenshot({ path: testInfo.outputPath('customer-empty-invoices-390.png') });
+  await register.getByRole('button', { name: 'Start a draft' }).click();
+  await expect(page.getByRole('group', { name: 'Invoice draft' }).getByRole('button', { name: 'Customer Riverside Catering' })).toBeVisible();
+  await assertNoPageOverflow(page);
+  await breadcrumb.getByRole('button', { name: 'Back to customers' }).click();
+  await customers.getByRole('button', { name: 'View invoices for Garden Hall' }).click();
+  await expect(register.getByRole('heading', { name: 'Invoices and payments' })).toBeFocused();
+  await register.getByRole('button', { name: 'Filters 1 active' }).click();
+  await expect(register.getByRole('button', { name: 'Customer Garden Hall' })).toBeVisible();
+  await expect(register.getByRole('button', { name: /^Open invoice INV-/ })).toHaveCount(2);
+  await assertNoPageOverflow(page);
 });
 
 test('admin shares an issued invoice through WhatsApp', async ({ page }) => {
@@ -839,6 +1026,9 @@ test('admin shares an issued invoice through WhatsApp', async ({ page }) => {
   await page.route('**/invoices?*', (route) => route.fulfill({ json: { data: [issued ? invoice : {
     ...invoice, status: 'DRAFT', paymentStatus: 'NOT_PAYABLE'
   }], pagination } }));
+  await page.route(`**/invoices/${invoice.id}`, (route) => route.fulfill({ json: { data: issued ? invoice : {
+    ...invoice, status: 'DRAFT', paymentStatus: 'NOT_PAYABLE'
+  } } }));
   await page.route('**/invoices/*/issue', (route) => {
     issued = true;
     return route.fulfill({ status: 201, json: { data: invoice } });
@@ -850,9 +1040,11 @@ test('admin shares an issued invoice through WhatsApp', async ({ page }) => {
   await page.goto('/');
   await page.getByRole('button', { name: 'Open navigation' }).click();
   await page.getByRole('button', { name: 'Customers & billing' }).click();
+  await page.getByRole('button', { name: 'Open draft for Riverside' }).click();
   const share = page.getByRole('button', { name: 'Share on WhatsApp' });
   await expect(share).toHaveCount(0);
   await page.getByRole('button', { name: 'Issue invoice' }).click();
+  await page.getByText('Invoice documents', { exact: true }).click();
   await share.click();
   const dialog = page.getByRole('dialog', { name: 'Share invoice on WhatsApp' });
   const number = dialog.getByRole('textbox', { name: 'Customer WhatsApp number' });
@@ -881,6 +1073,142 @@ test('admin shares an issued invoice through WhatsApp', async ({ page }) => {
   await expect(dialog).toHaveCount(0);
 });
 
+test('billing pages customers and invoices within the current search and filters', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mockWorkspace(page, 'ADMIN');
+  const firstCustomer = { id: '64b000000000000000000028', name: 'Riverside', phone: '+919876543210' };
+  const nextCustomer = { id: '64b000000000000000000029', name: 'Garden Banquets', phone: '+919876543211' };
+  const firstInvoice = {
+    id: '64b000000000000000000030', customerId: firstCustomer.id, currency: 'INR', status: 'ISSUED', invoiceNumber: 'INV-2026-030',
+    lines: [{ description: item.name, quantity: 1, lineSubtotalMinor: 50000, discountMinor: 0 }],
+    subtotalMinor: 50000, discountMinor: 0, taxRateBps: 0, taxMinor: 0, totalMinor: 50000,
+    paidMinor: 0, creditedMinor: 0, dueMinor: 50000, paymentStatus: 'UNPAID', createdAt: event.startsAt
+  };
+  const nextInvoice = { ...firstInvoice, id: '64b000000000000000000031', invoiceNumber: 'INV-2026-031' };
+  const pendingRequests: string[] = [];
+  await page.route('**/customers?*', (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    if (params.has('search')) {
+      expect(params.get('search')).toBe('Garden');
+      expect(params.has('after')).toBe(false);
+      return route.fulfill({ json: { data: [nextCustomer], pagination } });
+    }
+    if (params.get('after') === firstCustomer.id) return route.fulfill({ json: { data: [nextCustomer], pagination } });
+    return route.fulfill({ json: { data: [firstCustomer], pagination: { nextCursor: firstCustomer.id } } });
+  });
+  await page.route('**/invoices?*', (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    if (params.get('balance') === 'PENDING') pendingRequests.push(params.get('after') ?? 'first');
+    if (params.get('after') === firstInvoice.id) return route.fulfill({ json: { data: [nextInvoice], pagination } });
+    return route.fulfill({ json: { data: [firstInvoice], pagination: { nextCursor: firstInvoice.id } } });
+  });
+  await page.route(`**/invoices/${nextInvoice.id}`, (route) => route.fulfill({ json: { data: nextInvoice } }));
+  await page.route('**/invoices/*/payments?*', (route) => route.fulfill({ json: { data: [], pagination } }));
+  await page.route('**/invoices/*/credit-notes?*', (route) => route.fulfill({ json: { data: [], pagination } }));
+
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Open navigation' }).click();
+  await page.getByRole('button', { name: 'Customers & billing' }).click();
+  const invoices = page.getByRole('navigation', { name: 'Invoices pagination' });
+  const next = invoices.getByRole('button', { name: 'Next page' });
+  await next.click();
+  await expect(invoices.locator('[aria-current="page"]')).toHaveText('2');
+  await expect(next).toBeDisabled();
+  await expect(page.getByRole('button', { name: `Open invoice ${firstInvoice.invoiceNumber}` })).toHaveCount(0);
+  await page.getByRole('button', { name: `Open invoice ${nextInvoice.invoiceNumber}` }).click();
+  await page.getByRole('button', { name: 'Back to invoices' }).click();
+  await expect(invoices.locator('[aria-current="page"]')).toHaveText('2');
+  await page.getByRole('button', { name: 'Filters', exact: true }).click();
+  await page.getByRole('combobox', { name: 'Balance' }).selectOption('PENDING');
+  await expect(invoices.locator('[aria-current="page"]')).toHaveText('1');
+  await next.click();
+  await expect(invoices.locator('[aria-current="page"]')).toHaveText('2');
+  expect(pendingRequests).toEqual(['first', firstInvoice.id]);
+  await invoices.getByRole('button', { name: 'Previous page' }).click();
+  await expect(invoices.locator('[aria-current="page"]')).toHaveText('1');
+
+  await page.getByRole('tab', { name: 'Customers' }).click();
+  const customers = page.getByRole('navigation', { name: 'Customers pagination' });
+  await customers.getByRole('button', { name: 'Next page' }).click();
+  await expect(customers.locator('[aria-current="page"]')).toHaveText('2');
+  await expect(page.getByRole('button', { name: 'View invoices for Garden Banquets' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'View invoices for Riverside', exact: true })).toHaveCount(0);
+  await customers.getByRole('button', { name: 'First page' }).click();
+  await expect(customers.locator('[aria-current="page"]')).toHaveText('1');
+  for (const width of widths) {
+    await page.setViewportSize({ width, height: 844 });
+    await assertNoPageOverflow(page);
+    if (width === 390 || width === 1440) await page.screenshot({ path: testInfo.outputPath(`billing-pagination-${width}.png`) });
+  }
+  await page.getByRole('searchbox', { name: 'Search customers' }).fill('Garden');
+  await expect(page.getByRole('button', { name: 'View invoices for Garden Banquets' })).toBeVisible();
+  await expect(customers).toHaveCount(0);
+});
+
+test.describe('mobile invoice taps', () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
+
+  test('selecting a filter or invoice never downloads the PDF', async ({ page }, testInfo) => {
+    await mockWorkspace(page, 'ADMIN');
+    const customer = { id: '64b000000000000000000009', name: 'Riverside Catering' };
+    const invoice = {
+      id: '64b000000000000000000008', customerId: customer.id, currency: 'INR', status: 'ISSUED',
+      invoiceNumber: 'INV-2026-010', lines: [{ description: item.name, quantity: 1, lineSubtotalMinor: 50000, discountMinor: 0 }],
+      subtotalMinor: 50000, discountMinor: 0, taxRateBps: 0, taxMinor: 0, totalMinor: 50000,
+      paidMinor: 0, creditedMinor: 0, dueMinor: 50000, paymentStatus: 'UNPAID', createdAt: event.startsAt
+    };
+    await page.route('**/customers?*', (route) => route.fulfill({ json: { data: [customer], pagination } }));
+    await page.route('**/invoices?*', (route) => route.fulfill({ json: { data: [invoice], pagination } }));
+    await page.route(`**/invoices/${invoice.id}`, (route) => route.fulfill({ json: { data: invoice } }));
+    await page.route('**/invoices/*/payments?*', (route) => route.fulfill({ json: { data: [], pagination } }));
+    await page.route('**/invoices/*/credit-notes?*', (route) => route.fulfill({ json: { data: [], pagination } }));
+    const downloads: string[] = [];
+    page.on('download', (download) => downloads.push(download.suggestedFilename()));
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Open navigation' }).tap();
+    await page.getByRole('button', { name: 'Customers & billing' }).tap();
+    const filters = page.getByRole('button', { name: /^Filters/ });
+    const customerFilter = page.getByRole('button', { name: 'Customer All customers' });
+    await expect(filters).toHaveAttribute('aria-expanded', 'false');
+    await expect(customerFilter).toBeHidden();
+    await page.setViewportSize({ width: 1440, height: 844 });
+    await expect(filters).toBeHidden();
+    await expect(customerFilter).toBeVisible();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await expectDisclosureMotion(filters, true);
+    await expect(customerFilter).toBeVisible();
+    await assertNoPageOverflow(page);
+    await page.screenshot({ path: testInfo.outputPath('mobile-invoice-filters.png') });
+    await expectDisclosureMotion(filters, false);
+    await expect(customerFilter).toBeHidden();
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await expect(page.locator('div.billing-filters > .allocation-editor-content')).toHaveCSS('transition-duration', '0s');
+    await filters.tap();
+    await page.getByRole('button', { name: 'Customer All customers' }).tap();
+    await page.getByRole('option', { name: customer.name, exact: true }).tap();
+    await expect(filters).toHaveAccessibleName('Filters 1 active');
+    await page.getByRole('button', { name: `Open invoice ${invoice.invoiceNumber}` }).tap();
+    const detail = page.getByRole('region', { name: `Invoice ${invoice.invoiceNumber}` });
+    await expect(detail.getByRole('heading', { name: customer.name })).toBeVisible();
+    const save = detail.getByRole('button', { name: 'Save to PDF', exact: true });
+    await expect(save).toBeHidden();
+    expect(downloads).toEqual([]);
+    await detail.getByText('Invoice documents', { exact: true }).tap();
+    await expect(save).toBeVisible();
+    for (const width of widths) {
+      await page.setViewportSize({ width, height: 844 });
+      await assertNoPageOverflow(page);
+      if (width === 390 || width === 1440) await page.screenshot({ path: testInfo.outputPath(`invoice-documents-${width}.png`) });
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+    expect(downloads).toEqual([]);
+    const [file] = await Promise.all([page.waitForEvent('download'), save.tap()]);
+    expect(file.suggestedFilename()).toBe('INV-2026-010.pdf');
+    expect(downloads).toEqual(['INV-2026-010.pdf']);
+  });
+});
+
 test('admin confirms a balance waiver and sees waiver history in Billing and Events', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await mockWorkspace(page, 'ADMIN');
@@ -897,6 +1225,7 @@ test('admin confirms a balance waiver and sees waiver history in Billing and Eve
   let attempts = 0;
   await page.route('**/customers?*', (route) => route.fulfill({ json: { data: [{ id: customerId, name: 'Riverside' }], pagination } }));
   await page.route('**/invoices?*', (route) => route.fulfill({ json: { data: [invoice], pagination } }));
+  await page.route(`**/invoices/${invoice.id}`, (route) => route.fulfill({ json: { data: invoice } }));
   await page.route('**/invoices/*/payments?*', (route) => route.fulfill({ json: { data: [], pagination } }));
   await page.route('**/invoices/*/credit-notes**', (route) => {
     if (route.request().method() === 'GET') return route.fulfill({ json: { data: notes, pagination } });
@@ -912,10 +1241,15 @@ test('admin confirms a balance waiver and sees waiver history in Billing and Eve
   await page.goto('/');
   await page.getByRole('button', { name: 'Open navigation' }).click();
   await page.getByRole('button', { name: 'Customers & billing' }).click();
+  await page.getByRole('button', { name: `Open invoice ${invoice.invoiceNumber}` }).click();
   await expect(page.getByText(/₹50.00 waived · Original goodwill adjustment/)).toBeVisible();
+  await page.getByText('Balance waiver', { exact: true }).click();
   await page.getByRole('spinbutton', { name: 'Amount to waive (INR)' }).fill('350');
-  await page.getByRole('textbox', { name: 'Waiver reason' }).fill('Approved final waiver');
   const review = page.getByRole('button', { name: 'Review waiver' });
+  await page.getByRole('textbox', { name: 'Waiver reason' }).fill('   ');
+  await review.click();
+  await expect(page.getByText('Enter a reason for waiving this amount.')).toBeVisible();
+  await page.getByRole('textbox', { name: 'Waiver reason' }).fill('Approved final waiver');
   await review.click();
   const confirmation = page.getByRole('dialog', { name: 'Waive invoice balance?' });
   await expect(confirmation.getByRole('button', { name: 'Cancel' })).toBeFocused();
@@ -959,13 +1293,14 @@ test('admin confirms a balance waiver and sees waiver history in Billing and Eve
 });
 
 for (const width of widths) {
-  test(`admin can remove a driver only from an upcoming event at ${width}px`, async ({ page }) => {
+  test(`admin can remove a driver only from an upcoming event at ${width}px`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width, height: 880 });
     await mockWorkspace(page, 'ADMIN');
-    const driver = { clerkUserId: 'user_remove', displayName: 'Dev Rao', emailAddress: null };
+    const driver = { clerkUserId: 'user_remove', displayName: 'Dev Rao', emailAddress: 'dev@example.test' };
     const otherDriver = { clerkUserId: 'user_keep', displayName: 'Noor Shah', emailAddress: null };
     const assigned = { ...upcomingEvent, assignedDriverClerkUserIds: [driver.clerkUserId, otherDriver.clerkUserId] };
     let removalRequests = 0;
+    let assignmentRequests = 0;
     await page.route('**/api/v1/drivers', (route) => route.fulfill({ json: { data: [driver, otherDriver] } }));
     await page.route('**/api/v1/events/manage?*', (route) => route.fulfill({ json: { data: [assigned, event], pagination: eventPagination } }));
     await page.route(`**/api/v1/events/${assigned.id}/drivers/${driver.clerkUserId}`, async (route) => {
@@ -973,6 +1308,17 @@ for (const width of widths) {
       removalRequests += 1;
       assigned.assignedDriverClerkUserIds = [otherDriver.clerkUserId];
       await route.fulfill({ json: { data: assigned } });
+    });
+    await page.route(`**/api/v1/events/${assigned.id}/drivers`, async (route) => {
+      expect(route.request().method()).toBe('POST');
+      expect(route.request().postDataJSON()).toEqual({ clerkUserId: driver.clerkUserId });
+      assignmentRequests += 1;
+      if (width === 390 && assignmentRequests === 1) {
+        await route.fulfill({ status: 503, json: { error: { code: 'UNAVAILABLE', message: 'Try assigning again.', requestId: 'test' } } });
+        return;
+      }
+      assigned.assignedDriverClerkUserIds.push(driver.clerkUserId);
+      await route.fulfill({ status: 204 });
     });
     await page.goto('/');
     if (width < 1024) await page.getByRole('button', { name: 'Open navigation' }).click();
@@ -998,9 +1344,39 @@ for (const width of widths) {
     expect(removalRequests).toBe(1);
 
     await page.getByRole('button', { name: 'All events' }).click();
-    await expect(card(assigned.name).getByText('Drivers: Noor Shah', { exact: true })).toBeVisible();
-    await card(assigned.name).getByRole('button', { name: `Assign driver for ${assigned.name}` }).click();
-    await expect(card(assigned.name).getByRole('option', { name: 'Dev Rao', exact: true })).toHaveCount(1);
+    const assignedCard = card(assigned.name);
+    await expect(assignedCard.getByText('Drivers: Noor Shah', { exact: true })).toBeVisible();
+    const showAssignment = assignedCard.getByRole('button', { name: `Assign driver for ${assigned.name}` });
+    if (width === 1440) {
+      await page.emulateMedia({ reducedMotion: 'no-preference' });
+      const assignmentToggle = assignedCard.getByRole('button', { name: /^(Assign driver|Hide driver assignment) for / });
+      await expectDisclosureMotion(assignmentToggle, true);
+      await expectDisclosureMotion(assignmentToggle, false);
+      await expect(assignedCard.getByRole('button', { name: /^Driver / })).toHaveCount(0);
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+    }
+    await showAssignment.click();
+    const picker = assignedCard.getByRole('button', { name: /^Driver / });
+    await picker.click();
+    const options = assignedCard.getByRole('listbox', { name: 'Available drivers' });
+    await expect(options.getByRole('option')).toHaveCount(1);
+    await assignedCard.getByRole('combobox', { name: 'Search by name or email' }).fill(driver.emailAddress);
+    await assertNoPageOverflow(page);
+    if (width === 390 || width === 1440) {
+      await page.screenshot({ path: testInfo.outputPath(`events-driver-picker-${width}.png`),
+        style: '[data-sonner-toaster] { visibility: hidden; }' });
+    }
+    await options.getByRole('option', { name: /Dev Rao/ }).click();
+    expect(assignmentRequests).toBe(0);
+    const confirm = assignedCard.getByRole('button', { name: 'Assign driver', exact: true });
+    await confirm.click();
+    if (width === 390) {
+      await expect(assignedCard.getByRole('alert')).toHaveText('Try assigning again.');
+      await expect(picker).toHaveAccessibleName('Driver Dev Rao');
+      await confirm.click();
+    }
+    await expect(assignedCard.locator('.managed-event-metadata')).toContainText('Drivers: Noor Shah, Dev Rao');
+    expect(assignmentRequests).toBe(width === 390 ? 2 : 1);
     await card(event.name).getByRole('button', { name: event.name, exact: true }).click();
     await driversTab.click();
     await expect(page.getByText('Assigned', { exact: true })).toBeVisible();
@@ -1012,9 +1388,10 @@ for (const width of widths) {
   test(`admin can activate an event after assigning its first driver at ${width}px`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width, height: 880 });
     await mockWorkspace(page, 'ADMIN');
-    const driver = { clerkUserId: 'user_driver', displayName: 'Dev Rao', emailAddress: null };
+    const driver = { clerkUserId: 'user_driver', displayName: 'Dev Rao', emailAddress: 'dev@example.test' };
+    const otherDriver = { clerkUserId: 'user_other', displayName: 'Noor Shah', emailAddress: 'noor@example.test' };
     const scheduledEvent: typeof upcomingEvent = { ...upcomingEvent, assignedDriverClerkUserIds: [] };
-    await page.route('**/api/v1/drivers', (route) => route.fulfill({ json: { data: [driver] } }));
+    await page.route('**/api/v1/drivers', (route) => route.fulfill({ json: { data: [driver, otherDriver] } }));
     await page.route('**/api/v1/events/manage?*', (route) => route.fulfill({ json: { data: [scheduledEvent], pagination: eventPagination } }));
     await page.route(`**/api/v1/inventory/events/${scheduledEvent.id}/outstanding`, (route) => route.fulfill({ json: { data: [] } }));
     await page.route(`**/api/v1/events/${scheduledEvent.id}/drivers`, async (route) => {
@@ -1097,12 +1474,52 @@ for (const width of widths) {
       await expect(overview).toBeFocused();
     }
     await sections.getByRole('tab', { name: 'Drivers', exact: true }).click();
+    const picker = page.getByRole('button', { name: /^Driver / });
+    const searchDrivers = page.getByRole('combobox', { name: 'Search by name or email' });
+    const options = page.getByRole('listbox', { name: 'Available drivers' });
+    const confirmAssignment = page.getByRole('button', { name: 'Assign driver', exact: true });
+    if (width === 390 || width === 1440) {
+      await page.emulateMedia({ reducedMotion: 'no-preference' });
+      await expectDisclosureMotion(picker, true);
+      await expectDisclosureMotion(picker, false);
+      await expect(searchDrivers).toHaveCount(0);
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+    }
     const assign = async () => {
-      await page.getByRole('combobox', { name: 'Driver', exact: true }).selectOption(driver.clerkUserId);
-      await page.getByRole('button', { name: 'Assign driver' }).click();
+      await expect(confirmAssignment).toBeDisabled();
+      await picker.click();
+      await expect(searchDrivers).toBeFocused();
+      await searchDrivers.fill('no-such-driver');
+      await expect(page.getByText('No drivers match your search.')).toBeVisible();
+      await searchDrivers.press('Enter');
+      await expect(confirmAssignment).toBeDisabled();
+      await searchDrivers.fill('DEV@EXAMPLE');
+      await expect(options.getByRole('option')).toHaveCount(1);
+      await expect(options.getByRole('option')).toContainText(driver.emailAddress);
+      await assertNoPageOverflow(page);
+      if (width === 390) {
+        const resultBounds = await options.boundingBox();
+        const navigationBounds = await page.getByRole('navigation', { name: 'Quick navigation' }).boundingBox();
+        if (!resultBounds || !navigationBounds) throw new Error('Driver search or mobile navigation is missing.');
+        expect(resultBounds.y + resultBounds.height).toBeLessThan(navigationBounds.y);
+      }
+      if (width === 390 || width === 1440) {
+        await options.screenshot({ path: testInfo.outputPath(`driver-picker-${width}.png`) });
+      }
+      await searchDrivers.press('ArrowDown');
+      await searchDrivers.press('Enter');
+      await expect(picker).toBeFocused();
+      await expect(picker).toHaveAccessibleName('Driver Dev Rao');
+      await expect(activate).toBeDisabled();
+      await confirmAssignment.click();
     };
     await assign();
     await expect(activate).toBeEnabled();
+    await picker.click();
+    await expect(options.getByRole('option')).toHaveCount(1);
+    await expect(options.getByRole('option')).toContainText(otherDriver.displayName);
+    await searchDrivers.press('Escape');
+    await expect(picker).toBeFocused();
     await page.getByRole('button', { name: 'Remove Dev Rao' }).click();
     const dialog = page.getByRole('dialog', { name: 'Remove this driver?' });
     await dialog.getByRole('button', { name: 'Remove driver' }).click();
@@ -1614,6 +2031,11 @@ for (const width of widths) {
     await expect(accounts.getByText('Unassigned', { exact: true })).toBeVisible();
     await expect(accounts.getByText(account.emailAddress, { exact: true })).toBeVisible();
     await expect(directory.getByRole(width < 768 ? 'table' : 'list', { name: 'Application user accounts' })).toHaveCount(0);
+    await expect(directory.locator(width < 768 ? '.account-table' : '.account-mobile-list')).toHaveCount(0);
+    const toolbar = directory.getByRole('search', { name: 'User search' });
+    const search = toolbar.getByRole('searchbox', { name: 'Search users' });
+    const refresh = toolbar.getByRole('button', { name: 'Refresh users' });
+    expect((await refresh.boundingBox())?.x ?? 0).toBeGreaterThan((await search.boundingBox())?.x ?? Infinity);
     await assertNoPageOverflow(page);
     if (width === 390 || width === 1440) await page.screenshot({ path: testInfo.outputPath('user-directory.png') });
 
@@ -1645,6 +2067,13 @@ for (const width of widths) {
 
     const edit = await openAction('Edit role');
     await edit.getByRole('combobox', { name: 'Workspace role' }).selectOption('DRIVER');
+    if (width === 390) {
+      const reason = edit.getByRole('textbox', { name: /^Reason/ });
+      await reason.fill('a');
+      await edit.getByRole('button', { name: 'Save role' }).click();
+      await expect(reason).toHaveAccessibleDescription('Use at least 3 characters for the reason.');
+      await reason.clear();
+    }
     await edit.getByRole('button', { name: 'Save role' }).click();
     await expect(accounts.getByText('Active', { exact: true })).toBeVisible();
     await expect(accounts.getByText('Driver', { exact: true })).toBeVisible();
@@ -1660,14 +2089,66 @@ for (const width of widths) {
       { blocked: true, reason: 'Block' }, { active: false, reason: 'Deactivate' },
       { blocked: false, reason: 'Unblock' }, { active: true, reason: 'Activate' }
     ]);
-    await directory.getByRole('searchbox', { name: 'Search users' }).fill('missing@example.test');
-    await directory.getByRole('button', { name: 'Search', exact: true }).click();
+    await search.fill('missing@example.test');
     await expect(directory.getByText('No matching accounts')).toBeVisible();
     await directory.getByRole('button', { name: 'Clear search' }).click();
     await expect(accounts.getByText(account.emailAddress, { exact: true })).toBeVisible();
     await assertNoPageOverflow(page);
   });
 }
+
+test('user directory debounces search and pages through server results', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 390, height: 880 });
+  await mockWorkspace(page, 'ADMIN');
+  const first = { clerkUserId: 'user_first', displayName: 'First person', emailAddress: 'first@example.test', role: null, verified: false, active: true, blocked: false, lastSignedInAt: null };
+  const next = { ...first, clerkUserId: 'user_next', displayName: 'Second person', emailAddress: 'second@example.test' };
+  const requests: Array<{ query: string; offset: string | null }> = [];
+  let invitationRequests = 0;
+  await page.route('**/api/v1/users/invitations', (route) => { invitationRequests++; return route.fulfill({ json: { data: [] } }); });
+  await page.route('**/api/v1/users?*', (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    const query = params.get('query') ?? '';
+    const offset = params.get('offset');
+    requests.push({ query, offset });
+    expect(params.get('limit')).toBe('25');
+    const firstPage = offset === '0';
+    return route.fulfill({ json: { data: [firstPage ? first : next], pagination: { nextOffset: firstPage ? 25 : null } } });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Open navigation' }).click();
+  await page.getByRole('button', { name: 'User management', exact: true }).click();
+  const directory = page.getByRole('region', { name: 'User directory' });
+  const pager = directory.getByRole('navigation', { name: 'Users pagination' });
+  await expect(directory.getByText(first.displayName)).toBeVisible();
+  await pager.getByRole('button', { name: 'Next page' }).click();
+  await expect(directory.getByText(next.displayName)).toBeVisible();
+  await expect(pager.locator('[aria-current="page"]')).toHaveText('2');
+  await expect(pager.getByRole('button', { name: 'Next page' })).toBeDisabled();
+  await expect(directory.getByText(first.displayName)).toHaveCount(0);
+  const search = directory.getByRole('searchbox', { name: 'Search users' });
+  await search.evaluate(async (input) => {
+    if (!(input instanceof HTMLInputElement)) return;
+    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+    for (const value of ['s', 'se', 'second']) {
+      set?.call(input, value);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      await Promise.resolve();
+    }
+  });
+  await expect.poll(() => requests.filter(({ query }) => query).map(({ query }) => query)).toEqual(['second']);
+  await expect(pager.locator('[aria-current="page"]')).toHaveText('1');
+  await directory.getByRole('button', { name: 'Refresh users' }).click();
+  await expect.poll(() => requests.filter(({ query, offset }) => query === 'second' && offset === '0').length).toBe(2);
+  await pager.getByRole('button', { name: 'Next page' }).click();
+  await expect(directory.getByText(next.displayName)).toBeVisible();
+  expect(requests.at(-1)).toEqual({ query: 'second', offset: '25' });
+  await pager.getByRole('button', { name: 'First page' }).click();
+  await expect(pager.locator('[aria-current="page"]')).toHaveText('1');
+  await expect(directory.getByText(first.displayName)).toBeVisible();
+  expect(invitationRequests).toBe(0);
+  await assertNoPageOverflow(page);
+  await page.screenshot({ path: testInfo.outputPath('user-directory-pagination.png') });
+});
 
 for (const width of widths) {
   test(`User Management supports selectable email and WhatsApp invitations at ${width}px`, async ({ page }, testInfo) => {
@@ -1706,12 +2187,31 @@ for (const width of widths) {
     const emailOption = panel.getByRole('radio', { name: 'Email', exact: true });
     await expect(emailOption).toBeChecked();
     await expect(panel.locator('.invitation-toggle')).toHaveText('');
-    await expect(panel.locator('.invitation-toggle')).toHaveCSS('height', '32px');
+    await expect(panel.locator('.invitation-toggle')).toHaveCSS('height', width < 768 ? '46px' : '32px');
     await expect(panel.locator('.invitation-toggle-indicator')).toHaveCSS('transition-duration', width === 1440 ? '0.18s' : '0s');
 
-    await panel.getByLabel('Name', { exact: true }).fill(invitation.displayName);
-    await panel.getByLabel('Email address', { exact: true }).fill(invitation.emailAddress);
-    await panel.getByRole('button', { name: 'Send email invitation' }).click();
+    const name = panel.getByLabel('Name', { exact: true });
+    const email = panel.getByLabel('Email address', { exact: true });
+    const send = panel.getByRole('button', { name: 'Send email invitation' });
+    await expect(send).toHaveText('');
+    if (width === 390 || width === 1440) {
+      const buttonPosition = () => send.evaluate((button) =>
+        button.getBoundingClientRect().top - (button.closest('form')?.getBoundingClientRect().top ?? 0)
+      );
+      const beforeValidation = await buttonPosition();
+      await name.fill('   ');
+      await email.fill('invalid email');
+      await send.click();
+      await expect(name).toBeFocused();
+      await expect(name).toHaveAccessibleDescription('Enter a name.');
+      await expect(email).toHaveAccessibleDescription('Enter a valid email address.');
+      expect(await buttonPosition()).toBeCloseTo(beforeValidation);
+      await page.screenshot({ path: testInfo.outputPath('invitation-validation.png') });
+      expect(sends).toBe(0);
+    }
+    await name.fill(`  ${invitation.displayName}  `);
+    await email.fill(invitation.emailAddress);
+    await send.click();
     const pendingList = panel.getByRole('region', { name: 'Pending email invitations' });
     await expect(pendingList.getByText(invitation.emailAddress)).toBeVisible();
     expect(sends).toBe(1);
@@ -1730,6 +2230,7 @@ for (const width of widths) {
     await expect(panel.getByLabel('Email address', { exact: true })).toHaveCount(0);
     const mobile = panel.getByRole('textbox', { name: 'Mobile number' });
     await mobile.fill('1234');
+    await expect(mobile).toHaveAccessibleDescription('Enter a valid number for the selected country code.');
     await expect(panel.getByRole('button', { name: 'Open WhatsApp' })).toBeDisabled();
     await panel.getByRole('button', { name: /Country code/ }).click();
     await panel.getByRole('searchbox', { name: 'Search countries or codes' }).fill('United Kingdom');
@@ -1738,6 +2239,12 @@ for (const width of widths) {
     await expect(panel.getByRole('textbox', { name: 'Workspace address' })).toHaveCount(0);
     const chat = panel.getByRole('link', { name: 'Open WhatsApp' });
     await expect(chat).toBeVisible();
+    await expect(chat).toHaveText('');
+    const mobileBounds = await mobile.boundingBox();
+    const chatBounds = await chat.boundingBox();
+    if (!mobileBounds || !chatBounds) throw new Error('Missing phone input or WhatsApp action.');
+    expect(chatBounds.x).toBeGreaterThanOrEqual(mobileBounds.x + mobileBounds.width);
+    expect(chatBounds.y + chatBounds.height).toBeCloseTo(mobileBounds.y + mobileBounds.height);
     const url = new URL((await chat.getAttribute('href')) ?? '');
     expect(url.origin).toBe('https://wa.me');
     expect(url.pathname).toBe('/447700900123');
@@ -1918,23 +2425,46 @@ for (const width of widths) {
       await expect(nav.getByRole('button', { name: 'Workforce ledger' })).toHaveCount(0);
       await nav.getByRole('button', { name: 'Stock management', exact: true }).click();
       const itemStock = width < 768 ? page.getByRole('list', { name: 'Item stock' }) : page.getByRole('table');
-      const itemButton = itemStock.getByRole('button', { name: /White dinner plate/ });
+      const itemButton = itemStock.getByRole('button', { name: /^White dinner plate/ });
       await expect(itemButton).toBeVisible();
       await page.getByRole('searchbox', { name: 'Search items' }).fill('wrong SKU');
       await expect(page.getByText('No stock items found')).toBeVisible();
       await page.getByRole('searchbox', { name: 'Search items' }).clear();
       if (width < 768) {
-        await expect(itemButton).toContainText('Available');
-        await expect(itemButton).toContainText('42');
+        await expect(itemButton).toContainText('Available 42');
+        await expect(itemButton).toContainText('Missing 0');
+        await expect(itemButton).toContainText(item.sku);
+        await expect(itemButton).not.toContainText(item.unit);
         await expect(page.getByRole('table')).toHaveCount(0);
       } else {
         await expect(itemStock.getByRole('columnheader', { name: 'Total quantity' })).toBeVisible();
         await expect(itemStock.getByRole('cell', { name: '42', exact: true })).toBeVisible();
       }
+      await assertNoPageOverflow(page);
+      if (width === 390 || width === 1440) await page.screenshot({ path: testInfo.outputPath(`stock-list-${width}.png`) });
+      await itemStock.getByRole('button', { name: `Update stock for ${item.name}` }).click();
+      const updateStock = page.getByRole('dialog', { name: 'Update stock' });
+      await expect(updateStock.getByRole('button', { name: `Item ${item.name}` })).toBeVisible();
+      await assertNoPageOverflow(page);
+      if (width === 390 || width === 1440) await page.screenshot({ path: testInfo.outputPath(`stock-update-${width}.png`) });
+      await updateStock.getByRole('button', { name: 'Close', exact: true }).click();
+      await page.getByRole('button', { name: 'Add item', exact: true }).click();
+      const addStockItem = page.getByRole('dialog', { name: 'Add item' });
+      await expect(addStockItem.getByLabel('Opening quantity')).toBeVisible();
+      await assertNoPageOverflow(page);
+      if (width === 390 || width === 1440) await page.screenshot({ path: testInfo.outputPath(`stock-add-${width}.png`) });
+      await addStockItem.getByRole('button', { name: 'Close', exact: true }).click();
       await itemButton.click();
+      const stockBreadcrumb = page.getByRole('navigation', { name: 'Breadcrumb' });
+      await expect(stockBreadcrumb.locator('[aria-current="page"]')).toHaveText(item.name);
+      const stockTitle = page.getByRole('heading', { name: item.name, exact: true });
+      expect((await stockBreadcrumb.boundingBox())?.x).toBe((await stockTitle.boundingBox())?.x);
       await expect(page.getByRole('heading', { name: 'Current quantities' })).toBeVisible();
       await expect(page.getByRole('columnheader', { name: 'Reserved', exact: true })).toBeVisible();
       await assertNoPageOverflow(page);
+      if (width === 390 || width === 1440) await stockBreadcrumb.screenshot({ path: testInfo.outputPath(`stock-breadcrumb-${width}.png`) });
+      await stockBreadcrumb.getByRole('button', { name: 'Stock management', exact: true }).click();
+      await expect(itemButton).toBeVisible();
 
       if (width < 1024) await menu.click();
       await nav.getByRole('button', { name: 'Events', exact: true }).click();
@@ -2241,24 +2771,33 @@ for (const width of [390, 1440]) {
       const heading = detail.getByRole('heading', { name: detailName, exact: true });
       await expect(heading).toBeFocused();
       await expect(heading).toBeInViewport();
-      await expect(detail.getByRole('button', { name: 'Record payment' })).toBeVisible();
-      await expect(detail.getByRole('button', { name: /Back to invoices/ })).toBeInViewport();
+      await expect(detail.getByText('Payment', { exact: true })).toBeVisible();
+      const backToInvoices = page.getByRole('navigation', { name: 'Breadcrumb' }).getByRole('button', { name: 'Back to invoices' });
+      await expect(backToInvoices).toBeInViewport();
       await assertNoPageOverflow(page);
       if (selectedEvent) await page.screenshot({ path: testInfo.outputPath('invoice-balance-shortcut.png') });
       if (selectedEvent && width === 390) {
+        await detail.getByText('Payment', { exact: true }).click();
+        await detail.getByRole('spinbutton', { name: 'Payment (INR)' }).fill('7001');
+        await detail.getByRole('button', { name: 'Record payment' }).click();
+        await expect(detail.getByText('Enter a payment from', { exact: false })).toBeVisible();
         await detail.getByRole('spinbutton', { name: 'Payment (INR)' }).fill('7000');
         await detail.getByRole('button', { name: 'Record payment' }).click();
         await expect(detail.getByText(/Due ₹0.00/)).toBeVisible();
       }
-      await detail.getByRole('button', { name: /Back to invoices/ }).click();
-      await expect(register.getByRole('combobox', { name: 'Event', exact: true })).toHaveValue(selectedEvent);
+      await backToInvoices.click();
+      if (width === 390) {
+        await register.getByRole('button', { name: `Filters ${selectedEvent ? '2' : '1'} active` }).click();
+      }
+      await expect(register.getByRole('button', { name: `Event ${selectedEvent ? event.name : 'All events'}`, exact: true })).toBeVisible();
       await expect(register.getByRole('combobox', { name: 'Balance', exact: true })).toHaveValue('PENDING');
       await overviewNav.click();
     }
 
     if (width === 390) await page.getByRole('button', { name: 'Open navigation' }).click();
     await page.getByRole('button', { name: 'Customers & billing', exact: true }).click();
-    await expect(register.getByRole('combobox', { name: 'Event', exact: true })).toHaveValue('');
+    if (width === 390) await register.getByRole('button', { name: 'Filters', exact: true }).click();
+    await expect(register.getByRole('button', { name: 'Event All events', exact: true })).toBeVisible();
     await expect(register.getByRole('combobox', { name: 'Balance', exact: true })).toHaveValue('');
   });
 }
@@ -2295,7 +2834,7 @@ for (const invoiceKind of ['settled', 'draft', 'none'] as const) {
     await card.click();
 
     if (invoiceKind === 'none') await expect(page.getByText('No invoices are linked to this event.')).toBeVisible();
-    else if (invoiceKind === 'draft') await expect(page.getByRole('region', { name: 'Invoice details' }).getByRole('button', { name: 'Edit draft' })).toBeVisible();
+    else if (invoiceKind === 'draft') await expect(page.getByRole('region', { name: 'Draft invoice' }).getByRole('button', { name: 'Edit draft' })).toBeVisible();
     else await expect(page.getByRole('region', { name: 'Invoice INV-2026-005' }).getByText(/Due ₹0.00/)).toBeVisible();
     expect(requestedBalances).toEqual(['PENDING', null]);
   });

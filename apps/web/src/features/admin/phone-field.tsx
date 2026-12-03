@@ -1,4 +1,5 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { ChevronDown } from 'lucide-react';
 import parsePhoneNumber, { getCountries, getCountryCallingCode, type CountryCode } from 'libphonenumber-js/min';
 
 export const defaultPhoneCountry: CountryCode = 'IN';
@@ -20,12 +21,22 @@ export function normalizePhone(value: string, country: CountryCode): string | nu
   return phone?.isPossible() && !phone.ext && phone.countryCallingCode === getCountryCallingCode(country) ? phone.number : null;
 }
 
-export function PhoneField({ country, phone, onCountryChange, onPhoneChange, label = 'Phone' }: {
+export function splitPhone(value: string) {
+  const parsed = parsePhoneNumber(value, { extract: false });
+  const country = parsed?.country ?? countries.find((entry) => entry.callingCode === parsed?.countryCallingCode)?.code ?? defaultPhoneCountry;
+  return { country, phone: value };
+}
+
+export function PhoneField({ country, phone, onCountryChange, onPhoneChange, label = 'Phone', error, disabled = false, required = false, action }: {
   country: CountryCode;
   phone: string;
   onCountryChange: (country: CountryCode) => void;
   onPhoneChange: (phone: string) => void;
   label?: string;
+  error?: string | undefined;
+  disabled?: boolean;
+  required?: boolean;
+  action?: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -35,6 +46,7 @@ export function PhoneField({ country, phone, onCountryChange, onPhoneChange, lab
   const firstResult = useRef<HTMLButtonElement>(null);
   const phoneInput = useRef<HTMLInputElement>(null);
   const pickerId = useId();
+  const errorId = `${pickerId}-error`;
   const selectedName = regionNames.of(country) ?? country;
   const prefix = `+${getCountryCallingCode(country)}`;
   const filter = searchText(query);
@@ -62,12 +74,15 @@ export function PhoneField({ country, phone, onCountryChange, onPhoneChange, lab
   }}>
     <div className="customer-country-code">
       <span>Country code</span>
-      <button ref={trigger} className="customer-country-trigger" type="button" aria-label={`Country code ${prefix}, ${selectedName}`} aria-expanded={open} aria-controls={open ? pickerId : undefined}
+      <button ref={trigger} className="customer-country-trigger" type="button" aria-label={`Country code ${prefix}, ${selectedName}`} aria-expanded={open} aria-controls={open ? pickerId : undefined} disabled={disabled}
         onClick={() => { setQuery(''); setOpen(!open); }}>
-        <span>{prefix}</span><span aria-hidden="true">▾</span>
+        <span>{prefix}</span><ChevronDown size={14} aria-hidden="true" />
       </button>
     </div>
-    <label>{label}<input ref={phoneInput} type="tel" autoComplete="tel-national" value={phone} maxLength={40} onChange={(event) => onPhoneChange(event.target.value)} /></label>
+    <label>{label}<input ref={phoneInput} name="phone" type="tel" autoComplete="tel-national" value={phone} maxLength={40} disabled={disabled} required={required}
+      aria-invalid={Boolean(error)} aria-describedby={error ? errorId : undefined} onChange={(event) => onPhoneChange(event.target.value)} /></label>
+    {action && <div className="customer-phone-action">{action}</div>}
+    {error && <small id={errorId} className="customer-field-error" role="alert">{error}</small>}
     {open && <div className="customer-country-popup" id={pickerId} role="group" aria-label="Choose a calling code">
       <label>Search countries or codes
         <input ref={search} type="search" value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={(event) => {
