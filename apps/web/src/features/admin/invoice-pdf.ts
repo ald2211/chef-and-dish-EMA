@@ -16,10 +16,11 @@ const margin = 45;
 const right = pageWidth - margin;
 const bottom = pageHeight - 62;
 const scale = 2;
-const green = '#31563c';
-const ink = '#18221b';
-const muted = '#526057';
-const lineColor = '#dce3dc';
+const brand = '#4a260e';
+const ink = '#261d17';
+const muted = '#665850';
+const lineColor = '#e7dcd3';
+const surface = '#f6efe9';
 
 function wrapText(context: CanvasRenderingContext2D, value: string, width: number): string[] {
   const lines: string[] = [];
@@ -47,7 +48,7 @@ function wrapText(context: CanvasRenderingContext2D, value: string, width: numbe
   return [...lines, line];
 }
 
-function renderPages(invoice: InvoiceDocument): Uint8Array<ArrayBuffer>[] {
+export function renderInvoicePages(invoice: InvoiceDocument, logo: CanvasImageSource): string[] {
   const canvas = document.createElement('canvas');
   canvas.width = pageWidth * scale;
   canvas.height = pageHeight * scale;
@@ -56,7 +57,7 @@ function renderPages(invoice: InvoiceDocument): Uint8Array<ArrayBuffer>[] {
   const context = drawingContext;
   context.scale(scale, scale);
   context.textBaseline = 'top';
-  const pages: Uint8Array<ArrayBuffer>[] = [];
+  const pages: string[] = [];
   let y = margin;
 
   function text(value: string, x: number, top: number, width: number, align: CanvasTextAlign = 'left') {
@@ -72,48 +73,48 @@ function renderPages(invoice: InvoiceDocument): Uint8Array<ArrayBuffer>[] {
   function startPage() {
     context.fillStyle = '#fff';
     context.fillRect(0, 0, pageWidth, pageHeight);
-    context.fillStyle = green;
-    context.font = 'bold 19px Arial, sans-serif';
-    text('CHEF & DISH', margin, margin, 230);
-    text('INVOICE', right, margin, 230, 'right');
-    context.font = 'bold 11px Arial, sans-serif';
-    text(invoice.number, right, margin + 25, 230, 'right');
+    context.drawImage(logo, margin, margin, 62, 62);
+    context.fillStyle = brand;
+    context.font = 'bold 18px Arial, sans-serif';
+    text('Chef & Dish', margin + 74, margin + 21, 180);
+    context.font = 'bold 28px Arial, sans-serif';
+    text('Invoice', right, margin, 220, 'right');
+    context.fillStyle = ink;
+    context.font = 'bold 12px Arial, sans-serif';
+    text(invoice.number, right, margin + 33, 220, 'right');
     context.fillStyle = muted;
     context.font = '10px Arial, sans-serif';
-    text(`Issued ${invoice.issuedDate}`, right, margin + 41, 230, 'right');
-    rule(margin + 60);
-    y = margin + 76;
+    text(`Issued ${invoice.issuedDate}`, right, margin + 50, 220, 'right');
+    context.fillStyle = brand;
+    context.fillRect(margin, margin + 76, right - margin, 1.25);
+    y = margin + 95;
   }
 
   function finishPage() {
     rule(pageHeight - 50);
     context.fillStyle = muted;
     context.font = '9px Arial, sans-serif';
-    text('Amounts in INR', margin, pageHeight - 40, 230);
+    text('Chef & Dish  ·  Amounts in INR', margin, pageHeight - 40, 230);
     text(`Page ${pages.length + 1}`, right, pageHeight - 40, 100, 'right');
     const jpeg = canvas.toDataURL('image/jpeg', 0.92);
-    const prefix = 'data:image/jpeg;base64,';
-    if (!jpeg.startsWith(prefix)) throw new Error('The browser could not encode the invoice page.');
-    const bytes = atob(jpeg.slice(prefix.length));
-    const image = new Uint8Array(bytes.length);
-    for (let index = 0; index < bytes.length; index++) image[index] = bytes.charCodeAt(index);
-    pages.push(image);
+    if (!jpeg.startsWith(jpegPrefix)) throw new Error('The browser could not encode the invoice page.');
+    pages.push(jpeg);
   }
 
   function tableHeader() {
-    context.fillStyle = '#f1f5ef';
+    context.fillStyle = surface;
     context.fillRect(margin, y, right - margin, 24);
-    context.fillStyle = green;
+    context.fillStyle = brand;
     context.font = 'bold 10px Arial, sans-serif';
-    text('Description', margin + 7, y + 7, 315);
-    text('Qty', 431, y + 7, 58, 'right');
-    text('Amount', right - 7, y + 7, 83, 'right');
+    text('Description', margin + 9, y + 7, 282);
+    text('Qty', 421, y + 7, 66, 'right');
+    text('Amount (INR)', right - 9, y + 7, 115, 'right');
     y += 24;
   }
 
   try {
     startPage();
-    context.fillStyle = green;
+    context.fillStyle = brand;
     context.font = 'bold 10px Arial, sans-serif';
     text('BILL TO', margin, y, 235);
     text('EVENT', 309, y, 241);
@@ -133,7 +134,7 @@ function renderPages(invoice: InvoiceDocument): Uint8Array<ArrayBuffer>[] {
     tableHeader();
     for (const line of invoice.lines) {
       context.font = '11px Arial, sans-serif';
-      const description = wrapText(context, line.description, 315);
+      const description = wrapText(context, line.description, 282);
       const height = description.length * 14 + 12;
       if (y + height > bottom) {
         finishPage();
@@ -142,9 +143,9 @@ function renderPages(invoice: InvoiceDocument): Uint8Array<ArrayBuffer>[] {
       }
       context.fillStyle = ink;
       context.font = '11px Arial, sans-serif';
-      description.forEach((value, index) => text(value, margin + 7, y + 6 + index * 14, 315));
-      text(line.quantity, 431, y + 6, 58, 'right');
-      text(line.amount, right - 7, y + 6, 83, 'right');
+      description.forEach((value, index) => text(value, margin + 9, y + 6 + index * 14, 282));
+      text(line.quantity, 421, y + 6, 66, 'right');
+      text(line.amount, right - 9, y + 6, 115, 'right');
       y += height;
       rule(y);
     }
@@ -155,11 +156,11 @@ function renderPages(invoice: InvoiceDocument): Uint8Array<ArrayBuffer>[] {
     }
     y += 20;
     for (const total of invoice.totals) {
-      if (total.kind === 'due') {
-        context.fillStyle = '#f1f5ef';
+      if (total.kind) {
+        context.fillStyle = total.kind === 'due' ? brand : surface;
         context.fillRect(284, y, right - 284, 24);
       }
-      context.fillStyle = total.kind === 'due' ? green : ink;
+      context.fillStyle = total.kind === 'due' ? '#fff' : ink;
       context.font = total.kind ? 'bold 12px Arial, sans-serif' : '11px Arial, sans-serif';
       text(total.label, 293, y + 6, 120);
       text(total.amount, right - 7, y + 6, 126, 'right');
@@ -173,8 +174,15 @@ function renderPages(invoice: InvoiceDocument): Uint8Array<ArrayBuffer>[] {
   }
 }
 
-export function createInvoicePdf(invoice: InvoiceDocument): Blob {
-  const images = renderPages(invoice);
+const jpegPrefix = 'data:image/jpeg;base64,';
+
+export function createInvoicePdf(pages: readonly string[]): Blob {
+  const images = pages.map((page) => {
+    const bytes = atob(page.slice(jpegPrefix.length));
+    const image = new Uint8Array(bytes.length);
+    for (let index = 0; index < bytes.length; index++) image[index] = bytes.charCodeAt(index);
+    return image;
+  });
   const encoder = new TextEncoder();
   const chunks: BlobPart[] = [];
   const offsets = [0];
@@ -217,8 +225,8 @@ export function invoicePdfFileName(fileName: string): string {
   return `${fileName.replace(/[^a-zA-Z0-9_-]/g, '-')}.pdf`;
 }
 
-export function saveInvoicePdf(invoice: InvoiceDocument, fileName: string) {
-  const url = URL.createObjectURL(createInvoicePdf(invoice));
+export function saveInvoicePdf(pages: readonly string[], fileName: string) {
+  const url = URL.createObjectURL(createInvoicePdf(pages));
   const download = document.createElement('a');
   download.href = url;
   download.download = invoicePdfFileName(fileName);

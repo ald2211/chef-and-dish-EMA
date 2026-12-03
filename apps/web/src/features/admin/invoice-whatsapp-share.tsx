@@ -16,8 +16,9 @@ function savedPhoneInput(phone: string): string {
   return phone;
 }
 
-export function InvoiceWhatsAppShare({ invoice, fileName, phone, onClose }: {
+export function InvoiceWhatsAppShare({ invoice, pages, fileName, phone, onClose }: {
   invoice: InvoiceDocument;
+  pages: readonly string[];
   fileName: string;
   phone: string;
   onClose: () => void;
@@ -42,7 +43,7 @@ export function InvoiceWhatsAppShare({ invoice, fileName, phone, onClose }: {
   function downloadForChat(event: MouseEvent<HTMLAnchorElement>) {
     setError(null);
     try {
-      saveInvoicePdf(invoice, fileName);
+      saveInvoicePdf(pages, fileName);
     } catch {
       event.preventDefault();
       setError('Could not prepare the invoice PDF. Try again.');
@@ -53,7 +54,7 @@ export function InvoiceWhatsAppShare({ invoice, fileName, phone, onClose }: {
     setError(null);
     setSharing(true);
     try {
-      const file = new File([createInvoicePdf(invoice)], name, { type: 'application/pdf' });
+      const file = new File([createInvoicePdf(pages)], name, { type: 'application/pdf' });
       if (!navigator.canShare({ files: [file] })) {
         setError('Use Open WhatsApp and download PDF to attach this invoice.');
         return;

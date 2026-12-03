@@ -1,8 +1,7 @@
-import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
-import { createPortal } from 'react-dom';
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
 import { useAuth } from '@clerk/react';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ChevronDown, ChevronRight, CircleCheck, FileDown, FilePlus2, ListPlus, MessageCircle, Pencil, Plus, Printer, Receipt, SlidersHorizontal, Trash2, UsersRound, Wallet, X } from 'lucide-react';
+import { ChevronDown, ChevronRight, CircleCheck, FileDown, FilePlus2, ListPlus, Pencil, Plus, Receipt, SlidersHorizontal, Trash2, UsersRound, Wallet, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { EmptyState, ErrorState, LoadingState } from '../../shared/components/data-state.js';
 import { ModalCloseButton } from '../../shared/components/modal.js';
@@ -12,8 +11,8 @@ import { Button, NativeSelect, Spinner } from '../../shared/components/ui.js';
 import { WorkspaceBreadcrumb } from '../../shared/components/workspace-breadcrumb.js';
 import { z } from 'zod';
 import { apiRequest, eventAuditResponseSchema, type EventSummary } from '../../shared/api.js';
-import { saveInvoicePdf, type InvoiceDocument } from './invoice-pdf.js';
-import { InvoiceWhatsAppShare } from './invoice-whatsapp-share.js';
+import { type InvoiceDocument } from './invoice-pdf.js';
+import { InvoiceDocumentActions } from './invoice-document-actions.js';
 import { CustomerManagement, customerResponseSchema, type Customer } from './customer-management.js';
 import { PageNavigation } from '../../shared/components/page-navigation.js';
 import { useBillingPagination } from './billing-pagination.js';
@@ -557,7 +556,10 @@ export function AdminBilling({ events, invoiceEventId }: { events: EventSummary[
           </div>
         </div>
       </div>
-      {openInvoiceId ? openInvoice ? renderInvoice(openInvoice)
+      {openInvoiceId ? openInvoice ? <>
+          {renderInvoice(openInvoice)}
+          {!customersById.has(openInvoice.customerId) && itemsAndLocationsMore(customersQuery.hasNextPage, () => void customersQuery.fetchNextPage())}
+        </>
         : invoiceDetailQuery.isError ? <ErrorState title="Could not open invoice" message={invoiceDetailQuery.error.message} onRetry={() => void invoiceDetailQuery.refetch()} retrying={invoiceDetailQuery.isFetching} />
         : <LoadingState label="Opening invoice" layout="cards" className="invoice-list" /> : <>
       <div className="billing-filters" data-state={filtersExpanded ? 'open' : 'closed'}>
@@ -649,9 +651,8 @@ function InvoiceCard({ invoice, customerName, customerDetails, eventName, onEdit
   const [paymentMethod, setPaymentMethod] = useState('UPI');
   const [reference, setReference] = useState('');
   const [paymentError, setPaymentError] = useState<string | null>(null);
-  const [printDocument, setPrintDocument] = useState<InvoiceDocument | null>(null);
-  const [pdfError, setPdfError] = useState<string | null>(null);
-  const [whatsAppOpen, setWhatsAppOpen] = useState(false);
+  const issuedDocument = useMemo(() => invoice.status === 'ISSUED' && customerDetails
+    ? toInvoiceDocument(invoice, customerName, customerDetails, eventName) : undefined, [invoice, customerName, customerDetails, eventName]);
 
   useEffect(() => {
     if (waiverToConfirm && waiverDialog.current && !waiverDialog.current.open) {
@@ -659,17 +660,6 @@ function InvoiceCard({ invoice, customerName, customerDetails, eventName, onEdit
       waiverCancelButton.current?.focus();
     }
   }, [waiverToConfirm]);
-
-  useEffect(() => {
-    if (!printDocument) return;
-    const finish = () => setPrintDocument(null);
-    window.addEventListener('afterprint', finish);
-    const timer = window.setTimeout(() => window.print(), 0);
-    return () => {
-      window.clearTimeout(timer);
-      window.removeEventListener('afterprint', finish);
-    };
-  }, [printDocument]);
 
   const paymentsQuery = useInfiniteQuery({
     queryKey: ['invoices', invoice.id, 'payments'], enabled: invoice.status === 'ISSUED' && !eventOnly, initialPageParam: 'first',
@@ -755,43 +745,9 @@ function InvoiceCard({ invoice, customerName, customerDetails, eventName, onEdit
     setWaiverToConfirm(waiver.data);
   }
 
-  function prepareDocument() {
-    return toInvoiceDocument(invoice, customerName, customerDetails, eventName);
-  }
-
-  function savePdf() {
-    setPdfError(null);
-    if (!customerDetails) {
-      setPdfError('Load the customer’s billing details before saving this invoice.');
-      return;
-    }
-    try {
-      saveInvoicePdf(prepareDocument(), invoice.invoiceNumber ?? `invoice-${invoice.id}`);
-    } catch {
-      setPdfError('Could not save this invoice as a PDF. Try again or use Print.');
-    }
-  }
-
-  function shareInvoice() {
-    setPdfError(null);
-    if (!customerDetails) { setPdfError('Load the customer’s billing details before sharing this invoice.'); return; }
-    setWhatsAppOpen(true);
-  }
-  const actions = [
-    { label: 'Print', Icon: Printer, run: () => setPrintDocument(prepareDocument()) },
-    { label: 'Save to PDF', Icon: FileDown, run: savePdf },
-    { label: 'Share on WhatsApp', Icon: MessageCircle, run: shareInvoice, dialog: true }
-  ];
-  const documentActions = <div className={eventOnly ? 'invoice-card-tools' : 'invoice-document-actions'}>
-    {actions.map(({ label, Icon, run, dialog }) => <Tooltip key={label} label={label}>
-      <Button variant="ghost" size={eventOnly ? 'icon' : 'default'} aria-label={label} aria-haspopup={dialog ? 'dialog' : undefined} onClick={run}>
-        <Icon size={17} aria-hidden="true" />{!eventOnly && label}
-      </Button>
-    </Tooltip>)}
-    {whatsAppOpen && <InvoiceWhatsAppShare invoice={prepareDocument()} fileName={invoice.invoiceNumber ?? `invoice-${invoice.id}`} phone={customerDetails?.phone ?? ''} onClose={() => setWhatsAppOpen(false)} />}
-    {pdfError && <p className="error-message" role="alert">{pdfError}</p>}
-  </div>;
-  const printSheet = printDocument && createPortal(<InvoicePrintSheet document={printDocument} />, document.body);
+  const documentActions = invoice.status === 'ISSUED' && <InvoiceDocumentActions
+    invoice={issuedDocument}
+    fileName={invoice.invoiceNumber ?? `invoice-${invoice.id}`} phone={customerDetails?.phone ?? ''} compact={eventOnly} />;
   const payments = paymentsQuery.data?.pages.flatMap((page) => page.data) ?? [];
   const waivers = creditNotesQuery.data?.pages.flatMap((page) => page.data) ?? [];
   const invoiceTotal = <div className="invoice-total">
@@ -811,7 +767,6 @@ function InvoiceCard({ invoice, customerName, customerDetails, eventName, onEdit
     <div className="invoice-card-header"><div><p className="eyebrow">{invoice.status === 'ISSUED' ? invoice.invoiceNumber ?? 'ISSUED' : 'DRAFT'}</p><h3>{customerName}</h3></div>{invoiceTotal}</div>
     {invoice.status === 'ISSUED' ? documentActions : <p className="muted">Issue this draft from Billing before downloading the invoice.</p>}
     {invoice.status === 'ISSUED' && invoice.creditedMinor > 0 && waiverHistory}
-    {printSheet}
   </article>;
   return <article className="invoice-card">
     <div className="invoice-card-header"><div><h3>{customerName}</h3>{eventName && <p className="muted">{eventName}</p>}</div>
@@ -862,7 +817,6 @@ function InvoiceCard({ invoice, customerName, customerDetails, eventName, onEdit
         <button className="button button-danger" type="button" disabled={creditNoteMutation.isPending} onClick={() => creditNoteMutation.mutate(waiverToConfirm)}>{creditNoteMutation.isPending ? 'Recording…' : 'Waive balance'}</button>
       </div>
     </dialog>}
-    {printSheet}
   </article>;
 }
 
@@ -887,15 +841,15 @@ function toInvoiceDocument(
   if (invoice.discountMinor > 0) totals.push({ label: 'Discount', amount: `−${invoiceAmount(invoice.discountMinor)}` });
   totals.push(
     { label: `Tax (${(invoice.taxRateBps / 100).toFixed(2)}%)`, amount: invoiceAmount(invoice.taxMinor) },
-    { label: 'Total', amount: invoiceAmount(invoice.totalMinor), kind: 'total' },
-    { label: 'Paid', amount: invoiceAmount(invoice.paidMinor) }
+    { label: 'Total', amount: invoiceAmount(invoice.totalMinor), kind: 'total' }
   );
+  if (invoice.paidMinor > 0) totals.push({ label: 'Paid', amount: invoiceAmount(invoice.paidMinor) });
   if (invoice.creditedMinor > 0) totals.push({ label: 'Amount waived', amount: invoiceAmount(invoice.creditedMinor) });
   totals.push({ label: 'Balance due', amount: invoiceAmount(invoice.dueMinor), kind: 'due' });
 
   return {
     number: invoice.invoiceNumber ?? 'Issued invoice',
-    issuedDate: new Date(invoice.issuedAt ?? invoice.createdAt).toLocaleDateString('en-IN'),
+    issuedDate: new Intl.DateTimeFormat('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }).format(new Date(invoice.issuedAt ?? invoice.createdAt)),
     customerName,
     customerDetails: [customerDetails?.billingAddress, customerDetails?.billingEmail, customerDetails?.phone].filter((detail): detail is string => Boolean(detail)),
     eventName: eventName ?? (invoice.eventId ? `Event ${invoice.eventId.slice(-6)}` : 'General invoice'),
@@ -906,14 +860,4 @@ function toInvoiceDocument(
     })),
     totals
   };
-}
-
-function InvoicePrintSheet({ document: invoice }: { document: InvoiceDocument }) {
-  return <div className="invoice-print-sheet">
-    <header className="print-invoice-header"><div><p className="print-brand">CHEF &amp; DISH</p></div><div><h1>INVOICE</h1><strong>{invoice.number}</strong><p>Issued {invoice.issuedDate}</p></div></header>
-    <section className="print-invoice-parties"><div><h2>Bill to</h2><strong>{invoice.customerName}</strong>{invoice.customerDetails.map((detail, index) => <p key={index}>{detail}</p>)}</div><div><h2>Event</h2><strong>{invoice.eventName}</strong></div></section>
-    <table className="print-invoice-lines"><thead><tr><th>Description</th><th>Qty</th><th>Amount</th></tr></thead><tbody>{invoice.lines.map((line, index) => <tr key={index}><td>{line.description}</td><td>{line.quantity}</td><td>{line.amount}</td></tr>)}</tbody></table>
-    <section className="print-invoice-totals">{invoice.totals.map((total) => <p key={total.label} className={total.kind === 'total' ? 'print-grand-total' : total.kind === 'due' ? 'print-due' : undefined}><span>{total.label}</span><strong>{total.amount}</strong></p>)}</section>
-    <footer className="print-invoice-footer">Thank you for your business. Amounts are shown in INR.</footer>
-  </div>;
 }

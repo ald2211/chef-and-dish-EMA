@@ -723,3 +723,10 @@ Immediate next slice: continue Phase 20 with isolated API persistence and browse
 - Web lint, typecheck, 12 unit tests, and 12 targeted Chromium checks passed. Checked five viewport widths and verified a single request for rapid typing and no invitation request while the directory is open.
 - The email invitation uses a send icon with a tooltip beside the email field. Field and API errors render below the controls so the send action stays aligned on mobile and desktop.
 - WhatsApp invitations use a labeled icon beside the country code and mobile number. Invalid numbers keep the action disabled, with feedback below the row.
+
+## Branded invoice documents
+
+- Issued invoices in Billing and Event Details use the same A4 pages for preview, print, PDF download, and WhatsApp sharing. The workspace logo appears on every page, with coordinated billing details, line items, and totals.
+- Added an invoice preview and kept the invoice document actions in the existing controls. No invoice amounts, API contracts, or database changes.
+- Web lint, typecheck, 12 unit tests, and five Chromium checks passed. Verified the PDF uses the preview page image, browser print produces one page for a short invoice, and the logo appears on every page of a longer invoice.
+- Issued invoice documents show Paid and Amount waived only when those values are positive. Total and Balance due are always shown.

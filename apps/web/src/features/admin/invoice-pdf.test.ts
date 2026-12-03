@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { createInvoicePdf, type InvoiceDocument } from './invoice-pdf.js';
+import { createInvoicePdf, renderInvoicePages, type InvoiceDocument } from './invoice-pdf.js';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -7,16 +7,19 @@ afterEach(() => {
 
 it('writes a PDF with linked pages, every invoice line, and the final amount due', async () => {
   const fillText = vi.fn();
+  const drawImage = vi.fn();
   const canvas = {
     getContext: () => ({
       scale: vi.fn(),
       fillRect: vi.fn(),
+      drawImage,
       fillText,
       measureText: (value: string) => ({ width: value.length * 6 })
     }),
     toDataURL: () => 'data:image/jpeg;base64,/9j/2Q=='
   };
   vi.stubGlobal('document', { createElement: () => canvas });
+  vi.stubGlobal('Image', class {});
 
   const invoice: InvoiceDocument = {
     number: 'INV-2026-001',
@@ -34,12 +37,16 @@ it('writes a PDF with linked pages, every invoice line, and the final amount due
     ]
   };
 
-  const pdf = createInvoicePdf(invoice);
+  const logo = new Image();
+  const renderedPages = renderInvoicePages(invoice, logo);
+  const pdf = createInvoicePdf(renderedPages);
   expect(pdf.type).toBe('application/pdf');
   const text = new TextDecoder('latin1').decode(await pdf.arrayBuffer());
   expect(text).toMatch(/^%PDF-1\.4/);
   const pages = [...text.matchAll(/\/Type \/Page\b/g)].length;
   expect(pages).toBeGreaterThan(1);
+  expect(drawImage).toHaveBeenCalledTimes(pages);
+  expect(drawImage).toHaveBeenCalledWith(logo, expect.any(Number), expect.any(Number), 62, 62);
   expect(text).toContain(`/Type /Pages /Count ${pages}`);
   for (const line of invoice.lines) {
     expect(fillText).toHaveBeenCalledWith(line.description, expect.any(Number), expect.any(Number), expect.any(Number));

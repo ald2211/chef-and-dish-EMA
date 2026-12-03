@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
 
 async function expectDisclosureMotion(trigger: Locator, open: boolean) {
   const opacities = await trigger.evaluate(async (button) => {
@@ -1045,6 +1046,12 @@ test('admin shares an issued invoice through WhatsApp', async ({ page }) => {
   await expect(share).toHaveCount(0);
   await page.getByRole('button', { name: 'Issue invoice' }).click();
   await page.getByText('Invoice documents', { exact: true }).click();
+  await page.getByRole('button', { name: 'Preview invoice' }).click();
+  const preview = page.getByRole('dialog', { name: 'Invoice preview' });
+  await expect(preview.getByText('Paid', { exact: true })).toHaveCount(0);
+  await expect(preview.getByText('Amount waived', { exact: true })).toHaveCount(0);
+  await expect(preview.getByText('Balance due', { exact: true })).toHaveCount(1);
+  await preview.getByRole('button', { name: 'Close', exact: true }).click();
   await share.click();
   const dialog = page.getByRole('dialog', { name: 'Share invoice on WhatsApp' });
   const number = dialog.getByRole('textbox', { name: 'Customer WhatsApp number' });
@@ -1150,13 +1157,19 @@ test.describe('mobile invoice taps', () => {
 
   test('selecting a filter or invoice never downloads the PDF', async ({ page }, testInfo) => {
     await mockWorkspace(page, 'ADMIN');
-    const customer = { id: '64b000000000000000000009', name: 'Riverside Catering' };
+    const customer = { id: '64b000000000000000000009', name: 'Riverside Catering', billingAddress: 'Riverside Banquet Hall, Bengaluru',
+      billingEmail: 'accounts@example.test', phone: '+919876543210' };
     const invoice = {
-      id: '64b000000000000000000008', customerId: customer.id, currency: 'INR', status: 'ISSUED',
-      invoiceNumber: 'INV-2026-010', lines: [{ description: item.name, quantity: 1, lineSubtotalMinor: 50000, discountMinor: 0 }],
-      subtotalMinor: 50000, discountMinor: 0, taxRateBps: 0, taxMinor: 0, totalMinor: 50000,
-      paidMinor: 0, creditedMinor: 0, dueMinor: 50000, paymentStatus: 'UNPAID', createdAt: event.startsAt
+      id: '64b000000000000000000008', customerId: customer.id, eventId, currency: 'INR', status: 'ISSUED',
+      invoiceNumber: 'INV-2026-010', lines: [
+        { description: 'Dinner plate hire', quantity: 100, lineSubtotalMinor: 500000, discountMinor: 0 },
+        { description: 'Glass jug hire', quantity: 25, lineSubtotalMinor: 125000, discountMinor: 0 },
+        { description: 'Delivery and collection', quantity: 1, lineSubtotalMinor: 75000, discountMinor: 0 }
+      ],
+      subtotalMinor: 700000, discountMinor: 0, taxRateBps: 0, taxMinor: 0, totalMinor: 700000,
+      paidMinor: 200000, creditedMinor: 50000, dueMinor: 450000, paymentStatus: 'PARTIALLY_PAID', createdAt: event.startsAt
     };
+    await page.addInitScript(() => { window.print = () => { document.documentElement.dataset.invoicePrintReady = 'true'; }; });
     await page.route('**/customers?*', (route) => route.fulfill({ json: { data: [customer], pagination } }));
     await page.route('**/invoices?*', (route) => route.fulfill({ json: { data: [invoice], pagination } }));
     await page.route(`**/invoices/${invoice.id}`, (route) => route.fulfill({ json: { data: invoice } }));
@@ -1186,7 +1199,7 @@ test.describe('mobile invoice taps', () => {
     await expect(page.locator('div.billing-filters > .allocation-editor-content')).toHaveCSS('transition-duration', '0s');
     await filters.tap();
     await page.getByRole('button', { name: 'Customer All customers' }).tap();
-    await page.getByRole('option', { name: customer.name, exact: true }).tap();
+    await page.getByRole('option', { name: new RegExp(`^${customer.name}`) }).tap();
     await expect(filters).toHaveAccessibleName('Filters 1 active');
     await page.getByRole('button', { name: `Open invoice ${invoice.invoiceNumber}` }).tap();
     const detail = page.getByRole('region', { name: `Invoice ${invoice.invoiceNumber}` });
@@ -1196,15 +1209,37 @@ test.describe('mobile invoice taps', () => {
     expect(downloads).toEqual([]);
     await detail.getByText('Invoice documents', { exact: true }).tap();
     await expect(save).toBeVisible();
+    await detail.getByRole('button', { name: 'Preview invoice' }).tap();
+    const preview = page.getByRole('dialog', { name: 'Invoice preview' });
+    await expect(preview.getByText('Paid', { exact: true })).toHaveCount(1);
+    await expect(preview.getByText('Amount waived', { exact: true })).toHaveCount(1);
+    const previewPage = preview.getByRole('img', { name: `Invoice ${invoice.invoiceNumber}, page 1 of 1` });
+    const previewClose = preview.getByRole('button', { name: 'Close', exact: true });
+    const source = await previewPage.getAttribute('src');
+    if (!source?.startsWith('data:image/jpeg;base64,')) throw new Error('Invoice preview has no rendered page.');
     for (const width of widths) {
       await page.setViewportSize({ width, height: 844 });
       await assertNoPageOverflow(page);
-      if (width === 390 || width === 1440) await page.screenshot({ path: testInfo.outputPath(`invoice-documents-${width}.png`) });
+      if (width === 390 || width === 1440) {
+        const outer = await preview.boundingBox();
+        const close = await previewClose.boundingBox();
+        expect((close?.x ?? 0) + (close?.width ?? 0)).toBeGreaterThan((outer?.x ?? 0) + (outer?.width ?? Infinity) - 32);
+        await preview.screenshot({ path: testInfo.outputPath(`invoice-preview-${width}.png`) });
+      }
     }
     await page.setViewportSize({ width: 390, height: 844 });
+    await previewClose.tap();
+    await detail.getByRole('button', { name: 'Print', exact: true }).tap();
+    await expect(page.locator('html')).toHaveAttribute('data-invoice-print-ready', 'true');
+    expect(await page.locator('.invoice-print-sheet img').getAttribute('src') === source).toBe(true);
+    const printed = await page.pdf({ preferCSSPageSize: true });
+    expect(printed.toString('latin1').match(/\/Type \/Page\b/g)).toHaveLength(1);
+    await page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
     expect(downloads).toEqual([]);
     const [file] = await Promise.all([page.waitForEvent('download'), save.tap()]);
     expect(file.suggestedFilename()).toBe('INV-2026-010.pdf');
+    const filePath = await file.path();
+    expect((await readFile(filePath)).includes(Buffer.from(source.split(',')[1] ?? '', 'base64'))).toBe(true);
     expect(downloads).toEqual(['INV-2026-010.pdf']);
   });
 });
