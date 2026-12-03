@@ -1,0 +1,196 @@
+.workspace-auth {
+  display: grid;
+  min-height: 100svh;
+  background: var(--surface);
+}
+
+.workspace-auth-brand {
+  display: none;
+}
+
+.workspace-auth-panel {
+  display: grid;
+  grid-template-rows: auto 1fr;
+  min-width: 0;
+  padding: max(16px, env(safe-area-inset-top)) max(20px, env(safe-area-inset-right))
+    max(28px, env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left));
+}
+
+.workspace-auth-header,
+.workspace-auth-mobile-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.workspace-auth-header {
+  justify-content: space-between;
+}
+
+.workspace-auth-mobile-brand {
+  font-weight: 700;
+}
+
+.workspace-auth-mobile-brand .brand-mark {
+  width: 36px;
+  height: 36px;
+  border-radius: 9px;
+}
+
+.workspace-auth-header .theme-toggle {
+  width: 44px;
+  height: 44px;
+}
+
+.workspace-auth-content {
+  align-self: start;
+  justify-self: center;
+  width: min(100%, 400px);
+  margin-block: clamp(24px, 4vh, 40px) 0;
+}
+
+.workspace-auth-content .workspace-auth-clerk,
+.workspace-auth-clerk .workspace-auth-card-box,
+.workspace-auth-clerk .workspace-auth-card {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  border: 0;
+  box-shadow: none;
+}
+
+.workspace-auth-clerk .workspace-auth-card-box {
+  overflow: visible;
+}
+
+.workspace-auth-clerk .workspace-auth-card,
+.workspace-auth-clerk .workspace-auth-footer {
+  padding-inline: 0;
+  background: transparent;
+}
+
+.workspace-auth-clerk .workspace-auth-card {
+  gap: 20px;
+  margin: 0;
+  padding-block: 0 12px;
+}
+
+.workspace-auth-clerk .workspace-auth-form-header {
+  align-items: flex-start;
+  text-align: start;
+}
+
+.workspace-auth-clerk .workspace-auth-title {
+  color: var(--ink);
+  font-family: inherit;
+  font-size: clamp(26px, 4vw, 33px);
+  line-height: 1.15;
+  overflow-wrap: anywhere;
+}
+
+.workspace-auth-clerk .workspace-auth-subtitle {
+  color: var(--ink-muted);
+}
+
+.workspace-auth-clerk .workspace-auth-form-body {
+  gap: 16px;
+}
+
+.workspace-auth-clerk .workspace-auth-form,
+.workspace-auth-clerk .workspace-auth-field-row {
+  gap: 12px;
+}
+
+.workspace-auth-clerk .workspace-auth-form {
+  display: flex;
+  flex-direction: column;
+}
+
+.workspace-auth-clerk .workspace-auth-footer-action {
+  padding: 8px 0;
+}
+
+.workspace-auth-clerk .workspace-auth-link {
+  color: var(--brand);
+}
+
+.workspace-auth-clerk .workspace-auth-input,
+.workspace-auth-clerk .workspace-auth-action {
+  min-height: 46px;
+  border-radius: 10px;
+  box-shadow: none;
+}
+
+.workspace-auth-clerk .workspace-auth-input,
+.workspace-auth-clerk .workspace-auth-social {
+  border: 1px solid color-mix(in srgb, var(--ink-muted) 60%, var(--surface));
+}
+
+.workspace-auth-clerk .workspace-auth-input {
+  font-size: 16px;
+}
+
+.workspace-auth-clerk .workspace-auth-input[aria-invalid="true"] {
+  border-color: var(--danger-text);
+}
+
+.workspace-auth-clerk .workspace-auth-input:focus,
+.workspace-auth-clerk .workspace-auth-action:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -1px;
+  box-shadow: none;
+}
+
+.workspace-auth-clerk .workspace-auth-action.workspace-auth-primary {
+  width: 100%;
+  background-image: none;
+  box-shadow: none;
+}
+
+@media (min-width: 880px) {
+  .workspace-auth {
+    grid-template-columns: minmax(320px, 42%) minmax(0, 1fr);
+  }
+
+  .workspace-auth-brand {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 32px;
+    color: #fff6ee;
+    background: radial-gradient(ellipse at 48% 40%, #633a21, transparent 71%), #352014;
+  }
+
+  .workspace-auth-brand img {
+    width: clamp(144px, 18vw, 224px);
+    height: auto;
+    border: 1px solid #f7ddc545;
+    border-radius: 24px;
+  }
+
+  .workspace-auth-brand p {
+    margin: 24px 0 0;
+    font-size: 0.875rem;
+    font-weight: 600;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+  }
+
+  .workspace-auth-panel {
+    padding: 24px 32px 36px;
+  }
+
+  .workspace-auth-header {
+    justify-content: flex-end;
+  }
+
+  .workspace-auth-mobile-brand {
+    display: none;
+  }
+
+  .workspace-auth-content {
+    align-self: center;
+    margin-block: 12px 36px;
+  }
+}

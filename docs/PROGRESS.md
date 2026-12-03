@@ -730,3 +730,11 @@ Immediate next slice: continue Phase 20 with isolated API persistence and browse
 - Added an invoice preview and kept the invoice document actions in the existing controls. No invoice amounts, API contracts, or database changes.
 - Web lint, typecheck, 12 unit tests, and five Chromium checks passed. Verified the PDF uses the preview page image, browser print produces one page for a short invoice, and the logo appears on every page of a longer invoice.
 - Issued invoice documents show Paid and Amount waived only when those values are positive. Total and Balance due are always shown.
+
+## Workspace sign-in and sign-up
+
+- Added branded `/sign-in` and `/sign-up` pages with a compact mobile header, a desktop brand panel, light and dark themes, and touch-sized authentication controls.
+- The workspace entry sends signed-out visitors to the appropriate Clerk form and preserves invitation parameters. Signed-in accounts return through the existing verification and role check. No API or database changes.
+- Web lint, typecheck, production build, 12 unit tests, and 14 Chromium layout checks passed. The browser suite uses a Clerk fixture and covers five viewport widths, keyboard focus, theme switching, invitation redirects, and accounts awaiting verification.
+- Both live Clerk forms rendered without horizontal overflow in the local app. The visual check did not submit credentials or create an account.
+- Tightened the form and footer spacing, aligned controls with the form edge, and replaced overlapping control shadows with a single visible focus outline. Web lint, typecheck, 12 unit tests, and 8 targeted browser checks passed. Confirmed the live forms at phone and desktop widths in light and dark themes.

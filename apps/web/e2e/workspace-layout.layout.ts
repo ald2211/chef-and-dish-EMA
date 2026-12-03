@@ -146,6 +146,69 @@ async function assertNoPageOverflow(page: Page) {
   await expect.poll(() => page.locator('html').evaluate((root) => root.scrollWidth - root.clientWidth)).toBe(0);
 }
 
+for (const width of widths) {
+  test(`auth pages fit at ${width}px and link to each other`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width, height: 844 });
+    await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
+    await page.addInitScript(() => sessionStorage.setItem('chef-and-dish-layout-signed-out', '1'));
+    await page.goto('/');
+
+    await expect(page).toHaveURL(/\/sign-in$/);
+    await expect(page).toHaveTitle('Sign in | Chef & Dish');
+    const form = page.getByRole('main');
+    await expect(form.getByRole('heading', { name: 'Sign in to Chef & Dish' })).toBeVisible();
+    const email = form.getByLabel('Email address');
+    await expect(email).toHaveCSS('min-height', '46px');
+    await expect(email).toHaveCSS('border-top-width', '1px');
+    await expect(email).toHaveCSS('box-shadow', 'none');
+    await expect(form.getByLabel('Password')).toHaveAttribute('autocomplete', 'current-password');
+    await page.keyboard.press('Tab');
+    await expect(form.getByRole('button', { name: 'Dark mode' })).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(email).toBeFocused();
+    await expect(email).toHaveCSS('outline-width', '2px');
+    await expect(email).toHaveCSS('box-shadow', 'none');
+    await assertNoPageOverflow(page);
+    if (width === 390 || width === 1440) await page.screenshot({ path: testInfo.outputPath('sign-in.png') });
+
+    await form.getByRole('link', { name: 'Sign up' }).click();
+    await expect(page).toHaveURL(/\/sign-up$/);
+    await expect(page).toHaveTitle('Create an account | Chef & Dish');
+    await expect(form.getByLabel('Password')).toHaveAttribute('autocomplete', 'new-password');
+    await assertNoPageOverflow(page);
+    await form.getByRole('button', { name: 'Dark mode' }).click();
+    await expect(page.locator('html')).toHaveCSS('color-scheme', 'dark');
+    if (width === 390 || width === 1440) await page.screenshot({ path: testInfo.outputPath('sign-up-dark.png') });
+    await form.getByRole('link', { name: 'Sign in' }).click();
+    await expect(page).toHaveURL(/\/sign-in$/);
+  });
+}
+
+test('auth pages preserve invitation parameters from a workspace link', async ({ page }) => {
+  await page.addInitScript(() => sessionStorage.setItem('chef-and-dish-layout-signed-out', '1'));
+  await page.goto('/?__clerk_ticket=test-ticket&__clerk_status=sign_up#verify');
+  await expect(page).toHaveURL(/\/sign-up\?.*__clerk_ticket=test-ticket.*#verify$/);
+  await page.goto('/?__clerk_ticket=test-ticket&__clerk_status=sign_in');
+  await expect(page).toHaveURL(/\/sign-in\?.*__clerk_ticket=test-ticket/);
+});
+
+test('auth pages send a signed-in user through the workspace access check', async ({ page }) => {
+  await mockWorkspace(page, 'ADMIN');
+  await page.goto('/sign-up');
+  await expect(page).toHaveURL('/');
+  await expect(page.getByRole('heading', { name: 'Operations overview', exact: true })).toBeVisible();
+});
+
+test('auth pages keep accounts awaiting verification out of the workspace', async ({ page }) => {
+  await page.route('**/api/v1/me', (route) => route.fulfill({
+    status: 403,
+    json: { error: { code: 'USER_NOT_PROVISIONED', message: 'Awaiting administrator verification.', requestId: 'test' } },
+  }));
+  await page.goto('/sign-in');
+  await expect(page).toHaveURL('/');
+  await expect(page.getByRole('heading', { name: 'Your account is under verification' })).toBeVisible();
+});
+
 async function selectOverviewEvent(page: Page, name: string) {
   await page.getByRole('button', { name: /^Choose event/ }).click();
   await page.getByRole('option').filter({ has: page.getByText(name, { exact: true }) }).click();
@@ -228,7 +291,7 @@ test('branded mobile workspace supports quick navigation and serves home-screen 
   await expect(page.getByRole('main')).toBeFocused();
   await quickNav.getByRole('button', { name: 'Stock', exact: true }).click();
   const stockList = page.getByRole('list', { name: 'Item stock' });
-  const stockItem = stockList.getByRole('button', { name: /White dinner plate/ });
+  const stockItem = stockList.getByRole('button', { name: /^White dinner plate/ });
   await expect(stockItem).toContainText('42');
   await expect(stockItem).toContainText('Available');
   await assertNoPageOverflow(page);

@@ -1,8 +1,7 @@
 import { useState } from 'react';
-import { SignInButton, SignOutButton, UserButton, useAuth } from '@clerk/react';
+import { SignOutButton, UserButton, useAuth } from '@clerk/react';
 import { useQuery } from '@tanstack/react-query';
-import { createRoute } from '@tanstack/react-router';
-import { LogIn } from 'lucide-react';
+import { createRoute, Navigate, useLocation } from '@tanstack/react-router';
 import { BrandMark } from '../app/brand.js';
 import { LoadingState } from '../shared/components/data-state.js';
 import { ThemeToggle } from '../shared/components/theme-toggle.js';
@@ -70,6 +69,7 @@ function AccessNotice({ state, onRetry }: { state: keyof typeof accessNoticeCopy
 
 function HomePage() {
   const { getToken, isLoaded, isSignedIn, sessionId } = useAuth();
+  const searchStr = useLocation({ select: (location) => location.searchStr });
   const [{ section: adminSection, invoiceEventId }, setAdminView] = useState<{ section: AdminSection; invoiceEventId?: string }>({ section: 'overview' });
   const identityQuery = useQuery({
     queryKey: ['identity', sessionId],
@@ -86,12 +86,11 @@ function HomePage() {
     <div className="access-brand"><BrandMark /><span>Chef &amp; Dish</span><ThemeToggle /></div>
     <LoadingState label="Loading account" count={2} />
   </div></main>;
-  if (!isSignedIn) return <main className="auth-screen"><section className="login-card">
-    <div className="login-brand"><BrandMark /><ThemeToggle /></div>
-    <p className="eyebrow">EVENT OPERATIONS</p>
-    <h1>Chef &amp; Dish</h1><p className="muted">{frontendPreview ? `Frontend preview. ${accessNoticeCopy.preview.message}` : 'Sign in to manage event stock and operations.'}</p>
-    <SignInButton mode="modal"><button className="button" type="button"><LogIn aria-hidden="true" size={17} />Sign in</button></SignInButton>
-  </section></main>;
+  if (!isSignedIn) {
+    const search = new URLSearchParams(searchStr);
+    const invitationSignUp = search.has('__clerk_ticket') && search.get('__clerk_status') !== 'sign_in';
+    return <Navigate to={invitationSignUp ? '/sign-up' : '/sign-in'} search={true} hash={true} replace />;
+  }
 
   if (frontendPreview) return <AccessNotice state="preview" />;
 

@@ -43,7 +43,14 @@ if (!publishableKey) {
   root.render(
     <React.StrictMode>
       <ThemeProvider>
-        <ClerkProvider publishableKey={publishableKey} appearance={clerkAppearance}>
+        <ClerkProvider
+          publishableKey={publishableKey}
+          appearance={clerkAppearance}
+          signInUrl="/sign-in"
+          signUpUrl="/sign-up"
+          signInFallbackRedirectUrl="/"
+          signUpFallbackRedirectUrl="/"
+        >
           <QueryClientProvider client={queryClient}>
             <TooltipProvider delayDuration={350}><RouterProvider router={router} /></TooltipProvider>
             <WorkspaceToaster />
