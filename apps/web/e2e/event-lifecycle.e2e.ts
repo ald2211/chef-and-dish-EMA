@@ -107,7 +107,7 @@ test('admin and assigned driver complete an event stock lifecycle', async ({ pag
   await expect(page.getByRole('list', { name: 'Allocated items' })).toContainText('0 loaded · 4 remaining');
   await page.getByRole('button', { name: 'Make active' }).click();
   await expect(page.locator('.status-badge.active')).toBeVisible();
-  await page.getByRole('button', { name: '← All events' }).click();
+  await page.getByRole('navigation', { name: 'Breadcrumb' }).getByRole('button', { name: 'All events' }).click();
 
   const driverContext = await browser.newContext();
   const observerContext = secondDriverEmail ? await browser.newContext() : undefined;
@@ -135,7 +135,9 @@ test('admin and assigned driver complete an event stock lifecycle', async ({ pag
     if (observer) {
       await observer.bringToFront();
       await expect(observer.getByText(`Recorded by ${expectedAuthor}`, { exact: true })).toBeVisible({ timeout: 25_000 });
-      await expect(observer.getByRole('button', { name: 'Correct this trip' })).toHaveCount(0);
+      const observedTrip = observer.locator('.event-trip').filter({ hasText: `Recorded by ${expectedAuthor}` });
+      await observedTrip.locator('summary').click();
+      await expect(observedTrip.getByRole('button', { name: 'Correct this trip' })).toHaveCount(0);
       const sharedChecklist = observer.getByRole('list', { name: 'Load checklist' });
       await expect(sharedChecklist).toContainText('2 of 4 loaded · 2 remaining', { timeout: 25_000 });
       await sharedChecklist.getByRole('checkbox', { name: itemName }).check();

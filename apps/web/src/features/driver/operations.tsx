@@ -1,12 +1,14 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useAuth } from '@clerk/react';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowDownToLine, ArrowRight, ArrowUpFromLine, Check, Plus } from 'lucide-react';
+import { ArrowDownToLine, ArrowRight, ArrowUpFromLine, CalendarDays, Check, MapPin, Pencil, Plus } from 'lucide-react';
 import { toast } from 'sonner';
 import { ErrorState, LoadingState } from '../../shared/components/data-state.js';
+import { EventBreadcrumb } from '../../shared/components/event-breadcrumb.js';
 import { z } from 'zod';
 import { apiRequest, eventStockLinesSchema, eventsResponseSchema, itemPageSchema, tripListSchema, tripResponseSchema, type EventAllocation } from '../../shared/api.js';
 import { useEventAllocations } from '../inventory/event-allocations.js';
+import { EventTripEntry } from '../inventory/event-trip-entry.js';
 import { DriverLoadChecklist } from './load-checklist.js';
 
 function requireToken(token: string | null): string {
@@ -17,6 +19,7 @@ function requireToken(token: string | null): string {
 function newIdempotencyKey(): string { return crypto.randomUUID(); }
 
 const eventStockRefreshMs = 15_000;
+const driverDateTime = new Intl.DateTimeFormat('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric', hour: 'numeric', minute: '2-digit' });
 
 const tripRequestSchema = z.object({
   eventId: z.string().regex(/^[0-9a-fA-F]{24}$/),
@@ -48,6 +51,12 @@ export function DriverOperations() {
   const [feedback, setFeedback] = useState<string | null>(null);
   const [correctionTripId, setCorrectionTripId] = useState<string | null>(null);
   const [correctionReason, setCorrectionReason] = useState('');
+  const eventHeading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (!eventId) return;
+    eventHeading.current?.focus({ preventScroll: true });
+    window.scrollTo(0, 0);
+  }, [eventId]);
 
   const eventsQuery = useQuery({ queryKey: ['events'], queryFn: async () => apiRequest('/events', requireToken(await getToken()), eventsResponseSchema) });
   const events = eventsQuery.data?.data ?? [];
@@ -154,6 +163,26 @@ export function DriverOperations() {
   function updateLine(rowId: string, field: keyof Omit<TripLineForm, 'rowId'>, value: string) {
     changeForm(() => setLines((current) => current.map((line) => line.rowId === rowId ? { ...line, [field]: value } : line)));
   }
+  function backToEvents() {
+    setEventId('');
+    setCorrectionTripId(null);
+    setCorrectionReason('');
+    setLines([blankLine()]);
+    window.requestAnimationFrame(() => document.getElementById(`driver-event-${eventId}`)?.focus());
+  }
+  function beginCorrection(trip: (typeof tripPage)[number]) {
+    changeForm(() => {
+      setCorrectionTripId(trip.id);
+      setOperation(trip.operation);
+      setCorrectionReason('');
+      setLines(trip.lines.map((line) => ({
+        rowId: crypto.randomUUID(), itemId: line.itemId, quantity: String(line.quantity), missingQuantity: String(line.missingQuantity)
+      })));
+    });
+    eventHeading.current?.focus({ preventScroll: true });
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    window.scrollTo({ top: 0, behavior: reducedMotion ? 'auto' : 'smooth' });
+  }
   const totals = new Map<string, { loaded: number; returned: number; damaged: number; missing: number }>();
   const correctedTripIds = new Set(tripPage.flatMap((trip) => trip.correctsTripId ? [trip.correctsTripId] : []));
   for (const trip of tripPage.filter((entry) => !correctedTripIds.has(entry.id))) for (const line of trip.lines) {
@@ -168,15 +197,29 @@ export function DriverOperations() {
     {eventsQuery.isPending && <LoadingState label="Loading your assigned events" layout="cards" className="driver-event-list" />}
     {eventsQuery.isError && <section className="panel"><ErrorState title="Could not load your assigned events" message={eventsQuery.error.message} onRetry={() => void eventsQuery.refetch()} retrying={eventsQuery.isFetching} /></section>}
     {!eventsQuery.isPending && !eventsQuery.isError && events.length === 0 && <section className="panel driver-empty"><strong>No events assigned yet</strong><span>Ask your admin to assign you to an event. It will appear here when it is ready.</span></section>}
-    {events.length > 0 && <section className="driver-event-list">{events.map((event) => <button className="driver-event-card" type="button" key={event.id} onClick={() => { setEventId(event.id); setOperation('LOAD'); setLines([]); setFeedback(null); setIdempotencyKey(newIdempotencyKey()); setCorrectionTripId(null); setCorrectionReason(''); }}>
+    {events.length > 0 && <section className="driver-event-list">{events.map((event) => <button className="driver-event-card" id={`driver-event-${event.id}`} type="button" key={event.id} onClick={() => { setEventId(event.id); setOperation('LOAD'); setLines([]); setFeedback(null); setIdempotencyKey(newIdempotencyKey()); setCorrectionTripId(null); setCorrectionReason(''); }}>
       <span className={`status-badge ${event.status.toLowerCase()}`}>{event.status === 'UPCOMING' ? 'Upcoming' : event.status === 'ACTIVE' ? 'Active' : 'Closed'}</span><strong>{event.name}</strong><span className="driver-event-meta">{new Date(event.startsAt).toLocaleString()} · {event.location}</span><span className="driver-event-action">Open event <ArrowRight aria-hidden="true" size={17} /></span>
     </button>)}</section>}
   </div>;
 
-  return <div className="driver-layout driver-workspace">
-    <section className="section-heading driver-heading"><div><button type="button" className="driver-back-link" disabled={tripMutation.isPending} onClick={() => { setEventId(''); setCorrectionTripId(null); setCorrectionReason(''); setLines([blankLine()]); }}>← All events</button><p className="eyebrow">EVENT DETAILS</p><h1>{selectedEvent?.name ?? 'Event stock'}</h1><p className="muted">{selectedEvent ? `${new Date(selectedEvent.startsAt).toLocaleString()} · ${selectedEvent.location}` : 'Record what you load and return. See shared event totals and trip history below.'}</p></div><div className="driver-heading-side">{selectedEvent && <span className={`status-badge ${selectedEvent.status.toLowerCase()}`}>{selectedEvent.status === 'UPCOMING' ? 'Upcoming' : selectedEvent.status === 'ACTIVE' ? 'Active' : 'Closed'}</span>}<span className="driver-live-badge"><i />{selectedEvent?.status === 'ACTIVE' ? 'Operations available' : 'Read only'}</span></div></section>
+  const eventName = selectedEvent?.name ?? 'Event stock';
+  return <div className="driver-layout driver-workspace driver-event-detail">
+    <EventBreadcrumb eventName={eventName} onBack={backToEvents} disabled={tripMutation.isPending} />
+    <section className="driver-event-summary" aria-labelledby="driver-event-title">
+      <div className="driver-event-summary-heading">
+        <h1 id="driver-event-title" ref={eventHeading} tabIndex={-1}>{eventName}</h1>
+        {selectedEvent && <span className={`status-badge ${selectedEvent.status.toLowerCase()}`}>{selectedEvent.status === 'UPCOMING' ? 'Upcoming' : selectedEvent.status === 'ACTIVE' ? 'Active' : 'Closed'}</span>}
+      </div>
+      {selectedEvent && <ul className="driver-event-facts">
+        <li><CalendarDays size={16} aria-hidden="true" /><time dateTime={selectedEvent.startsAt}>{driverDateTime.format(new Date(selectedEvent.startsAt))}</time></li>
+        <li><MapPin size={16} aria-hidden="true" /><span>{selectedEvent.location}</span></li>
+      </ul>}
+    </section>
     {itemsQuery.isError && <section className="panel driver-notice error-message" role="alert">Could not load inventory items: {itemsQuery.error.message}</section>}
-    {selectedEvent?.status !== 'ACTIVE' && <section className="panel driver-notice"><strong>{selectedEvent?.status === 'CLOSED' ? 'This event is closed' : 'This event is not active yet'}</strong><span>{selectedEvent?.status === 'CLOSED' ? 'Loading, unloading, and trip corrections are disabled. You can still review totals and history.' : 'The admin must make this event active before you can load or return items.'}</span></section>}
+    {selectedEvent?.status !== 'ACTIVE' && <section className="panel driver-notice driver-event-notice">
+      <strong>{selectedEvent?.status === 'CLOSED' ? 'This event is closed' : 'This event is not active yet'}</strong>
+      <p className="muted">{selectedEvent?.status === 'CLOSED' ? 'Loading, unloading, and trip corrections are disabled. You can still review totals and history.' : 'The admin must make this event active before you can load or return items.'}</p>
+    </section>}
     {selectedEvent?.status === 'UPCOMING' && <section className="panel"><h2>Load checklist</h2>{checklist}{moreAllocations}</section>}
     {selectedEvent?.status === 'ACTIVE' && <section className="panel trip-panel">
       {correctionTripId && <p className="driver-correction-banner" role="status"><strong>Correcting your latest trip</strong><span>The original will stay in the history. Enter the corrected quantities and a reason.</span></p>}
@@ -218,7 +261,14 @@ export function DriverOperations() {
         {tripsQuery.isError ? <p className="error-message" role="alert">Could not load event totals: {tripsQuery.error.message}</p> : tripsQuery.isLoading ? <LoadingState label="Loading event totals" layout="cards" className="driver-total-grid" /> : totals.size === 0 ? <div className="driver-empty"><strong>No stock trips yet</strong><span>Totals appear after any assigned driver records a load or return.</span></div> : <div className="driver-total-grid">{[...totals].map(([itemId, total]) => <article className="driver-total-card" key={itemId}><strong>{itemById.get(itemId)?.name ?? itemId}</strong><div><span><b>{total.loaded}</b> loaded</span><span><b>{total.returned}</b> returned</span>{(total.damaged > 0 || total.missing > 0) && <span className="driver-total-notes">{total.damaged > 0 && <>{total.damaged} damaged</>}{total.damaged > 0 && total.missing > 0 && " · "}{total.missing > 0 && <>{total.missing} reported missing</>}</span>}</div></article>)}</div>}
       </section>
       <section className="panel driver-data-panel"><div className="driver-panel-title"><div><p className="eyebrow">TRIP HISTORY</p><h2>Recent event activity</h2><p className="muted">Latest 100 trips, including returned items and corrections.</p></div></div>
-        {tripsQuery.isError ? <p className="error-message" role="alert">Could not load trip history.</p> : tripsQuery.isLoading ? <LoadingState label="Loading trip history" /> : tripPage.length === 0 ? <div className="driver-empty"><strong>Nothing recorded yet</strong><span>Once a trip is saved, you’ll see its items and quantities here.</span></div> : <div className="driver-history-list">{tripPage.map((trip, index) => <article className="driver-history-card" key={trip.id}><span className={`driver-history-icon ${trip.operation.toLowerCase()}`}>{trip.operation === 'LOAD' ? '↑' : '↓'}</span><div className="driver-history-content"><div className="driver-history-heading"><div><strong>{trip.operation === 'LOAD' ? 'Loaded items' : 'Returned items'}</strong>{trip.correctsTripId && <span className="driver-correction-tag">Correction</span>}</div><time>{new Date(trip.createdAt).toLocaleString()}</time></div><p className="muted">Recorded by {trip.actorDisplayName ?? 'Name unavailable'}</p><ul>{trip.lines.map((line) => <li key={line.itemId}><span>{itemById.get(line.itemId)?.name ?? line.itemId}</span><strong>{trip.operation === 'LOAD' ? `${line.quantity} loaded` : `${line.quantity} returned`}</strong>{line.damagedQuantity > 0 && <small>{line.damagedQuantity} damaged</small>}{line.missingQuantity > 0 && <small>{line.missingQuantity} reported missing</small>}</li>)}</ul>{trip.correctionReason && <p className="driver-history-reason">Reason: {trip.correctionReason}</p>}{selectedEvent?.status === 'ACTIVE' && index === 0 && trip.actorClerkUserId === userId && !correctionTripId && !tripMutation.isPending && <button type="button" className="text-button" title="Fix your latest recorded quantities and keep the original trip in the history" onClick={() => { setIdempotencyKey(newIdempotencyKey()); setFeedback(null); setCorrectionTripId(trip.id); setOperation(trip.operation); setCorrectionReason(''); setLines(trip.lines.map((line) => ({ rowId: crypto.randomUUID(), itemId: line.itemId, quantity: String(line.quantity), missingQuantity: String(line.missingQuantity) }))); window.scrollTo({ top: 0, behavior: 'smooth' }); }}>Correct this trip</button>}</div></article>)}</div>}
+        {tripsQuery.isError ? <ErrorState title="Could not load trip history" message={tripsQuery.error.message} onRetry={() => void tripsQuery.refetch()} retrying={tripsQuery.isFetching} /> : tripsQuery.isLoading ? <LoadingState label="Loading trip history" /> : tripPage.length === 0 ? <div className="driver-empty"><strong>Nothing recorded yet</strong><span>Once a trip is saved, you’ll see its items and quantities here.</span></div> : <div className="event-trip-list">{tripPage.map((trip, index) => <EventTripEntry
+          key={trip.id} trip={trip} dateLabel={driverDateTime.format(new Date(trip.createdAt))}
+          itemName={(id) => itemById.get(id)?.name ?? id}>
+          {selectedEvent?.status === 'ACTIVE' && index === 0 && trip.actorClerkUserId === userId && !correctionTripId && !tripMutation.isPending &&
+            <button type="button" className="button button-secondary driver-correct-trip" onClick={() => beginCorrection(trip)}>
+              <Pencil size={16} aria-hidden="true" />Correct this trip
+            </button>}
+        </EventTripEntry>)}</div>}
       </section>
     </>}
   </div>;

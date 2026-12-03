@@ -1,11 +1,13 @@
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactElement } from 'react';
 import { useAuth } from '@clerk/react';
-import { ArrowDownToLine, ArrowUpFromLine, CalendarDays, CalendarPlus, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, CirclePlay, ClipboardCheck, LayoutDashboard, ListFilter, MapPin, Package, Pencil, ReceiptText, RotateCcw, Search, Trash2, Truck, UserRoundMinus, UserRoundPlus, UsersRound, X } from 'lucide-react';
+import { CalendarDays, CalendarPlus, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, CirclePlay, ClipboardCheck, LayoutDashboard, ListFilter, MapPin, Package, Pencil, ReceiptText, RotateCcw, Search, Trash2, Truck, UserRoundMinus, UserRoundPlus, UsersRound, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { EmptyState, ErrorState, LoadingState } from '../../shared/components/data-state.js';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
 import { apiRequest, apiRequestNoContent, eventAuditResponseSchema, eventSchema, eventStockLinesSchema, itemPageSchema } from '../../shared/api.js';
+import { EventBreadcrumb } from '../../shared/components/event-breadcrumb.js';
+import { EventTripEntry } from '../inventory/event-trip-entry.js';
 import { Modal } from '../../shared/components/modal.js';
 import { Tooltip } from '../../shared/components/tooltip.js';
 import { Button, Skeleton, Spinner } from '../../shared/components/ui.js';
@@ -571,13 +573,7 @@ function EventDetails({ event, driverNames, drivers, assigning, assignmentError,
     strip.scrollTo({ left: strip.scrollLeft + offset });
   }
   return <div className="dashboard-grid event-detail-page">
-    <nav className="event-breadcrumb" aria-label="Breadcrumb">
-      <ol>
-        <li><button type="button" aria-label="All events" onClick={onBack}>Events</button></li>
-        <li aria-hidden="true"><ChevronRight size={14} /></li>
-        <li aria-current="page">{event.name}</li>
-      </ol>
-    </nav>
+    <EventBreadcrumb eventName={event.name} onBack={onBack} />
     <section className="event-detail-hero" aria-labelledby="event-detail-heading">
       <div className="event-detail-title">
         <span className={`status-badge ${event.status.toLowerCase()}`}>{labels[event.status]}</span>
@@ -646,7 +642,7 @@ function EventDetails({ event, driverNames, drivers, assigning, assignmentError,
           <p className="metric-detail">{event.status === 'CLOSED'
             ? 'Returned stock is available again and driver trips have ended.'
             : reconciliation ? 'Stock review is complete. Close the event to release returned stock.'
-              : 'Review driver returns and confirm any missing items in Reconciliation before closing.'}</p>
+              : 'Before closing the event, open the Reconciliation tab to review driver returns and confirm any missing items.'}</p>
           {reconciliation && <p className="metric-detail">Reviewed <time dateTime={reconciliation.createdAt}>{dateTime(reconciliation.createdAt)}</time></p>}
           {event.status !== 'CLOSED' && !reconciliation && <button className="text-button event-closeout-link" type="button" onClick={() => selectSection('reconciliation', true)}>
             Reconciliation <ChevronRight size={14} aria-hidden="true" />
@@ -667,28 +663,8 @@ function EventDetails({ event, driverNames, drivers, assigning, assignmentError,
       </section>
     </>}
     {tab === 'activity' && <section className="panel"><div className="panel-heading"><div><p className="eyebrow">DRIVER ACTIVITY</p><h2>Loads and returns</h2><p className="muted">Driver updates and corrections recorded for this event.</p></div></div>
-      {auditQuery.isPending ? <LoadingState label="Loading event history" /> : auditQuery.isError ? <p className="error-message" role="alert">{auditQuery.error.message}</p> : !trips.length ? <EmptyState centered title="No trips recorded for this event yet." /> : <div className="event-trip-list">{[...trips].reverse().map((trip) => <details className="event-trip" key={trip.id}>
-        <summary>
-          <span className={`event-trip-icon ${trip.operation.toLowerCase()}`}>
-            {trip.operation === 'LOAD' ? <ArrowUpFromLine size={17} aria-hidden="true" /> : <ArrowDownToLine size={17} aria-hidden="true" />}
-          </span>
-          <span className="event-trip-summary"><strong>{trip.operation === 'LOAD' ? 'Loaded items' : 'Returned items'}</strong>
-            <small>{trip.actorDisplayName ?? 'Name unavailable'} ? {trip.lines.length} {trip.lines.length === 1 ? 'item' : 'items'}</small>
-            <time dateTime={trip.createdAt}>{dateTime(trip.createdAt)}</time>
-          </span>
-          {trip.correctsTripId && <span className="driver-correction-tag">Correction</span>}
-          <ChevronDown className="event-trip-chevron" size={17} aria-hidden="true" />
-        </summary>
-        <div className="event-trip-content">
-          <ul>{trip.lines.map((line) => <li key={line.itemId}>
-            <strong>{names.get(line.itemId) ?? line.itemId}</strong>
-            <span>{line.quantity} {trip.operation === 'LOAD' ? 'loaded' : 'returned'}</span>
-            {line.damagedQuantity > 0 && <small>{line.damagedQuantity} damaged {trip.damageApprovalStatus === 'PENDING' ? '? awaiting review' : '? approved'}</small>}
-            {line.missingQuantity > 0 && <small>{line.missingQuantity} reported missing</small>}
-          </li>)}</ul>
-          {trip.correctionReason && <p className="muted">Correction reason: {trip.correctionReason}</p>}
-        </div>
-      </details>)}</div>}
+      {auditQuery.isPending ? <LoadingState label="Loading event history" /> : auditQuery.isError ? <p className="error-message" role="alert">{auditQuery.error.message}</p> : !trips.length ? <EmptyState centered title="No trips recorded for this event yet." /> : <div className="event-trip-list">{[...trips].reverse().map((trip) => <EventTripEntry key={trip.id} trip={trip} dateLabel={dateTime(trip.createdAt)}
+        itemName={(id) => names.get(id) ?? id} showDamageReview />)}</div>}
     </section>}
     {tab === 'drivers' && <EventDriverAssignments event={event} driverNames={driverNames} drivers={drivers} assigning={assigning} error={assignmentError} onAssign={onAssign} onEventUpdated={onEventUpdated} />}
     {tab === 'invoices' && <AdminEventInvoices eventId={event.id} eventName={event.name} />}

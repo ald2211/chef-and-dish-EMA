@@ -1431,7 +1431,7 @@ test('event overview and reconciliation separate missing reports from returns', 
   }
   await page.setViewportSize({ width: 390, height: 844 });
   const closeout = page.locator('.event-closeout');
-  await expect(closeout).toContainText('Review driver returns');
+  await expect(closeout).toContainText('Before closing the event, open the Reconciliation tab to review driver returns and confirm any missing items.');
   expect((await closeout.boundingBox())?.width).toBe((await page.locator('.event-detail-metrics').boundingBox())?.width);
   await page.getByRole('tab', { name: 'Driver activity' }).click();
   const trip = page.locator('.event-trip').first();
@@ -1833,7 +1833,14 @@ for (const width of widths) {
       await page.goto('/');
       await expect(page.getByRole('heading', { name: 'Your events' })).toBeVisible();
       await expect(page.getByRole('complementary', { name: 'Admin sidebar' })).toHaveCount(0);
-      await page.getByRole('button', { name: /Riverside reception/ }).click();
+      const eventCard = page.getByRole('button', { name: /Riverside reception/ });
+      await eventCard.click();
+      const breadcrumb = page.getByRole('navigation', { name: 'Breadcrumb' });
+      await expect(breadcrumb.locator('[aria-current="page"]')).toHaveText(event.name);
+      const eventSummary = page.getByRole('region', { name: event.name });
+      await expect(eventSummary.getByRole('heading', { name: event.name })).toBeFocused();
+      await expect(eventSummary.locator('time')).toHaveAttribute('datetime', event.startsAt);
+      await expect(eventSummary.getByText(event.location)).toBeVisible();
       await expect(page.getByLabel('Load location')).toHaveCount(0);
       const plate = page.getByRole('checkbox', { name: item.name });
       await plate.check();
@@ -1854,11 +1861,32 @@ for (const width of widths) {
       await page.screenshot({ path: testInfo.outputPath('driver.png'), fullPage: true });
       await submit.click();
       await expect(page.getByRole('region', { name: /Notifications/ }).getByText('Load trip recorded.')).toBeVisible();
+      const trip = page.locator('.driver-event-detail .event-trip').first();
+      const tripHeading = trip.locator('summary');
+      await expect(tripHeading).toContainText('Recorded by Layout Driver');
+      await expect(trip.getByText(item.name)).toBeHidden();
+      expect((await tripHeading.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44);
+      await tripHeading.press('Enter');
+      await expect(trip.getByText(item.name)).toBeVisible();
+      await expect(trip.getByText('2 loaded', { exact: true })).toBeVisible();
+      await assertNoPageOverflow(page);
+      if (width === 390 || width === 1440) {
+        await trip.screenshot({ path: testInfo.outputPath('driver-trip-expanded.png'), style: '[data-sonner-toaster] { visibility: hidden; }' });
+      }
+      await tripHeading.click();
+      await expect(trip.getByText(item.name)).toBeHidden();
+      await tripHeading.click();
+      await trip.getByRole('button', { name: 'Correct this trip' }).click();
+      await expect(page.getByRole('heading', { name: 'Review trip details' })).toBeVisible();
+      await expect(page.getByRole('spinbutton', { name: 'Loaded quantity' })).toHaveValue('2');
+      await page.getByRole('button', { name: 'Cancel correction' }).click();
       await page.getByRole('button', { name: 'Unload return' }).click();
       await expect(page.getByRole('button', { name: 'Unload return' })).toHaveAttribute('aria-pressed', 'true');
       await expect(page.getByLabel('Return warehouse')).toHaveCount(0);
       await expect(page.getByRole('spinbutton', { name: 'Returned intact' })).toBeVisible();
       await assertNoPageOverflow(page);
+      await breadcrumb.getByRole('button', { name: 'All events' }).click();
+      await expect(eventCard).toBeFocused();
       expect(errors).toEqual([]);
     });
   });

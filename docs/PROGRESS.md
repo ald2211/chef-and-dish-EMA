@@ -640,3 +640,15 @@ Immediate next slice: continue Phase 20 with isolated API persistence and browse
 - Web lint, typecheck, 12 unit tests, and eight Chromium checks passed. Browser checks measured intermediate heights and scroll positions and verified the reduced-motion behavior.
 - Quantity can be entered before choosing an item and is kept when switching actions. Saving still requires an item and applies the item's available or reserved limit.
 - Web lint, typecheck, 12 unit tests, and two Chromium checks passed. The allocation check types into Quantity on a 390px viewport before choosing an item.
+
+## Event closeout copy
+
+- Clarified the Event Details Closeout message so it directs admins to the Reconciliation tab before closing an event.
+- Targeted lint, web typecheck, and the Closeout browser check passed.
+
+## Driver event details
+
+- Added the shared shadcn-style Events breadcrumb and a responsive summary with the event status, date and time, and venue. Returning to Events restores focus to the event card.
+- Driver trip history uses the admin view's compact disclosure rows. Expanding a trip shows item quantities, shortage notes, and the correction action when the driver can use it. No API or database migration is required.
+- Web lint, typecheck, 12 unit tests, and eight Chromium checks passed. Verified five widths and reviewed 390px and 1440px screenshots. The live Clerk and Atlas journey requires the dedicated test configuration.
+- Closed and Upcoming driver notices place the explanation on a new line below the status title. Targeted lint, web typecheck, 12 unit tests, and a 390px Chromium check passed.
