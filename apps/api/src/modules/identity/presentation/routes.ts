@@ -3,6 +3,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { env } from '../../../shared/config/env.js';
 import { AppError } from '../../../shared/errors/app-error.js';
+import { createUserRateLimit } from '../../../shared/http/user-rate-limit.js';
 import { userRoles, type UserAccessChange } from '../domain/user.js';
 import { changeUserAccess } from '../application/change-user-access.js';
 import { resolveIdentity } from '../application/resolve-identity.js';
@@ -12,6 +13,7 @@ export const identityRouter = Router();
 
 const users = new MongooseUserRepository();
 const invitationPaths = ['/users/invitations', '/drivers/invitations'];
+const invitationWriteLimit = createUserRateLimit(10);
 const inviteUserRequest = z.object({
   displayName: z.string().trim().min(1).max(160),
   emailAddress: z.string().trim().email().max(254)
@@ -171,7 +173,7 @@ identityRouter.patch('/users/:clerkUserId', async (request, response, next) => {
   } });
 });
 
-identityRouter.post(invitationPaths, async (request, response, next) => {
+identityRouter.post(invitationPaths, invitationWriteLimit, async (request, response, next) => {
   if (!env.clerkConfigured) {
     next(new AppError(503, 'AUTH_NOT_CONFIGURED', 'Authentication is not configured.'));
     return;
@@ -243,7 +245,7 @@ identityRouter.get(invitationPaths, async (request, response, next) => {
   response.status(200).json({ data: invitations });
 });
 
-identityRouter.post(invitationPaths.map((path) => `${path}/:invitationId/revoke`), async (request, response, next) => {
+identityRouter.post(invitationPaths.map((path) => `${path}/:invitationId/revoke`), invitationWriteLimit, async (request, response, next) => {
   if (!env.clerkConfigured) {
     next(new AppError(503, 'AUTH_NOT_CONFIGURED', 'Authentication is not configured.'));
     return;

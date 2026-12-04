@@ -57,4 +57,15 @@ describe('dashboard insights access', () => {
     expect(response.headers.get('cache-control')).toBe('private, no-store');
     expect(await response.json()).toEqual({ data: dashboard });
   });
+
+  it('shares the report limit across reporting endpoints', async () => {
+    mocks.getAuth.mockReturnValue({ userId: 'user_busyadmin' });
+    for (let attempt = 0; attempt < 60; attempt += 1) {
+      expect((await fetch(`${url}?days=1000`)).status).toBe(400);
+    }
+    mocks.resolveIdentity.mockClear();
+    const response = await fetch(new URL('/overview', url));
+    expect(response.status).toBe(429);
+    expect(mocks.resolveIdentity).not.toHaveBeenCalled();
+  });
 });

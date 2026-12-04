@@ -777,5 +777,7 @@ Immediate next slice: continue Phase 20 with isolated API persistence and browse
 - Malformed and oversized JSON now return safe errors with request IDs. The API handles these errors before sending details to logs or Sentry.
 - Production requires a nonempty list of exact HTTPS workspace origins for CORS and Clerk. No data migration is required.
 - Backend lint, type checking, OpenAPI validation, and all 167 API tests passed for request and environment hardening.
-- Warehouse-wide stock balances now require admin access. Drivers retain their assigned-event allocations and trip actions. The access change needs no database migration. API rate limiting is the next hardening item.
+- Warehouse-wide stock balances now require admin access. Drivers retain their assigned-event allocations and trip actions. The access change needs no database migration.
 - Backend lint, type checking, OpenAPI validation, and all 170 API tests passed, including warehouse access for both roles and assigned-driver loading.
+- Added process-local rate limits keyed by verified Clerk user ID for reports, invitation writes, and push subscription writes. The API returns `429 RATE_LIMITED` and `Retry-After` when a quota is exhausted. No data migration is required.
+- The API suite and additional route checks passed locally. Coverage includes account isolation, reset timing, invitation aliases, shared report quotas, and push registration and removal. Legacy event pagination is the next backend item.

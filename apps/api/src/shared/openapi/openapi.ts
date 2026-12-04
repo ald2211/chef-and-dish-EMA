@@ -7,6 +7,7 @@ const invitationOperations = { post: { summary: 'Invite a user by email (admin o
       '401': { description: 'Authentication is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
       '403': { description: 'Administrator access is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
       '409': { description: 'Email already has an account or pending invitation', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+      '429': { $ref: '#/components/responses/RateLimited' },
       '503': { description: 'Authentication is not configured', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
     } } , get: { summary: 'List pending workspace email invitations (admin only)', security: [{ bearerAuth: [] }], responses: {
       '200': { description: 'Pending email invitations', content: { 'application/json': { schema: { $ref: '#/components/schemas/UserInvitationListResponse' } } } },
@@ -22,6 +23,7 @@ const revokeInvitationOperations = { post: { summary: 'Revoke a pending email in
       '401': { description: 'Authentication is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
       '403': { description: 'Administrator access is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
       '404': { description: 'Pending email invitation not found', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+      '429': { $ref: '#/components/responses/RateLimited' },
       '503': { description: 'Authentication is not configured', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
     } } };
 
@@ -48,6 +50,7 @@ export const openApiDocument = {
           '400': { description: 'Invalid subscription', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
           '401': { description: 'Authentication is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
           '403': { description: 'Workspace access is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+          '429': { $ref: '#/components/responses/RateLimited' },
           '503': { description: 'Browser push, authentication, or storage is unavailable', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
         }
       },
@@ -59,6 +62,7 @@ export const openApiDocument = {
           '204': { description: 'Subscription removed or already absent' },
           '400': { description: 'Invalid endpoint', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
           '401': { description: 'Authentication is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+          '429': { $ref: '#/components/responses/RateLimited' },
           '503': { description: 'Authentication or storage is unavailable', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
         }
       }
@@ -285,6 +289,7 @@ export const openApiDocument = {
       '400': { description: 'Invalid query', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
       '401': { description: 'Authentication is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
       '403': { description: 'Administrator access is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+      '429': { $ref: '#/components/responses/RateLimited' },
       '503': { description: 'Authentication is not configured', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
     } } },
     '/reports/dashboard': { get: { summary: 'Get seven days of scheduled events, twelve weeks of cash activity, and operational alerts (admin only)', security: [{ bearerAuth: [] }], responses: {
@@ -292,6 +297,7 @@ export const openApiDocument = {
       '400': { description: 'Invalid query', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
       '401': { description: 'Authentication is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
       '403': { description: 'Administrator access is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+      '429': { $ref: '#/components/responses/RateLimited' },
       '503': { description: 'Authentication is not configured', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
     } } },
     '/reports/events/{eventId}/audit': { get: { summary: 'Get paginated audit records for one event (admin only)', security: [{ bearerAuth: [] }], parameters: [
@@ -308,6 +314,7 @@ export const openApiDocument = {
       '401': { description: 'Authentication is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
       '403': { description: 'Administrator access is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
       '404': { description: 'Event not found', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+      '429': { $ref: '#/components/responses/RateLimited' },
       '503': { description: 'Authentication is not configured', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
     } } },
     '/reports/events/{eventId}/missing-stock': { get: { summary: 'Get missing-item history and linked invoice payment status for one event (admin only)', security: [{ bearerAuth: [] }], parameters: [
@@ -320,6 +327,7 @@ export const openApiDocument = {
       '401': { description: 'Authentication is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
       '403': { description: 'Administrator access is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
       '404': { description: 'Event not found', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+      '429': { $ref: '#/components/responses/RateLimited' },
       '503': { description: 'Authentication is not configured', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
     } } },
     '/events/{eventId}': { get: { summary: 'Get an event if accessible to the authenticated user', security: [{ bearerAuth: [] }], parameters: [{ name: 'eventId', in: 'path', required: true, schema: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' } }], responses: {
@@ -581,6 +589,13 @@ export const openApiDocument = {
   },
   components: {
     securitySchemes: { bearerAuth: { type: 'http', scheme: 'bearer', bearerFormat: 'JWT' } },
+    responses: {
+      RateLimited: {
+        description: 'Request limit reached for this group of operations (RATE_LIMITED).',
+        headers: { 'Retry-After': { description: 'Seconds until the request limit resets.', schema: { type: 'integer', minimum: 1 } } },
+        content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } }
+      }
+    },
     schemas: {
       BrowserPushSubscription: { type: 'object', additionalProperties: false, required: ['endpoint', 'keys'], properties: {
         endpoint: { type: 'string', format: 'uri', maxLength: 2048, description: 'HTTPS endpoint from a supported browser push service' },

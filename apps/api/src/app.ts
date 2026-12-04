@@ -27,7 +27,7 @@ export const app = express();
 app.disable('x-powered-by');
 if (env.clerkConfigured) app.use(clerkMiddleware({ authorizedParties: env.corsOrigins }));
 app.use(helmet(env.NODE_ENV === 'production' ? {} : { contentSecurityPolicy: false }));
-app.use(cors({ origin: env.corsOrigins, credentials: false }));
+app.use(cors({ origin: env.corsOrigins, credentials: false, exposedHeaders: ['Retry-After'] }));
 app.use(pinoHttp({ logger, serializers: {
   req(request: StdSerializedResults['req']) {
     return { ...request, url: request.url?.split('?', 1)[0], query: undefined };

@@ -179,6 +179,23 @@ describe('workspace email invitations', () => {
     expect(await response.json()).toMatchObject({ data: [{ id: workspace.id }] });
   });
 
+  it('shares the invitation write limit with revocation through the legacy route', async () => {
+    const busyAdmin = { ...admin, clerkUserId: 'user_busyadmin' };
+    mocks.getAuth.mockReturnValue({ userId: busyAdmin.clerkUserId });
+    mocks.findById.mockResolvedValue(busyAdmin);
+    mocks.getUserList.mockResolvedValue({ data: [] });
+    mocks.getInvitationList.mockResolvedValue({ data: [] });
+    mocks.createInvitation.mockResolvedValue(workspace);
+    for (let attempt = 0; attempt < 10; attempt += 1) {
+      expect((await send(profile)).status).toBe(201);
+    }
+
+    const response = await fetch(baseUrl + '/drivers/invitations/inv_legacy/revoke', { method: 'POST' });
+    expect(response.status).toBe(429);
+    expect(mocks.revokeInvitation).not.toHaveBeenCalled();
+    expect((await fetch(baseUrl + '/users/invitations')).status).toBe(200);
+  });
+
   it('rejects a client-specified role and denies invitation actions to drivers', async () => {
     expect((await send({ ...profile, role: 'DRIVER' })).status).toBe(400);
     mocks.getAuth.mockReturnValue({ userId: pending.clerkUserId });

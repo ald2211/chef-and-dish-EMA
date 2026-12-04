@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { container } from '../../../container/register.js';
 import { env } from '../../../shared/config/env.js';
 import { AppError } from '../../../shared/errors/app-error.js';
+import { createUserRateLimit } from '../../../shared/http/user-rate-limit.js';
 import { resolveIdentity } from '../../identity/application/resolve-identity.js';
 import type { AuthorizedIdentityUser } from '../../identity/domain/user.js';
 import type { UserRepository } from '../../identity/application/user-repository.js';
@@ -48,6 +49,8 @@ async function authenticatedAdmin(request: Request): Promise<AuthorizedIdentityU
   if (actor.role !== 'ADMIN') throw new AppError(403, 'ADMIN_REQUIRED', 'Administrator access is required.');
   return actor;
 }
+
+reportingRouter.use(createUserRateLimit(60));
 
 reportingRouter.get('/overview', async (request, response) => {
   await authenticatedAdmin(request);

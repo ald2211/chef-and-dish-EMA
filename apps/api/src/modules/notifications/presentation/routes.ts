@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { container } from '../../../container/register.js';
 import { env } from '../../../shared/config/env.js';
 import { AppError } from '../../../shared/errors/app-error.js';
+import { createUserRateLimit } from '../../../shared/http/user-rate-limit.js';
 import { resolveIdentity } from '../../identity/application/resolve-identity.js';
 import type { UserRepository } from '../../identity/application/user-repository.js';
 import type { PushSubscriptionRepository } from '../application/workspace-push.js';
@@ -20,6 +21,7 @@ const subscriptionSchema = z.object({
 const removalSchema = z.object({ endpoint }).strict();
 
 export const notificationsRouter = Router();
+const subscriptionWriteLimit = createUserRateLimit(20);
 const users = container.resolve<UserRepository>('userRepository');
 const subscriptions = container.resolve<PushSubscriptionRepository>('pushSubscriptions');
 
@@ -35,7 +37,7 @@ notificationsRouter.get('/push-config', async (request, response) => {
   response.set('Cache-Control', 'private, no-store').json({ data: { publicKey: env.WEB_PUSH_PUBLIC_KEY || null } });
 });
 
-notificationsRouter.put('/push-subscription', async (request, response) => {
+notificationsRouter.put('/push-subscription', subscriptionWriteLimit, async (request, response) => {
   const user = await resolveIdentity(authenticatedUserId(request), env.initialAdminClerkUserIds, users);
   if (!env.webPushConfigured) throw new AppError(503, 'PUSH_NOT_CONFIGURED', 'Workspace push notifications are unavailable.');
   const subscription = subscriptionSchema.parse(request.body);
@@ -43,7 +45,7 @@ notificationsRouter.put('/push-subscription', async (request, response) => {
   response.status(204).end();
 });
 
-notificationsRouter.delete('/push-subscription', async (request, response) => {
+notificationsRouter.delete('/push-subscription', subscriptionWriteLimit, async (request, response) => {
   const userId = authenticatedUserId(request);
   const input = removalSchema.parse(request.body);
   await subscriptions.remove(userId, input.endpoint);

@@ -60,4 +60,21 @@ describe('browser push subscription routes', () => {
     expect(mocks.save).not.toHaveBeenCalled();
     expect(mocks.remove).not.toHaveBeenCalled();
   });
+
+  it('shares a quota between registration and removal for one account', async () => {
+    mocks.auth.mockReturnValue({ userId: 'user_busy' });
+    mocks.resolveIdentity.mockResolvedValue({ clerkUserId: 'user_busy', role: 'DRIVER' });
+    for (let attempt = 0; attempt < 20; attempt += 1) {
+      expect((await write('PUT', subscription)).status).toBe(204);
+    }
+
+    const response = await write('DELETE', { endpoint: subscription.endpoint });
+    expect(response.status).toBe(429);
+    expect(Number(response.headers.get('Retry-After'))).toBeGreaterThan(0);
+    expect(mocks.remove).not.toHaveBeenCalled();
+
+    mocks.auth.mockReturnValue({ userId: 'user_other' });
+    expect((await write('DELETE', { endpoint: subscription.endpoint })).status).toBe(204);
+    expect(mocks.remove).toHaveBeenCalledExactlyOnceWith('user_other', subscription.endpoint);
+  });
 });

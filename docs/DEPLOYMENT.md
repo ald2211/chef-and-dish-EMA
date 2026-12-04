@@ -43,6 +43,7 @@ The API has no provider-specific deployment adapter or container configuration. 
 - Set `API_CORS_ORIGINS` to the exact production web origin, for example `https://workspace.example.com`. Separate multiple origins with commas. Each value must be an HTTPS origin without a trailing slash, path, query, or fragment. The API validates this list at production startup and uses it for CORS and Clerk's authorized parties.
 - Confirm `/api/v1/health/live` and `/api/v1/health/ready` are reachable through the host's health-check configuration. Readiness must remain unhealthy until MongoDB connects.
 - Production disables Swagger UI and `/api/openapi.json`.
+- Per signed-in account and one-minute window, the API allows 60 report requests, 10 invitation sends or revocations, and 20 push subscription changes. Each group shares its limit across its routes. A limit returns `429 RATE_LIMITED` with `Retry-After` in seconds. Counters are held in memory per API process, so use a shared limiter or gateway policy if running multiple instances. Apply public traffic limits at the host or gateway and verify its proxy behavior before relying on client IPs.
 
 The application depends on MongoDB transactions for stock, invoice issuance, and payments. Confirm the production Atlas connection is a replica set and verify transaction behavior before launch. Backups and a restore exercise are also still required.
 
@@ -53,7 +54,7 @@ The application depends on MongoDB transactions for stock, invoice issuance, and
 - Confirm Atlas transaction support, least-privilege credentials, backups, and restore procedures.
 - Confirm the selected API host's Node 24 support, port handling, health-check behavior, logs, TLS egress, and graceful shutdown expectations.
 - Configure Sentry DSNs and alerts for sustained API 5xx errors, uncaught exceptions, and failed critical stock/financial operations.
-- Run the full CI checks and critical browser journeys against a production-like environment before deployment.
+- Run the full CI checks and critical browser journeys locally before deployment. On the hosted Cloudflare Pages frontend and Hostinger API, verify HTTPS, sign-in, and role access before opening the workspace to users.
 ## Browser push
 
 Generate a VAPID key pair with `pnpm --filter @chef-and-dish/api exec web-push generate-vapid-keys`. Set the API variables `WEB_PUSH_PUBLIC_KEY`, `WEB_PUSH_PRIVATE_KEY`, and `WEB_PUSH_SUBJECT` using a monitored `mailto:` address. Keep the private key in the hosting provider’s secret configuration. The app serves `/push-worker.js` from the HTTPS web origin.
