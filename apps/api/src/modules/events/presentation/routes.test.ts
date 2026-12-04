@@ -1,6 +1,7 @@
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import express from 'express';
+import { Types } from 'mongoose';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { errorHandler } from '../../../shared/http/error-handler.js';
 import { eventsRouter } from './routes.js';
@@ -10,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   getAuth: vi.fn(),
   resolveIdentity: vi.fn(),
   find: vi.fn(),
+  findOne: vi.fn(),
   countDocuments: vi.fn(),
   findById: vi.fn(),
   findOneAndUpdate: vi.fn(),
@@ -28,7 +30,7 @@ vi.mock('../../../container/register.js', () => ({
   container: { resolve: () => ({ afterSave: mocks.afterSave, notifyDrivers: mocks.notifyDrivers }) }
 }));
 vi.mock('../infrastructure/event-model.js', () => ({
-  EventModel: { create: mocks.create, find: mocks.find, countDocuments: mocks.countDocuments, findById: mocks.findById, findOneAndUpdate: mocks.findOneAndUpdate }
+  EventModel: { create: mocks.create, find: mocks.find, findOne: mocks.findOne, countDocuments: mocks.countDocuments, findById: mocks.findById, findOneAndUpdate: mocks.findOneAndUpdate }
 }));
 
 const app = express();
@@ -73,6 +75,63 @@ beforeEach(() => {
   mocks.findUser.mockResolvedValue({ clerkUserId: driverId, role: 'DRIVER', active: true, verified: true, blocked: false });
   mocks.afterSave.mockImplementation((_requestId, publish: () => Promise<void>) => { void publish(); });
   mocks.notifyDrivers.mockResolvedValue(undefined);
+});
+
+describe('GET /', () => {
+  it('defaults to 50 events and returns a cursor for the next page', async () => {
+    const rows = Array.from({ length: 51 }, (_, index) => ({
+      ...eventRow('ACTIVE'),
+      _id: { toHexString: () => (51 - index).toString(16).padStart(24, '0') }
+    }));
+    const query = {
+      sort: vi.fn().mockReturnThis(), limit: vi.fn().mockReturnThis(),
+      lean: vi.fn().mockReturnThis(), exec: vi.fn(async () => rows)
+    };
+    mocks.find.mockReturnValue(query);
+    const response = await fetch(baseUrl);
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body.data).toHaveLength(50);
+    expect(body.data[0].id).toBe(rows[0]?._id.toHexString());
+    expect(body.pagination.nextCursor).toBe(rows[49]?._id.toHexString());
+    expect(query.sort).toHaveBeenCalledWith({ _id: -1 });
+    expect(query.limit).toHaveBeenCalledWith(51);
+  });
+
+  it('keeps the driver assignment filter when resuming from a cursor', async () => {
+    mocks.getAuth.mockReturnValue({ userId: driverId });
+    mocks.resolveIdentity.mockResolvedValue({ clerkUserId: driverId, role: 'DRIVER' });
+    const query = {
+      sort: vi.fn().mockReturnThis(), limit: vi.fn().mockReturnThis(),
+      lean: vi.fn().mockReturnThis(), exec: vi.fn(async () => [eventRow('ACTIVE', [driverId])])
+    };
+    mocks.find.mockReturnValue(query);
+    const cursor = '64b000000000000000000002';
+    const response = await fetch(`${baseUrl}?limit=1&after=${cursor}`);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ data: [{ id: eventId }], pagination: { nextCursor: null } });
+    expect(mocks.find).toHaveBeenCalledExactlyOnceWith({
+      assignedDriverClerkUserIds: driverId, _id: { $lt: new Types.ObjectId(cursor) }
+    });
+    expect(query.sort).toHaveBeenCalledWith({ _id: -1 });
+    expect(query.limit).toHaveBeenCalledWith(2);
+  });
+
+  it.each(['limit=51', 'after=invalid'])('rejects invalid pagination before reading events (%s)', async (query) => {
+    expect((await fetch(`${baseUrl}?${query}`)).status).toBe(400);
+    expect(mocks.find).not.toHaveBeenCalled();
+  });
+
+  it('opens an assigned event directly and rejects access after removal', async () => {
+    mocks.getAuth.mockReturnValue({ userId: driverId });
+    mocks.resolveIdentity.mockResolvedValue({ clerkUserId: driverId, role: 'DRIVER' });
+    mocks.findOne.mockReturnValueOnce({ lean: () => ({ exec: async () => eventRow('ACTIVE', [driverId]) }) });
+    mocks.findOne.mockReturnValueOnce({ lean: () => ({ exec: async () => null }) });
+    expect((await fetch(`${baseUrl}/${eventId}`)).status).toBe(200);
+    expect((await fetch(`${baseUrl}/${eventId}`)).status).toBe(404);
+    expect(mocks.findOne).toHaveBeenCalledWith({ _id: expect.anything(), assignedDriverClerkUserIds: driverId });
+    expect(mocks.find).not.toHaveBeenCalled();
+  });
 });
 
 describe('GET /manage', () => {

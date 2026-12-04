@@ -5,7 +5,7 @@ import { toast } from 'sonner';
 import { EmptyState, ErrorState, LoadingState } from '../../shared/components/data-state.js';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
-import { ApiError, apiRequest, apiRequestNoContent, eventAuditResponseSchema, eventSchema, eventStockLinesSchema, itemPageSchema } from '../../shared/api.js';
+import { ApiError, apiRequest, apiRequestNoContent, eventAuditResponseSchema, eventResponseSchema, eventSchema, eventStockLinesSchema, itemPageSchema } from '../../shared/api.js';
 import { WorkspaceBreadcrumb } from '../../shared/components/workspace-breadcrumb.js';
 import { SearchablePicker } from '../../shared/components/searchable-picker.js';
 import { EventTripEntry } from '../inventory/event-trip-entry.js';
@@ -41,7 +41,6 @@ const eventFormFields: readonly { name: EventFormField; label: string; type: str
   { name: 'location', label: 'Location', type: 'text', maxLength: 240, placeholder: 'Venue or address' }
 ];
 const pageSchema = z.object({ data: z.array(eventSchema), pagination: z.object({ page: z.number().int().positive(), totalPages: z.number().int().positive() }) });
-const eventResponseSchema = z.object({ data: eventSchema });
 const driversSchema = z.object({ data: z.array(z.object({ clerkUserId: z.string(), displayName: z.string(), emailAddress: z.string().nullable() })) });
 const labels = { UPCOMING: 'Upcoming', ACTIVE: 'Active', CLOSED: 'Closed' };
 const eventStatusFilters = ['ALL', ...statusSchema.options] as const;

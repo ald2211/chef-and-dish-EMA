@@ -110,7 +110,13 @@ billingRouter.get('/', async (request, response) => {
     ...(query.eventId ? { eventId: query.eventId } : {}),
     ...(query.balance ? { balance: query.balance } : {})
   });
-  response.status(200).json({ data: page.invoices, pagination: { nextCursor: page.nextCursor } });
+  const eventIds = [...new Set(page.invoices.flatMap((invoice) => invoice.eventId ? [invoice.eventId] : []))];
+  const eventNames = new Map((await events.listByIds(eventIds)).map(({ id, name }) => [id, name]));
+  const data = page.invoices.map((invoice) => {
+    const eventName = invoice.eventId ? eventNames.get(invoice.eventId) : undefined;
+    return eventName ? { ...invoice, eventName } : invoice;
+  });
+  response.status(200).json({ data, pagination: { nextCursor: page.nextCursor } });
 });
 
 billingRouter.post('/', async (request, response) => {
@@ -135,7 +141,8 @@ billingRouter.get('/:invoiceId', async (request, response) => {
   const invoiceId = objectIdSchema.parse(request.params.invoiceId);
   const invoice = await invoices.findById(invoiceId);
   if (!invoice) throw new AppError(404, 'INVOICE_NOT_FOUND', 'Invoice not found.');
-  response.status(200).json({ data: invoice });
+  const event = invoice.eventId ? await events.findById(invoice.eventId) : null;
+  response.status(200).json({ data: event ? { ...invoice, eventName: event.name } : invoice });
 });
 
 billingRouter.patch('/:invoiceId', async (request, response) => {

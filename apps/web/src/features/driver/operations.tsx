@@ -1,13 +1,13 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useAuth } from '@clerk/react';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowDownToLine, ArrowRight, ArrowUpFromLine, CalendarDays, Check, History, MapPin, Pencil, Plus, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { ErrorState, LoadingState } from '../../shared/components/data-state.js';
 import { WorkspaceBreadcrumb } from '../../shared/components/workspace-breadcrumb.js';
-import { NativeSelect } from '../../shared/components/ui.js';
+import { Button, NativeSelect, Spinner } from '../../shared/components/ui.js';
 import { z } from 'zod';
-import { ApiError, apiRequest, eventStockLinesSchema, eventsResponseSchema, itemPageSchema, tripListSchema, tripResponseSchema, type EventAllocation } from '../../shared/api.js';
+import { ApiError, apiRequest, eventCursorPageSchema, eventResponseSchema, eventStockLinesSchema, itemPageSchema, tripListSchema, tripResponseSchema, type EventAllocation } from '../../shared/api.js';
 import { useEventAllocations } from '../inventory/event-allocations.js';
 import { EventTripEntry } from '../inventory/event-trip-entry.js';
 import { DriverDisclosure, DriverLoadChecklist } from './load-checklist.js';
@@ -20,6 +20,7 @@ function requireToken(token: string | null): string {
 function newIdempotencyKey(): string { return crypto.randomUUID(); }
 
 const eventStockRefreshMs = 15_000;
+const driverEventPageSize = 50;
 const driverDateTime = new Intl.DateTimeFormat('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric', hour: 'numeric', minute: '2-digit' });
 
 const tripRequestSchema = z.object({
@@ -74,17 +75,30 @@ export function DriverOperations({ initialEventId = '', assignmentRemoved = fals
   const [correctionReason, setCorrectionReason] = useState('');
   const [correctionConflict, setCorrectionConflict] = useState(false);
   const eventHeading = useRef<HTMLHeadingElement>(null);
+  const eventQuery = useQuery({
+    queryKey: ['events', 'driver', 'detail', eventId], enabled: Boolean(eventId),
+    queryFn: async ({ signal }) => apiRequest(`/events/${eventId}`, requireToken(await getToken()), eventResponseSchema, { signal }),
+    retry: (failureCount, error) => !(error instanceof ApiError && [401, 403, 404].includes(error.status)) && failureCount < 2
+  });
+  const eventUnavailable = eventQuery.error instanceof ApiError && [403, 404].includes(eventQuery.error.status);
+  const selectedEvent = eventId && !eventUnavailable ? eventQuery.data?.data : undefined;
+  const accessibleEventId = selectedEvent ? selectedEvent.id : '';
   useEffect(() => {
-    if (!eventId) return;
+    if (!accessibleEventId) return;
     eventHeading.current?.focus({ preventScroll: true });
     window.scrollTo(0, 0);
-  }, [eventId]);
+  }, [accessibleEventId]);
 
-  const eventsQuery = useQuery({ queryKey: ['events'], queryFn: async () => apiRequest('/events', requireToken(await getToken()), eventsResponseSchema) });
-  // Use the same descending event ID order as the admin's Events list.
-  const events = useMemo(() => [...(eventsQuery.data?.data ?? [])].sort((left, right) => right.id.localeCompare(left.id)), [eventsQuery.data]);
-  const selectedEvent = events.find((event) => event.id === eventId);
-  const accessibleEventId = selectedEvent?.id ?? '';
+  const eventsQuery = useInfiniteQuery({
+    queryKey: ['events', 'driver', 'list'], enabled: !eventId || eventUnavailable, initialPageParam: '',
+    queryFn: async ({ pageParam, signal }) => {
+      const params = new URLSearchParams({ limit: String(driverEventPageSize) });
+      if (pageParam) params.set('after', pageParam);
+      return apiRequest(`/events?${params}`, requireToken(await getToken()), eventCursorPageSchema, { signal });
+    },
+    getNextPageParam: (page) => page.pagination.nextCursor ?? undefined
+  });
+  const events = eventsQuery.data?.pages.flatMap((page) => page.data) ?? [];
   const stockRefreshInterval = selectedEvent?.status === 'ACTIVE' ? eventStockRefreshMs : false;
   const itemsQuery = useInfiniteQuery({
     queryKey: ['inventory', 'items'], initialPageParam: 'first',
@@ -265,13 +279,24 @@ export function DriverOperations({ initialEventId = '', assignmentRemoved = fals
   if (!selectedEvent) return <div className="driver-layout driver-workspace">
     <section className="section-heading"><div><p className="eyebrow">DRIVER WORKSPACE</p><h1>Your events</h1><p className="muted">Open an event to load or return equipment and review its trip history.</p></div></section>
     {assignmentRemoved && <p className="muted" role="status">An event assignment was removed.</p>}
-    {eventId && eventsQuery.isSuccess && <p className="muted" role="status">This event is no longer available.</p>}
+    {eventUnavailable && <p className="muted" role="status">This event is no longer available.</p>}
+    {eventId && !eventUnavailable ? (eventQuery.isError
+      ? <section className="panel"><ErrorState title="Could not open the event" message={eventQuery.error.message} onRetry={() => void eventQuery.refetch()} retrying={eventQuery.isFetching} />
+        <Button variant="outline" onClick={backToEvents}>Your events</Button></section>
+      : <LoadingState label="Loading event details" layout="cards" className="driver-event-list" />) : <>
     {eventsQuery.isPending && <LoadingState label="Loading your assigned events" layout="cards" className="driver-event-list" />}
-    {eventsQuery.isError && <section className="panel"><ErrorState title="Could not load your assigned events" message={eventsQuery.error.message} onRetry={() => void eventsQuery.refetch()} retrying={eventsQuery.isFetching} /></section>}
-    {!eventsQuery.isPending && !eventsQuery.isError && events.length === 0 && <section className="panel driver-empty"><strong>No events assigned yet</strong><span>Ask your admin to assign you to an event. It will appear here when it is ready.</span></section>}
+    {eventsQuery.isError && !eventsQuery.data && <section className="panel"><ErrorState title="Could not load your assigned events" message={eventsQuery.error.message} onRetry={() => void eventsQuery.refetch()} retrying={eventsQuery.isFetching} /></section>}
+    {eventsQuery.isSuccess && events.length === 0 && <section className="panel driver-empty"><strong>No events assigned yet</strong><span>Ask your admin to assign you to an event. It will appear here when it is ready.</span></section>}
     {events.length > 0 && <section className="driver-event-list">{events.map((event) => <button className="driver-event-card" id={`driver-event-${event.id}`} type="button" key={event.id} onClick={() => { setEventId(event.id); setOperation('LOAD'); setLines([]); setFeedback(null); setIdempotencyKey(newIdempotencyKey()); setCorrectionTripId(null); setCorrectionReason(''); }}>
       <span className={`status-badge ${event.status.toLowerCase()}`}>{event.status === 'UPCOMING' ? 'Upcoming' : event.status === 'ACTIVE' ? 'Active' : 'Closed'}</span><strong>{event.name}</strong><span className="driver-event-meta">{new Date(event.startsAt).toLocaleString()} · {event.location}</span><span className="driver-event-action">Open event <ArrowRight aria-hidden="true" size={17} /></span>
     </button>)}</section>}
+    {eventsQuery.hasNextPage && <div className="list-more-row">
+      <Button variant="outline" className="driver-events-more" aria-busy={eventsQuery.isFetchingNextPage} disabled={eventsQuery.isFetching}
+        onClick={() => void eventsQuery.fetchNextPage({ cancelRefetch: false })}>
+        {eventsQuery.isFetchingNextPage ? <><Spinner />Loading events…</> : eventsQuery.isFetchNextPageError ? 'Retry loading events' : 'Load more events'}
+      </Button>
+    </div>}
+    </>}
   </div>;
 
   const eventName = selectedEvent?.name ?? 'Event stock';

@@ -113,8 +113,12 @@ export const openApiDocument = {
     '/drivers/invitations': { post: { ...invitationOperations.post, deprecated: true }, get: { ...invitationOperations.get, deprecated: true } },
     '/drivers/invitations/{invitationId}/revoke': { post: { ...revokeInvitationOperations.post, deprecated: true } },
     '/events': {
-      get: { summary: 'List events accessible to the authenticated user', security: [{ bearerAuth: [] }], responses: {
-        '200': { description: 'Accessible events', content: { 'application/json': { schema: { type: 'object', required: ['data'], properties: { data: { type: 'array', items: { $ref: '#/components/schemas/Event' } } } } } } },
+      get: { summary: 'List accessible events newest first by cursor', security: [{ bearerAuth: [] }], parameters: [
+        { name: 'limit', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 50, default: 50 } },
+        { name: 'after', in: 'query', description: 'Use the nextCursor from the previous page.', schema: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' } }
+      ], responses: {
+        '200': { description: 'Page of accessible events and a cursor for the next page', content: { 'application/json': { schema: { type: 'object', required: ['data', 'pagination'], properties: { data: { type: 'array', items: { $ref: '#/components/schemas/Event' } }, pagination: { type: 'object', required: ['nextCursor'], properties: { nextCursor: { type: ['string', 'null'] } } } } } } } },
+        '400': { description: 'Invalid page limit or cursor', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
         '401': { description: 'Authentication is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
         '403': { description: 'Account is not provisioned or is inactive', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
         '503': { description: 'Authentication is not configured', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
@@ -736,6 +740,7 @@ export const openApiDocument = {
         required: ['id', 'customerId', 'currency', 'status', 'lines', 'subtotalMinor', 'discountMinor', 'taxRateBps', 'taxMinor', 'totalMinor', 'paidMinor', 'creditedMinor', 'dueMinor', 'paymentStatus', 'createdByClerkUserId', 'createdAt'],
         properties: {
           id: { type: 'string' }, customerId: { type: 'string' }, eventId: { type: 'string' },
+          eventName: { type: 'string', description: 'Current linked event name, when available on invoice reads.' },
           currency: { type: 'string', const: 'INR' }, status: { type: 'string', enum: ['DRAFT', 'ISSUED'] },
           lines: { type: 'array', items: { type: 'object', required: ['description', 'quantity', 'discountRateBps', 'lineSubtotalMinor', 'discountMinor'],
             oneOf: [{ required: ['linePriceMinor'] }, { required: ['unitRateMinor'] }], properties: {

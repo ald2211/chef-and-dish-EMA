@@ -13,6 +13,17 @@ const searchDelayMs = 300;
 export function OverviewEventPicker({ value, onChange }: {
   value: EventSummary | null; onChange: (event: EventSummary | null) => void
 }) {
+  return <AdminEventPicker value={value?.id ?? ''} valueName={value?.name} onChange={onChange}
+    className="overview-event-picker" label="Choose event" listLabel="Events" searchLabel="Search events" clearLabel="All events" showDate />;
+}
+
+export function AdminEventPicker({
+  value, valueName, onChange, label, listLabel, searchLabel, clearLabel, className, disabled = false, showDate = false
+}: {
+  value: string; valueName: string | undefined; onChange: (event: EventSummary | null) => void;
+  label: string; listLabel: string; searchLabel: string; clearLabel: string; className: string;
+  disabled?: boolean; showDate?: boolean
+}) {
   const { getToken } = useAuth();
   const dateInput = useRef<HTMLInputElement>(null);
   const [open, setOpen] = useState(false);
@@ -52,16 +63,16 @@ export function OverviewEventPicker({ value, onChange }: {
     if (canLoadMore) void query.fetchNextPage({ cancelRefetch: false });
   }
 
-  return <SearchablePicker className="overview-event-picker" options={unfiltered ? [{ id: '', name: 'All events' }, ...events] : events}
-    value={value?.id ?? ''} onChange={(id) => {
+  return <SearchablePicker className={className} disabled={disabled} options={unfiltered ? [{ id: '', name: clearLabel }, ...events] : events}
+    value={value} onChange={(id) => {
       if (!id) onChange(null);
       else {
         const event = events.find((option) => option.id === id);
         if (event) onChange(event);
       }
     }}
-    label="Choose event" listLabel="Events" searchLabel="Search events"
-    placeholder={value?.name ?? 'All events'}
+    label={label} listLabel={listLabel} searchLabel={searchLabel}
+    placeholder={valueName ?? (value ? `Event ${value.slice(-6)}` : clearLabel)}
     noMatches={date && !term ? 'No events scheduled for this date.' : 'No events match your search.'}
     remote={{
       resultKey: `${date}:${searchTerm}`,
@@ -87,7 +98,7 @@ export function OverviewEventPicker({ value, onChange }: {
           </Button>
         </div> : undefined
     }}
-    filters={<div className="overview-event-date">
+    filters={showDate && <div className="overview-event-date">
       <Input ref={dateInput} type="date" aria-label="Filter events by date" max="9999-12-31"
         value={date} onChange={(event) => setDate(event.currentTarget.value)} />
       {date && <Tooltip label="Clear date filter"><Button variant="ghost" size="icon" aria-label="Clear date filter" onClick={() => {

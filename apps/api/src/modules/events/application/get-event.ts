@@ -1,11 +1,11 @@
 import { AppError } from '../../../shared/errors/app-error.js';
 import type { EventRepository } from './event-repository.js';
-import type { EventRecord } from '../domain/event.js';
+import type { EventCursorQuery, EventPage, EventRecord } from '../domain/event.js';
 
 type Role = 'ADMIN' | 'DRIVER';
 
-export async function listEvents(role: Role, clerkUserId: string, events: EventRepository): Promise<EventRecord[]> {
-  return events.listForActor(role, clerkUserId);
+export async function listEvents(role: Role, clerkUserId: string, query: EventCursorQuery, events: EventRepository): Promise<EventPage> {
+  return events.listForActor(role, clerkUserId, query);
 }
 
 export async function getEvent(id: string, role: Role, clerkUserId: string, events: EventRepository): Promise<EventRecord> {

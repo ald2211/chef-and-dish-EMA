@@ -780,4 +780,10 @@ Immediate next slice: continue Phase 20 with isolated API persistence and browse
 - Warehouse-wide stock balances now require admin access. Drivers retain their assigned-event allocations and trip actions. The access change needs no database migration.
 - Backend lint, type checking, OpenAPI validation, and all 170 API tests passed, including warehouse access for both roles and assigned-driver loading.
 - Added process-local rate limits keyed by verified Clerk user ID for reports, invitation writes, and push subscription writes. The API returns `429 RATE_LIMITED` and `Retry-After` when a quota is exhausted. No data migration is required.
-- The API suite and additional route checks passed locally. Coverage includes account isolation, reset timing, invitation aliases, shared report quotas, and push registration and removal. Legacy event pagination is the next backend item.
+- The API suite and additional route checks passed locally. Coverage includes account isolation, reset timing, invitation aliases, shared report quotas, and push registration and removal.
+
+## Accessible event pagination
+
+- `GET /events` returns up to 50 events per cursor page, newest first. Driver queries retain the assignment filter and use a compound assignment and event ID index. Existing event data requires no backfill.
+- Driver event links open through the individual event endpoint, so older assigned events open without loading the list. Billing uses the existing server-side event search and cursor picker. Invoice reads include the linked event name, independently of picker pages.
+- Lint, type checking, OpenAPI validation, 191 unit and API tests, and 17 targeted Chromium checks passed. Browser coverage includes an event beyond the first page, removed-assignment links, and billing search for older events.

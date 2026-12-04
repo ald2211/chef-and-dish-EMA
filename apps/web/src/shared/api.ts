@@ -56,8 +56,9 @@ export const eventSchema = z.object({
   assignedDriverClerkUserIds: z.array(z.string())
 });
 
-export const eventsResponseSchema = z.object({ data: z.array(eventSchema) });
-export const eventCursorPageSchema = eventsResponseSchema.extend({
+export const eventResponseSchema = z.object({ data: eventSchema });
+export const eventCursorPageSchema = z.object({
+  data: z.array(eventSchema),
   pagination: z.object({ nextCursor: z.string().nullable() })
 });
 

@@ -664,6 +664,7 @@ input::placeholder { color: var(--border-strong); }
   .event-allocation-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 .driver-event-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 13px; }
+.driver-events-more { min-height: 44px; }
 .driver-event-card { display: grid; justify-items: start; gap: 10px; min-width: 0; padding: 18px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); color: inherit; text-align: left; box-shadow: 0 3px 12px rgba(28, 48, 34, .025); transition: border-color .15s, transform .15s, box-shadow .15s; }
 .driver-event-card:hover { transform: translateY(-2px); border-color: var(--border-strong); box-shadow: 0 9px 22px rgba(28, 48, 34, .08); }
 .driver-event-card:focus-visible { outline: 2px solid var(--ink-muted); outline-offset: 2px; }

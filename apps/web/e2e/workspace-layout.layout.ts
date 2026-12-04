@@ -46,6 +46,9 @@ const locationId = '64b000000000000000000003';
 const secondItemId = '64b000000000000000000004';
 const event = { id: eventId, name: 'Riverside reception', startsAt: '2026-11-26T12:00:00Z', location: 'Riverside Banquet Hall, Bengaluru', status: 'ACTIVE', assignedDriverClerkUserIds: ['layout-user'] };
 const upcomingEvent = { ...event, id: '64b000000000000000000006', name: 'Garden dinner', status: 'UPCOMING', startsAt: '2026-11-28T12:00:00Z' };
+const newerEvents = Array.from({ length: 50 }, (_, index) => ({
+  ...upcomingEvent, id: (BigInt(`0x${upcomingEvent.id}`) + BigInt(index + 1)).toString(16), name: `Newer event ${index + 1}`
+}));
 const item = { id: itemId, name: 'White dinner plate', sku: 'PLATE-001', unit: 'piece' };
 const secondItem = { id: secondItemId, name: 'Glass water jug', sku: 'JUG-001', unit: 'piece' };
 const pagination = { nextCursor: null };
@@ -95,14 +98,16 @@ async function mockWorkspace(page: Page, role: 'ADMIN' | 'DRIVER', options: { em
     if (path === '/api/v1/me') return route.fulfill({ json: { data: { clerkUserId: 'layout-user', role } } });
     if (path === '/api/v1/reports/overview') return route.fulfill({ json: { data: overview } });
     if (path === '/api/v1/reports/dashboard') return route.fulfill({ json: { data: dashboardInsights } });
-    if (path === '/api/v1/events') return route.fulfill({ json: { data: options.empty ? [] : role === 'ADMIN' ? [upcomingEvent, event] : [event] } });
+    if (path === '/api/v1/events') return route.fulfill({ json: { data: options.empty ? [] : role === 'ADMIN' ? [upcomingEvent, event] : [event], pagination } });
     if (path === '/api/v1/events/manage') {
       const params = new URL(route.request().url()).searchParams;
       return route.fulfill({ json: params.has('page') ? { data: [event], pagination: eventPagination }
         : eventPickerPage(options.empty ? [] : [event, upcomingEvent], params) });
     }
     if (path === `/api/v1/events/${eventId}`) return route.fulfill({ json: { data: event } });
-    if (path === `/api/v1/events/${upcomingEvent.id}`) return route.fulfill({ json: { data: upcomingEvent } });
+    if (path === `/api/v1/events/${upcomingEvent.id}`) return role === 'DRIVER'
+      ? route.fulfill({ status: 404, json: { error: { code: 'EVENT_NOT_FOUND', message: 'Event not found.', requestId: 'test' } } })
+      : route.fulfill({ json: { data: upcomingEvent } });
     if (path === '/api/v1/drivers') return route.fulfill({ json: { data: [] } });
     if (path === '/api/v1/inventory/items') return route.fulfill({ json: { data: [item, secondItem], pagination } });
     if (path === '/api/v1/inventory/items/stock-summary') return route.fulfill({ json: {
@@ -360,6 +365,41 @@ test('driver push links fall back to assigned Events when access has changed', a
   await expect(page.getByRole('heading', { name: 'Your events', exact: true })).toBeVisible();
   await expect(page.getByText('This event is no longer available.')).toBeVisible();
 });
+
+for (const width of [390, 1440]) {
+  test(`driver events load by cursor and older notifications open directly at ${width}px`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width, height: 844 });
+    await mockWorkspace(page, 'DRIVER');
+    const cursors: Array<string | null> = [];
+    await page.route('**/api/v1/events?*', (route) => {
+      const params = new URL(route.request().url()).searchParams;
+      expect(params.get('limit')).toBe('50');
+      cursors.push(params.get('after'));
+      return route.fulfill({ json: eventPickerPage([event, ...newerEvents], params) });
+    });
+
+    await page.goto(`/notifications?notificationEvent=${eventId}`);
+    await expect(page.getByRole('heading', { name: event.name, exact: true })).toBeVisible();
+    expect(cursors).toEqual([]);
+
+    await page.getByRole('button', { name: 'All events' }).click();
+    const cards = page.locator('.driver-event-card');
+    await expect(cards).toHaveCount(50);
+    await expect(cards.first()).toContainText('Newer event 50');
+    await expect(page.getByRole('button', { name: /Riverside reception/ })).toHaveCount(0);
+    const loadMore = page.getByRole('button', { name: 'Load more events' });
+    await loadMore.scrollIntoViewIfNeeded();
+    await assertNoPageOverflow(page);
+    expect((await loadMore.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+    await loadMore.screenshot({ path: testInfo.outputPath('driver-event-pagination.png') });
+    await loadMore.click();
+    await expect(cards).toHaveCount(51);
+    await expect(loadMore).toHaveCount(0);
+    expect(cursors).toEqual([null, newerEvents[0]?.id]);
+    await page.getByRole('button', { name: /Riverside reception/ }).click();
+    await expect(page.getByRole('heading', { name: event.name, exact: true })).toBeVisible();
+  });
+}
 
 test('operations dashboard charts fit on phones and open relevant event details', async ({ page }, testInfo) => {
   await mockWorkspace(page, 'ADMIN');
@@ -1111,6 +1151,9 @@ test('admin restores missing stock and sees the event name in item history', asy
 test('admin loads event items into an invoice draft and enters one total discount', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await mockWorkspace(page, 'ADMIN');
+  await page.route('**/api/v1/events/manage?*', (route) => route.fulfill({
+    json: eventPickerPage([event, ...newerEvents], new URL(route.request().url()).searchParams)
+  }));
   const customerId = '64b000000000000000000009';
   const invoice = {
     id: '64b000000000000000000008', customerId, eventId, currency: 'INR', status: 'DRAFT',
@@ -1141,6 +1184,8 @@ test('admin loads event items into an invoice draft and enters one total discoun
   await form.getByRole('combobox', { name: 'Search customers by name or email' }).fill('river');
   await form.getByRole('option', { name: 'Riverside', exact: true }).click();
   await form.getByRole('button', { name: 'Event (optional) No event' }).click();
+  await expect(form.getByRole('option', { name: 'Newer event 50', exact: true })).toBeVisible();
+  await expect(form.getByRole('option', { name: event.name, exact: true })).toHaveCount(0);
   await form.getByRole('combobox', { name: 'Search events', exact: true }).fill(event.name);
   await form.getByRole('option', { name: event.name, exact: true }).click();
   const load = form.getByRole('button', { name: 'Load event items' });
@@ -2922,7 +2967,7 @@ for (const width of widths) {
       page.on('pageerror', (error) => errors.push(error.message));
       page.on('console', (message) => { if (message.type() === 'error') errors.push(message.text()); });
       await mockWorkspace(page, 'DRIVER');
-      await page.route('**/api/v1/events', (route) => route.fulfill({ json: { data: [event, { ...upcomingEvent, startsAt: '2026-11-25T12:00:00Z' }] } }));
+      await page.route('**/api/v1/events?*', (route) => route.fulfill({ json: { data: [{ ...upcomingEvent, startsAt: '2026-11-25T12:00:00Z' }, event], pagination } }));
       await page.goto('/');
       await expect(page.getByRole('heading', { name: 'Your events' })).toBeVisible();
       await expect(page.getByRole('complementary', { name: 'Admin sidebar' })).toHaveCount(0);
@@ -3017,7 +3062,7 @@ test('admin loading and retry states and driver empty state', async ({ page }, t
   try {
     const loader = page.getByRole('status').filter({ hasText: 'Loading operations totals' });
     await expect(loader).toBeVisible();
-    await expect(loader.locator('.skeleton-metric')).toHaveCount(3);
+    await expect(loader.locator('.skeleton-metric')).toHaveCount(4);
     await expect(loader.getByRole('button')).toHaveCount(0);
     for (const width of [390, 1440]) {
       await page.setViewportSize({ width, height: 844 });

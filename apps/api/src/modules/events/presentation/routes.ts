@@ -31,6 +31,10 @@ const stock = new MongooseStockUnitOfWork();
 const invoices = new MongooseInvoiceRepository();
 const push = container.resolve<WorkspacePush>('workspacePush');
 const eventIdSchema = z.string().regex(/^[0-9a-fA-F]{24}$/);
+const accessibleEventsQuery = z.object({
+  limit: z.coerce.number().int().min(1).max(50).default(50),
+  after: eventIdSchema.optional()
+}).strict();
 const eventFieldsSchema = z.object({
   name: z.string().trim().min(1).max(160),
   startsAt: z.string().trim().datetime({ offset: true }).transform((value) => new Date(value)),
@@ -75,8 +79,9 @@ eventsRouter.post('/', async (request, response) => {
 
 eventsRouter.get('/', async (request, response) => {
   const actor = await authenticatedUser(request);
-  const result = await listEvents(actor.role, actor.clerkUserId, events);
-  response.status(200).json({ data: result });
+  const { limit, after } = accessibleEventsQuery.parse(request.query);
+  const page = await listEvents(actor.role, actor.clerkUserId, { limit, ...(after ? { after } : {}) }, events);
+  response.status(200).json({ data: page.events, pagination: { nextCursor: page.nextCursor } });
 });
 
 eventsRouter.get('/manage', async (request, response) => {

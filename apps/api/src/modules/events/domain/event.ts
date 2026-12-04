@@ -17,14 +17,17 @@ export interface NewEvent {
   status: EventStatus;
 }
 
-export interface EventListQuery {
+export interface EventCursorQuery {
+  limit: number;
+  after?: string;
+}
+
+export interface EventListQuery extends EventCursorQuery {
   search?: string;
   searchNameOnly?: boolean;
   status?: EventStatus;
   startsOnOrAfter?: Date;
   startsBefore?: Date;
-  limit: number;
-  after?: string;
   page?: number;
 }
 

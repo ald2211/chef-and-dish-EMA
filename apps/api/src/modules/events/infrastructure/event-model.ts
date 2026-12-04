@@ -13,6 +13,7 @@ const eventSchema = new Schema<EventDocument>({
 }, { timestamps: true, versionKey: false });
 
 eventSchema.index({ assignedDriverClerkUserIds: 1, startsAt: 1 });
+eventSchema.index({ assignedDriverClerkUserIds: 1, _id: -1 });
 eventSchema.index({ status: 1, startsAt: 1, _id: 1 });
 eventSchema.index({ startsAt: 1, _id: 1 });
 

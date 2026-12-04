@@ -2,7 +2,7 @@ import { useId, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import { useAuth } from '@clerk/react';
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowUpRight, ChevronRight, PackageCheck, PackageMinus, PackageSearch } from 'lucide-react';
-import { apiRequest, dashboardInsightsResponseSchema, eventAuditResponseSchema, eventMissingStockResponseSchema, eventsResponseSchema, overviewResponseSchema, type EventAudit, type EventMissingStock, type EventSummary } from '../../shared/api.js';
+import { apiRequest, dashboardInsightsResponseSchema, eventAuditResponseSchema, eventMissingStockResponseSchema, overviewResponseSchema, type EventAudit, type EventMissingStock, type EventSummary } from '../../shared/api.js';
 import { ErrorState, LoadingState } from '../../shared/components/data-state.js';
 import { ModalCloseButton } from '../../shared/components/modal.js';
 import { RefreshButton } from '../../shared/components/tooltip.js';
@@ -51,11 +51,6 @@ export function AdminDashboard({ section, invoiceEventId, onSelect, onOpenEvent 
     enabled: section === 'overview',
     queryFn: async ({ signal }) => apiRequest('/reports/dashboard', requireToken(await getToken()), dashboardInsightsResponseSchema, { signal })
   });
-  const eventsQuery = useQuery({
-    queryKey: ['events', 'billing'],
-    enabled: section === 'billing',
-    queryFn: async ({ signal }) => apiRequest('/events', requireToken(await getToken()), eventsResponseSchema, { signal })
-  });
   const auditQuery = useQuery({
     queryKey: ['reports', 'event-audit', selectedEventId, cursors],
     enabled: section === 'overview' && Boolean(selectedEventId),
@@ -67,7 +62,6 @@ export function AdminDashboard({ section, invoiceEventId, onSelect, onOpenEvent 
     }
   });
   const overview = overviewQuery.data?.data;
-  const events = eventsQuery.data?.data ?? (selectedEvent ? [selectedEvent] : []);
   const audit = auditQuery.data?.data;
   const invoiceSummary = selectedEventId ? audit?.invoiceSummary : overview?.invoices;
   const invoiceQuery = selectedEventId ? auditQuery : overviewQuery;
@@ -115,7 +109,7 @@ export function AdminDashboard({ section, invoiceEventId, onSelect, onOpenEvent 
       onViewEvents={() => onSelect('events')} onViewUsers={() => onSelect('user-access')} />}
     </>}
     {section === 'user-access' && <AdminUserAccess />}
-    {section === 'billing' && <AdminBilling events={events} invoiceEventId={invoiceEventId} />}
+    {section === 'billing' && <AdminBilling invoiceEventId={invoiceEventId} invoiceEventName={selectedEvent?.id === invoiceEventId ? selectedEvent?.name : undefined} />}
   </div>;
 }
 

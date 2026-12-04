@@ -16,6 +16,7 @@ import { InvoiceDocumentActions } from './invoice-document-actions.js';
 import { CustomerManagement, customerResponseSchema, type Customer } from './customer-management.js';
 import { PageNavigation } from '../../shared/components/page-navigation.js';
 import { useBillingPagination } from './billing-pagination.js';
+import { AdminEventPicker } from './overview-event-picker.js';
 
 function requireToken(token: string | null): string {
   if (!token) throw new Error('Your session expired. Please sign in again.');
@@ -45,7 +46,7 @@ function percentOf(amount: bigint, rateBps: number): bigint {
 }
 
 const invoiceSchema = z.object({
-  id: z.string(), customerId: z.string(), eventId: z.string().optional(), currency: z.literal('INR'),
+  id: z.string(), customerId: z.string(), eventId: z.string().optional(), eventName: z.string().optional(), currency: z.literal('INR'),
   status: z.enum(['DRAFT', 'ISSUED']),
   lines: z.array(z.object({
     description: z.string(), quantity: z.number(),
@@ -120,7 +121,7 @@ function hasLineContent(line: InvoiceLineDraft): boolean {
   return Boolean(line.description.trim() || line.price.trim() || line.quantity !== '1' || line.shortageSource || line.eventItemId);
 }
 
-export function AdminBilling({ events, invoiceEventId }: { events: EventSummary[]; invoiceEventId: string | undefined }) {
+export function AdminBilling({ invoiceEventId, invoiceEventName }: { invoiceEventId: string | undefined; invoiceEventName: string | undefined }) {
   const { getToken } = useAuth();
   const queryClient = useQueryClient();
   const [view, setView] = useState<'invoices' | 'customers'>('invoices');
@@ -143,6 +144,7 @@ export function AdminBilling({ events, invoiceEventId }: { events: EventSummary[
   const [editingInvoiceId, setEditingInvoiceId] = useState<string | null>(null);
   const [invoiceCustomerFilter, setInvoiceCustomerFilter] = useState('');
   const [invoiceEventFilter, setInvoiceEventFilter] = useState(invoiceEventId ?? '');
+  const [pickedEventNames, setPickedEventNames] = useState<Record<string, string>>({});
   const [invoiceBalanceFilter, setInvoiceBalanceFilter] = useState(invoiceEventId === undefined ? '' : 'PENDING');
   const [invoiceSelection, setInvoiceSelection] = useState<'auto' | 'list' | { id: string }>(invoiceEventId === undefined ? 'list' : 'auto');
   const openInvoiceId = typeof invoiceSelection === 'object' ? invoiceSelection.id : undefined;
@@ -255,10 +257,22 @@ export function AdminBilling({ events, invoiceEventId }: { events: EventSummary[
     : invoiceCustomerFilter && !invoiceEventFilter && !invoiceBalanceFilter ? 'This customer has no invoices yet.'
     : invoiceEventFilter || invoiceBalanceFilter ? 'No invoices match these filters.'
     : 'No invoices yet.';
-  const eventNames = new Map(events.map((event) => [event.id, event.name]));
+  const eventNames = new Map(Object.entries(pickedEventNames));
+  if (invoiceEventId && invoiceEventName) eventNames.set(invoiceEventId, invoiceEventName);
+  for (const invoice of invoices) {
+    if (invoice.eventId && invoice.eventName) eventNames.set(invoice.eventId, invoice.eventName);
+  }
+  if (openInvoice?.eventId && openInvoice.eventName) eventNames.set(openInvoice.eventId, openInvoice.eventName);
+  const shortageEvent = eventAuditQuery.data?.data.event;
+  if (shortageEvent) eventNames.set(shortageEvent.id, shortageEvent.name);
+
+  function selectEvent(event: EventSummary | null): string {
+    if (event) setPickedEventNames((current) => ({ ...current, [event.id]: event.name }));
+    return event?.id ?? '';
+  }
+
   const customerOptions = customers.map(({ id, name, billingEmail }) => ({ id, name, detail: billingEmail ?? null }));
   const draftCustomerOptions = recentCustomer && !customersById.has(recentCustomer.id) ? [recentCustomer, ...customerOptions] : customerOptions;
-  const eventOptions = events.map(({ id, name }) => ({ id, name }));
   const previouslyBilledSources = new Set(invoices.flatMap((invoice) => invoice.lines.flatMap((line) => line.shortageSource ? [`${invoice.eventId}:${line.shortageSource.itemId}:${line.shortageSource.locationId}`] : [])));
   const missingLines = eventAuditQuery.data?.data.stock.reconciliation?.lines.filter((line) => line.missingQuantity > 0) ?? [];
   const missingNames = new Map(missingLines.map((line) => [line.itemId, line.itemName]));
@@ -494,10 +508,10 @@ export function AdminBilling({ events, invoiceEventId }: { events: EventSummary[
           <SearchablePicker className="billing-picker" label="Customer" listLabel="Invoice customers" searchLabel="Search customers by name or email"
             placeholder="Choose a customer" noMatches="No customers match your search." options={draftCustomerOptions}
             value={customerId} onChange={setCustomerId} disabled={Boolean(editingInvoiceId) || savingDraft || draftCustomerOptions.length === 0} />
-          <SearchablePicker className="billing-picker" label="Event (optional)" listLabel="Invoice events" searchLabel="Search events"
-            placeholder="No event" noMatches="No events match your search." options={[{ id: '', name: 'No event' }, ...eventOptions]}
-            value={eventId} disabled={savingDraft} onChange={(id) => {
-            setEventId(id);
+          <AdminEventPicker className="billing-picker" label="Event (optional)" listLabel="Invoice events" searchLabel="Search events"
+            clearLabel="No event" valueName={eventNames.get(eventId)}
+            value={eventId} disabled={savingDraft} onChange={(event) => {
+            setEventId(selectEvent(event));
             const manualLines = lines.filter((line) => !line.shortageSource && !line.eventItemId);
             setLines(manualLines.length ? manualLines : [blankLine()]);
           }} />
@@ -575,9 +589,9 @@ export function AdminBilling({ events, invoiceEventId }: { events: EventSummary[
               <SearchablePicker className="billing-picker" label="Customer" listLabel="Customer filters" searchLabel="Search customer filters"
                 placeholder="All customers" noMatches="No matching customers." options={[{ id: '', name: 'All customers' }, ...customerOptions]}
                 value={invoiceCustomerFilter} onChange={(id) => { invoicePager.reset(); setInvoiceSelection('list'); setInvoiceCustomerFilter(id); }} />
-              <SearchablePicker className="billing-picker" label="Event" listLabel="Event filters" searchLabel="Search event filters"
-                placeholder="All events" noMatches="No matching events." options={[{ id: '', name: 'All events' }, ...eventOptions]}
-                value={invoiceEventFilter} onChange={(id) => { invoicePager.reset(); setInvoiceSelection('list'); setInvoiceEventFilter(id); }} />
+              <AdminEventPicker className="billing-picker" label="Event" listLabel="Event filters" searchLabel="Search event filters"
+                clearLabel="All events" valueName={eventNames.get(invoiceEventFilter)}
+                value={invoiceEventFilter} onChange={(event) => { invoicePager.reset(); setInvoiceSelection('list'); setInvoiceEventFilter(selectEvent(event)); }} />
               <label>Balance
                 <NativeSelect value={invoiceBalanceFilter} onChange={(event) => { invoicePager.reset(); setInvoiceSelection('list'); setInvoiceBalanceFilter(event.target.value); }}>
                   <option value="">All invoices</option><option value="PENDING">Pending payment</option>

@@ -1,6 +1,6 @@
 import mongoose, { Types, type ClientSession } from 'mongoose';
 import type { EventRepository, EventWrite } from '../application/event-repository.js';
-import type { EventListQuery, EventPage, EventRecord, NewEvent } from '../domain/event.js';
+import type { EventCursorQuery, EventListQuery, EventPage, EventRecord, NewEvent } from '../domain/event.js';
 import { EventModel } from './event-model.js';
 
 interface EventRow {
@@ -68,10 +68,15 @@ export class MongooseEventRepository implements EventRepository {
     return { events, nextCursor: hasMore ? rows[query.limit - 1]?._id.toHexString() ?? null : null };
   }
 
-  async listForActor(role: 'ADMIN' | 'DRIVER', clerkUserId: string): Promise<EventRecord[]> {
-    const filter = role === 'ADMIN' ? {} : { assignedDriverClerkUserIds: clerkUserId };
-    const rows = await EventModel.find(filter).sort({ startsAt: 1, _id: 1 }).lean<EventRow[]>().exec();
-    return rows.map(toRecord);
+  async listForActor(role: 'ADMIN' | 'DRIVER', clerkUserId: string, query: EventCursorQuery): Promise<EventPage> {
+    if (role === 'ADMIN') return this.listForAdmin(query);
+
+    const rows = await EventModel.find({
+      assignedDriverClerkUserIds: clerkUserId,
+      ...(query.after ? { _id: { $lt: new Types.ObjectId(query.after) } } : {})
+    }).sort({ _id: -1 }).limit(query.limit + 1).lean<EventRow[]>().exec();
+    const events = rows.slice(0, query.limit).map(toRecord);
+    return { events, nextCursor: rows.length > query.limit ? events.at(-1)?.id ?? null : null };
   }
 
   async findAccessibleById(id: string, role: 'ADMIN' | 'DRIVER', clerkUserId: string): Promise<EventRecord | null> {

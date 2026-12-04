@@ -55,6 +55,7 @@ The application depends on MongoDB transactions for stock, invoice issuance, and
 - Confirm the selected API host's Node 24 support, port handling, health-check behavior, logs, TLS egress, and graceful shutdown expectations.
 - Configure Sentry DSNs and alerts for sustained API 5xx errors, uncaught exceptions, and failed critical stock/financial operations.
 - Run the full CI checks and critical browser journeys locally before deployment. On the hosted Cloudflare Pages frontend and Hostinger API, verify HTTPS, sign-in, and role access before opening the workspace to users.
+- Deploy the paginated Events API and its web client from the same revision. The driver list uses the API's `pagination.nextCursor` to request older assignments.
 ## Browser push
 
 Generate a VAPID key pair with `pnpm --filter @chef-and-dish/api exec web-push generate-vapid-keys`. Set the API variables `WEB_PUSH_PUBLIC_KEY`, `WEB_PUSH_PRIVATE_KEY`, and `WEB_PUSH_SUBJECT` using a monitored `mailto:` address. Keep the private key in the hosting provider’s secret configuration. The app serves `/push-worker.js` from the HTTPS web origin.
