@@ -40,7 +40,7 @@ The API has no provider-specific deployment adapter or container configuration. 
 - Runtime: Node.js 24 with the repository's pinned pnpm version.
 - Set `MONGODB_URI`, `CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY`, `INITIAL_ADMIN_CLERK_USER_IDS`, `API_CORS_ORIGINS`, and `SENTRY_DSN` in the host's secret/environment manager.
 - `API_PORT` overrides the host-provided `PORT`; if neither is set, the API uses 3000.
-- Set `API_CORS_ORIGINS` to the exact production web origin. This also supplies Clerk's authorized party allowlist; do not use `*`.
+- Set `API_CORS_ORIGINS` to the exact production web origin, for example `https://workspace.example.com`. Separate multiple origins with commas. Each value must be an HTTPS origin without a trailing slash, path, query, or fragment. The API validates this list at production startup and uses it for CORS and Clerk's authorized parties.
 - Confirm `/api/v1/health/live` and `/api/v1/health/ready` are reachable through the host's health-check configuration. Readiness must remain unhealthy until MongoDB connects.
 - Production disables Swagger UI and `/api/openapi.json`.
 

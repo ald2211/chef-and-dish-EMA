@@ -770,3 +770,10 @@ Immediate next slice: continue Phase 20 with isolated API persistence and browse
 - The workspace bell toggles push notifications for the current device. It shows a spinner during updates, ignores repeated taps until the request completes, and caches the configured public key for five minutes.
 - Removed the static stock badge from the driver Events page. The stock refresh and quantity checks still run. In admin Event Details, the assignment form now sits above the assigned-driver list.
 - Web lint, type checking, 12 unit tests, and seven Chromium checks passed. Browser coverage includes rapid taps, the bell spinner, device opt-in persistence, and assignment order at five viewport widths.
+
+## Backend security hardening
+
+- Upgraded Mongoose to 9.12.2. The production dependency audit reports zero known advisories.
+- Malformed and oversized JSON now return safe errors with request IDs. The API handles these errors before sending details to logs or Sentry.
+- Production requires a nonempty list of exact HTTPS workspace origins for CORS and Clerk. No data migration is required.
+- Backend lint, type checking, OpenAPI validation, and all 167 API tests passed. Warehouse access and API rate limits are separate follow-up items.

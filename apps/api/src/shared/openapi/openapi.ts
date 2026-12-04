@@ -27,7 +27,7 @@ const revokeInvitationOperations = { post: { summary: 'Revoke a pending email in
 
 export const openApiDocument = {
   openapi: '3.1.0',
-  info: { title: 'Chef & Dish API', version: '0.1.0', description: 'Protected event operations API for inventory, billing, and reporting. Data endpoints return 503 DATABASE_UNAVAILABLE while the database is unreachable.' },
+  info: { title: 'Chef & Dish API', version: '0.1.0', description: 'Protected event operations API for inventory, billing, and reporting. Data endpoints return 503 DATABASE_UNAVAILABLE while the database is unreachable. The JSON parser returns the ErrorEnvelope with 400 INVALID_JSON for malformed JSON or 413 REQUEST_BODY_TOO_LARGE for JSON bodies over 100 KB.' },
   servers: [{ url: '/api/v1' }],
   paths: {
     '/notifications/push-config': { get: { summary: 'Get the workspace browser push public key', security: [{ bearerAuth: [] }], responses: {

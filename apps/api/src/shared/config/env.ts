@@ -7,7 +7,8 @@ dotenv.config({ path: resolve(process.cwd(), '../../.env') });
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   API_PORT: z.coerce.number().int().min(1).max(65535).default(3000),
-  API_CORS_ORIGINS: z.string().default('http://localhost:5173'),
+  API_CORS_ORIGINS: z.string().default('http://localhost:5173')
+    .transform((origins) => origins.split(',').map((origin) => origin.trim()).filter(Boolean)),
   MONGODB_URI: z.string().min(1),
   SENTRY_DSN: z.string().default(''),
   CLERK_PUBLISHABLE_KEY: z.string().default(''),
@@ -17,6 +18,14 @@ const envSchema = z.object({
   WEB_PUSH_PRIVATE_KEY: z.string().regex(/^(?:[A-Za-z0-9_-]{43})?$/).default(''),
   WEB_PUSH_SUBJECT: z.string().regex(/^(?:mailto:[^\s@]+@[^\s@]+|https:\/\/[^\s]+)?$/).default('')
 }).strict().superRefine((value, context) => {
+  if (value.NODE_ENV === 'production' && (
+    !value.API_CORS_ORIGINS.length || value.API_CORS_ORIGINS.some((origin) => {
+      const url = URL.parse(origin);
+      return url?.protocol !== 'https:' || url.origin !== origin;
+    })
+  )) {
+    context.addIssue({ code: 'custom', path: ['API_CORS_ORIGINS'], message: 'Provide at least one exact HTTPS workspace origin.' });
+  }
   if (Boolean(value.CLERK_PUBLISHABLE_KEY) !== Boolean(value.CLERK_SECRET_KEY)) {
     context.addIssue({ code: 'custom', path: ['CLERK_PUBLISHABLE_KEY'], message: 'Both Clerk keys must be configured together.' });
   }
@@ -47,6 +56,6 @@ export const env = {
   ...parsed.data,
   clerkConfigured: Boolean(parsed.data.CLERK_PUBLISHABLE_KEY && parsed.data.CLERK_SECRET_KEY),
   webPushConfigured: Boolean(parsed.data.WEB_PUSH_PUBLIC_KEY),
-  corsOrigins: parsed.data.API_CORS_ORIGINS.split(',').map((origin) => origin.trim()).filter(Boolean),
+  corsOrigins: parsed.data.API_CORS_ORIGINS,
   initialAdminClerkUserIds: new Set(parsed.data.INITIAL_ADMIN_CLERK_USER_IDS.split(',').map((id) => id.trim()).filter(Boolean))
 };
