@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "pnpm --parallel --filter @chef-and-dish/api --filter @chef-and-dish/web dev",
     "build": "pnpm -r build",
+    "build:api": "pnpm --filter @chef-and-dish/api build",
     "lint": "pnpm -r lint",
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r test",

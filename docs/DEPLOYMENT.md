@@ -35,7 +35,8 @@ Cloudflare Pages documents React/Vite output as `dist`; this monorepo uses the w
 
 The API has no provider-specific deployment adapter or container configuration. Use a Node-compatible managed host that supports a long-running Express process and outbound TLS connections to MongoDB Atlas, Clerk, and Sentry.
 
-- Build command from the repository root: `pnpm --filter @chef-and-dish/api build`
+- Keep the repository root selected. If Hostinger shows a **Build script** dropdown, select `build:api`. If it asks for a build command, use `pnpm run build:api`.
+- The compiled API entry file is `apps/api/dist/server.js` relative to the repository root.
 - Start command from the repository root: `pnpm --filter @chef-and-dish/api start`
 - Runtime: Node.js 24 with the repository's pinned pnpm version.
 - Set `MONGODB_URI`, `CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY`, `INITIAL_ADMIN_CLERK_USER_IDS`, `API_CORS_ORIGINS`, and `SENTRY_DSN` in the host's secret/environment manager.

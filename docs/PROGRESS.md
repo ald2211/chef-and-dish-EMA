@@ -787,3 +787,7 @@ Immediate next slice: continue Phase 20 with isolated API persistence and browse
 - `GET /events` returns up to 50 events per cursor page, newest first. Driver queries retain the assignment filter and use a compound assignment and event ID index. Existing event data requires no backfill.
 - Driver event links open through the individual event endpoint, so older assigned events open without loading the list. Billing uses the existing server-side event search and cursor picker. Invoice reads include the linked event name, independently of picker pages.
 - Lint, type checking, OpenAPI validation, 191 unit and API tests, and 17 targeted Chromium checks passed. Browser coverage includes an event beyond the first page, removed-assignment links, and billing search for older events.
+
+## Hostinger API build
+
+- Added the root `build:api` script for Hostinger's Build script dropdown. It builds the API workspace. Verified the local build and the compiled entry file.
