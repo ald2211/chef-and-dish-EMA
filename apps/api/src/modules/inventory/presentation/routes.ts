@@ -354,6 +354,7 @@ inventoryRouter.get('/events/:eventId/outstanding', async (request, response) =>
 
 inventoryRouter.get('/events/:eventId/available-stock', async (request, response) => {
   const actor = await authenticatedUser(request);
+  requireAdmin(actor);
   const eventId = eventIdSchema.parse(request.params.eventId);
   await getEvent(eventId, actor.role, actor.clerkUserId, events);
   const { locationId, limit, after } = availableStockQuery.parse(request.query);

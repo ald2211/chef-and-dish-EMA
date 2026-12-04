@@ -14,6 +14,8 @@ const mocks = vi.hoisted(() => ({
   listOutstanding: vi.fn(),
   hasUnloadForEvent: vi.fn(),
   listReservations: vi.fn(),
+  listBalances: vi.fn(),
+  recordLoadTrip: vi.fn(),
   recordUnloadTrip: vi.fn(),
   insertItem: vi.fn<(row: { sku: string }) => Promise<unknown>>()
 }));
@@ -24,6 +26,7 @@ vi.mock('../../../container/register.js', () => ({
   container: {
     resolve: () => ({
       listReservationsForEvent: mocks.listReservations,
+      listBalances: mocks.listBalances,
       listOutstandingForEvent: mocks.listOutstanding,
       hasUnloadForEvent: mocks.hasUnloadForEvent,
       afterSave: vi.fn()
@@ -34,6 +37,7 @@ vi.mock('../../identity/application/resolve-identity.js', () => ({ resolveIdenti
 vi.mock('../../events/application/get-event.js', () => ({ getEvent: mocks.getEvent }));
 vi.mock('../infrastructure/location-model.js', () => ({ getStockWarehouseId: mocks.getWarehouseId }));
 vi.mock('../infrastructure/item-model.js', () => ({ ItemModel: { create: mocks.insertItem } }));
+vi.mock('../application/record-load-trip.js', () => ({ recordLoadTrip: mocks.recordLoadTrip }));
 vi.mock('../application/record-unload-trip.js', () => ({ recordUnloadTrip: mocks.recordUnloadTrip }));
 
 const app = express();
@@ -124,7 +128,17 @@ describe('fixed stock warehouse', () => {
     mocks.resolveIdentity.mockResolvedValue({ clerkUserId: 'user_test', role: 'DRIVER' });
     mocks.getWarehouseId.mockResolvedValue(warehouseId);
     mocks.getEvent.mockResolvedValue({ status: 'ACTIVE' });
+    mocks.recordLoadTrip.mockResolvedValue({ replayed: false, trip: { id: 'load-trip' } });
     mocks.recordUnloadTrip.mockResolvedValue({ replayed: false, trip: { id: 'trip' } });
+  });
+
+  it('still records loads for an assigned driver', async () => {
+    const lines = [{ itemId, quantity: 2 }];
+    expect((await submit('/load-trips', { eventId, lines })).status).toBe(201);
+    expect(mocks.getEvent).toHaveBeenCalledWith(eventId, 'DRIVER', 'user_test', expect.any(Object));
+    expect(mocks.recordLoadTrip).toHaveBeenCalledExactlyOnceWith({
+      eventId, locationId: warehouseId, lines, idempotencyKey, actorClerkUserId: 'user_test'
+    }, expect.any(Object));
   });
 
   it('resolves both warehouses on the server with the original request key', async () => {
@@ -168,6 +182,28 @@ describe('shared event checklist access', () => {
     expect((await fetch(`${baseUrl}/events/${eventId}/reservations`)).status).toBe(200);
     expect(mocks.getEvent).toHaveBeenCalledWith(eventId, 'DRIVER', 'user_driver', expect.any(Object));
     expect(mocks.listReservations).toHaveBeenCalledOnce();
+  });
+
+  it('rejects an assigned driver before reading warehouse-wide balances', async () => {
+    const response = await fetch(`${baseUrl}/events/${eventId}/available-stock`);
+    expect(response.status).toBe(403);
+    expect(await response.json()).toMatchObject({ error: { code: 'ADMIN_REQUIRED' } });
+    expect(mocks.getEvent).not.toHaveBeenCalled();
+    expect(mocks.listBalances).not.toHaveBeenCalled();
+  });
+
+  it('returns the warehouse balance page to an administrator', async () => {
+    mocks.resolveIdentity.mockResolvedValue({ clerkUserId: 'user_admin', role: 'ADMIN' });
+    mocks.getAuth.mockReturnValue({ userId: 'user_admin' });
+    mocks.getWarehouseId.mockResolvedValue(warehouseId);
+    const balance = { itemId, locationId: warehouseId, available: 10, reserved: 4, outOnEvent: 2, damaged: 1, missing: 1 };
+    mocks.listBalances.mockResolvedValue({ balances: [balance], nextCursor: itemId });
+
+    const response = await fetch(`${baseUrl}/events/${eventId}/available-stock?limit=1`);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ data: [balance], pagination: { nextCursor: itemId } });
+    expect(mocks.getEvent).toHaveBeenCalledWith(eventId, 'ADMIN', 'user_admin', expect.any(Object));
+    expect(mocks.listBalances).toHaveBeenCalledExactlyOnceWith(warehouseId, 1, undefined);
   });
 
   it('keeps another event’s checklist and allocation writes out of driver access', async () => {

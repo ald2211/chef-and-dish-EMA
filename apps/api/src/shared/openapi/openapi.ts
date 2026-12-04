@@ -476,7 +476,7 @@ export const openApiDocument = {
       '404': { description: 'Event not found', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
       '503': { description: 'Authentication is not configured', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
     } } },
-    '/inventory/events/{eventId}/available-stock': { get: { summary: 'List available stock at WH-ARK for an accessible event', security: [{ bearerAuth: [] }], parameters: [
+    '/inventory/events/{eventId}/available-stock': { get: { summary: 'List warehouse-wide stock balances at WH-ARK (admin only)', security: [{ bearerAuth: [] }], parameters: [
       { name: 'eventId', in: 'path', required: true, schema: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' } },
       { name: 'locationId', in: 'query', required: false, schema: legacyWarehouseId, deprecated: true },
       { name: 'limit', in: 'query', required: false, schema: { type: 'integer', minimum: 1, maximum: 100, default: 100 } },
@@ -485,7 +485,7 @@ export const openApiDocument = {
       '200': { description: 'Available stock page for WH-ARK', content: { 'application/json': { schema: { $ref: '#/components/schemas/StockBalancePage' } } } },
       '400': { description: 'Invalid event or location ID', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
       '401': { description: 'Authentication is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
-      '403': { description: 'Event is not assigned to this driver', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+      '403': { description: 'Administrator access is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
       '404': { description: 'Event or supplied warehouse not found', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
       '503': { description: 'Authentication or WH-ARK is not configured', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
     } } },
