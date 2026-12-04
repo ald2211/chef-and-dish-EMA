@@ -814,6 +814,27 @@ export class MongooseStockUnitOfWork implements StockUnitOfWork {
     return rows.map(toOutstandingProgress);
   }
 
+  async readDashboardReturnStatus(eventIds: string[]) {
+    if (!eventIds.length) return { awaitingReturns: [], unloaded: [], reconciled: [] };
+    const eventId = { $in: eventIds.map((id) => new Types.ObjectId(id)) };
+    const [awaitingReturns, unloaded, reconciled] = await Promise.all([
+      EventOutstandingModel.distinct('eventId', {
+        eventId,
+        $expr: { $gt: ['$quantity', { $add: [
+          { $ifNull: ['$reportedDamagedQuantity', 0] },
+          { $ifNull: ['$reportedMissingQuantity', 0] }
+        ] }] }
+      }).exec(),
+      StockTripModel.distinct('eventId', { eventId, operation: 'UNLOAD' }).exec(),
+      StockReconciliationModel.distinct('eventId', { eventId }).exec()
+    ]);
+    return {
+      awaitingReturns: awaitingReturns.map(String),
+      unloaded: unloaded.map(String),
+      reconciled: reconciled.map(String)
+    };
+  }
+
   hasUnloadForEvent(eventId: string): Promise<boolean> {
     return hasUnloadForEvent(eventId);
   }

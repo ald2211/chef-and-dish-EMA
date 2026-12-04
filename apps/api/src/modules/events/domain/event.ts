@@ -19,7 +19,10 @@ export interface NewEvent {
 
 export interface EventListQuery {
   search?: string;
+  searchNameOnly?: boolean;
   status?: EventStatus;
+  startsOnOrAfter?: Date;
+  startsBefore?: Date;
   limit: number;
   after?: string;
   page?: number;

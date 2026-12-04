@@ -57,6 +57,9 @@ export const eventSchema = z.object({
 });
 
 export const eventsResponseSchema = z.object({ data: z.array(eventSchema) });
+export const eventCursorPageSchema = eventsResponseSchema.extend({
+  pagination: z.object({ nextCursor: z.string().nullable() })
+});
 
 const invoiceFinancialSummarySchema = z.object({
   currency: z.literal('INR'), issuedCount: z.number().int().nonnegative(),
@@ -76,6 +79,28 @@ export const overviewResponseSchema = z.object({
     invoices: invoiceFinancialSummarySchema
   })
 });
+
+const dashboardEventSchema = eventSchema.omit({ assignedDriverClerkUserIds: true });
+const dashboardGroupSchema = z.object({
+  count: z.number().int().nonnegative(),
+  events: z.array(dashboardEventSchema).max(6)
+});
+export const dashboardInsightsResponseSchema = z.object({
+  data: z.object({
+    schedule: z.array(dashboardGroupSchema.extend({ date: z.iso.date() })).length(7),
+    collections: z.object({
+      currency: z.literal('INR'),
+      weeks: z.array(z.object({ startsOn: z.iso.date(), paidMinor: z.number().int().nonnegative(), waivedMinor: z.number().int().nonnegative() })).length(12)
+    }),
+    attention: z.object({
+      unassigned: dashboardGroupSchema,
+      awaitingReturns: dashboardGroupSchema,
+      readyToReconcile: dashboardGroupSchema,
+      awaitingVerification: z.number().int().nonnegative()
+    })
+  })
+});
+export type DashboardInsights = z.infer<typeof dashboardInsightsResponseSchema>['data'];
 
 const paginationSchema = z.object({ nextCursor: z.string().nullable() });
 

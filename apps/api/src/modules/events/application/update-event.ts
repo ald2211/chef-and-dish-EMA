@@ -7,7 +7,7 @@ export interface EventCloseout {
   closeEvent(eventId: string, event: NewEvent): Promise<EventRecord | null>;
 }
 
-export async function updateEvent(id: string, event: NewEvent, events: EventRepository, closeout: EventCloseout) {
+export async function updateEvent(id: string, event: NewEvent, events: EventRepository, closeout: EventCloseout, onScheduleChanged?: (saved: EventRecord) => void) {
   const current = await events.findById(id);
   if (!current) throw new AppError(404, 'EVENT_NOT_FOUND', 'Event not found.');
   const startChanged = event.startsAt.getTime() !== Date.parse(current.startsAt);
@@ -32,7 +32,11 @@ export async function updateEvent(id: string, event: NewEvent, events: EventRepo
     }
   }
   const updated = await events.update(id, event, current.status);
-  if (updated) return updated;
+  if (updated) {
+    const { previous, event: saved } = updated;
+    if (saved.startsAt !== previous.startsAt || saved.location !== previous.location) onScheduleChanged?.(saved);
+    return saved;
+  }
   if (current.status === 'UPCOMING' && event.status === 'ACTIVE') {
     const latest = await events.findById(id);
     if (latest?.status === 'UPCOMING' && latest.assignedDriverClerkUserIds.length === 0) {

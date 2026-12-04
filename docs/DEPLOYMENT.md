@@ -54,3 +54,10 @@ The application depends on MongoDB transactions for stock, invoice issuance, and
 - Confirm the selected API host's Node 24 support, port handling, health-check behavior, logs, TLS egress, and graceful shutdown expectations.
 - Configure Sentry DSNs and alerts for sustained API 5xx errors, uncaught exceptions, and failed critical stock/financial operations.
 - Run the full CI checks and critical browser journeys against a production-like environment before deployment.
+## Browser push
+
+Generate a VAPID key pair with `pnpm --filter @chef-and-dish/api exec web-push generate-vapid-keys`. Set the API variables `WEB_PUSH_PUBLIC_KEY`, `WEB_PUSH_PRIVATE_KEY`, and `WEB_PUSH_SUBJECT` using a monitored `mailto:` address. Keep the private key in the hosting provider’s secret configuration. The app serves `/push-worker.js` from the HTTPS web origin.
+
+The `push_devices` collection caps subscriptions at three devices per account. Devices expire after 90 days and are renewed during workspace use at most every 30 days. MongoDB removes expired account documents through a TTL index. Users can turn push off on each device. Push alerts are delivered best effort, use the system notification tray, and have no in-app history.
+
+Check delivery from a test admin account to an opted-in test driver. On iPhone and iPad, install the workspace from Add to Home Screen before enabling alerts. Confirm that turning alerts off removes the device subscription and that stale notification links return to Events.

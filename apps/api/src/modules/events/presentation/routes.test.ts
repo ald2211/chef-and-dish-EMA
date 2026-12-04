@@ -12,12 +12,21 @@ const mocks = vi.hoisted(() => ({
   find: vi.fn(),
   countDocuments: vi.fn(),
   findById: vi.fn(),
-  findOneAndUpdate: vi.fn()
+  findOneAndUpdate: vi.fn(),
+  findUser: vi.fn(),
+  afterSave: vi.fn(),
+  notifyDrivers: vi.fn()
 }));
 
 vi.mock('@clerk/express', () => ({ getAuth: mocks.getAuth }));
 vi.mock('../../../shared/config/env.js', () => ({ env: { clerkConfigured: true, initialAdminClerkUserIds: [] } }));
 vi.mock('../../identity/application/resolve-identity.js', () => ({ resolveIdentity: mocks.resolveIdentity }));
+vi.mock('../../identity/infrastructure/mongoose-user-repository.js', () => ({
+  MongooseUserRepository: class { findByClerkUserId = mocks.findUser; }
+}));
+vi.mock('../../../container/register.js', () => ({
+  container: { resolve: () => ({ afterSave: mocks.afterSave, notifyDrivers: mocks.notifyDrivers }) }
+}));
 vi.mock('../infrastructure/event-model.js', () => ({
   EventModel: { create: mocks.create, find: mocks.find, countDocuments: mocks.countDocuments, findById: mocks.findById, findOneAndUpdate: mocks.findOneAndUpdate }
 }));
@@ -61,9 +70,68 @@ beforeEach(() => {
   mocks.resolveIdentity.mockResolvedValue({ clerkUserId: 'user_admin', role: 'ADMIN' });
   mocks.findOneAndUpdate.mockReturnValue({ lean: () => ({ exec: async () => null }) });
   mocks.findById.mockReturnValue({ lean: () => ({ exec: async () => null }) });
+  mocks.findUser.mockResolvedValue({ clerkUserId: driverId, role: 'DRIVER', active: true, verified: true, blocked: false });
+  mocks.afterSave.mockImplementation((_requestId, publish: () => Promise<void>) => { void publish(); });
+  mocks.notifyDrivers.mockResolvedValue(undefined);
 });
 
 describe('GET /manage', () => {
+  it('can restrict cursor search to literal event names', async () => {
+    const query = {
+      merge: vi.fn().mockReturnThis(), or: vi.fn().mockReturnThis(),
+      sort: vi.fn().mockReturnThis(), limit: vi.fn().mockReturnThis(),
+      lean: vi.fn().mockReturnThis(), exec: vi.fn(async () => [])
+    };
+    mocks.find.mockReturnValue(query);
+    const response = await fetch(`${baseUrl}/manage?search=Garden%2B&searchBy=name&after=${eventId}`);
+    expect(response.status).toBe(200);
+    expect(query.merge).toHaveBeenCalledWith({ name: { $regex: 'Garden\\+', $options: 'i' } });
+    expect(query.merge).toHaveBeenCalledWith({ _id: { $lt: expect.anything() } });
+    expect(query.or).not.toHaveBeenCalled();
+  });
+
+  it('applies inclusive India-local dates to event results and the numbered page count', async () => {
+    const filter = {
+      startsAt: { $gte: new Date('2026-11-30T18:30:00Z'), $lt: new Date('2026-12-01T18:30:00Z') },
+      status: 'ACTIVE'
+    };
+    const query = {
+      getFilter: vi.fn(() => filter), where: vi.fn().mockReturnThis(), equals: vi.fn().mockReturnThis(),
+      sort: vi.fn().mockReturnThis(), skip: vi.fn().mockReturnThis(), limit: vi.fn().mockReturnThis(),
+      lean: vi.fn().mockReturnThis(), exec: vi.fn(async () => [eventRow('ACTIVE')])
+    };
+    mocks.find.mockReturnValue(query);
+    mocks.countDocuments.mockReturnValue({ exec: async () => 1 });
+    const response = await fetch(`${baseUrl}/manage?from=2026-12-01&to=2026-12-01&status=ACTIVE&page=1`);
+    expect(response.status).toBe(200);
+    expect(mocks.find).toHaveBeenCalledWith({ startsAt: filter.startsAt });
+    expect(query.equals).toHaveBeenCalledWith('ACTIVE');
+    expect(mocks.countDocuments).toHaveBeenCalledWith(filter);
+  });
+
+  it.each([
+    ['from=2026-12-01', { $gte: new Date('2026-11-30T18:30:00Z') }],
+    ['to=2026-12-31', { $lt: new Date('2026-12-31T18:30:00Z') }]
+  ])('supports one-sided date filtering with cursor pagination for %s', async (params, startsAt) => {
+    const query = {
+      merge: vi.fn().mockReturnThis(), sort: vi.fn().mockReturnThis(), limit: vi.fn().mockReturnThis(),
+      lean: vi.fn().mockReturnThis(), exec: vi.fn(async () => [])
+    };
+    mocks.find.mockReturnValue(query);
+    const response = await fetch(`${baseUrl}/manage?${params}&after=${eventId}`);
+    expect(response.status).toBe(200);
+    expect(mocks.find).toHaveBeenCalledWith({ startsAt });
+    expect(query.merge).toHaveBeenCalledWith({ _id: { $lt: expect.anything() } });
+  });
+
+  it.each([
+    'from=2026-02-30', 'to=01%2F12%2F2026', 'from=2026-12-02&to=2026-12-01'
+  ])('rejects invalid date queries before reading events: %s', async (params) => {
+    const response = await fetch(`${baseUrl}/manage?${params}`);
+    expect(response.status).toBe(400);
+    expect(mocks.find).not.toHaveBeenCalled();
+  });
+
   it('accepts the initial numbered request with a two-event test limit', async () => {
     const query = {
       getFilter: vi.fn(() => ({})), sort: vi.fn().mockReturnThis(), skip: vi.fn().mockReturnThis(),
@@ -120,16 +188,45 @@ describe('GET /manage', () => {
   });
 });
 
+describe('POST /:eventId/drivers', () => {
+  function assignDriver() {
+    return fetch(`${baseUrl}/${eventId}/drivers`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ clerkUserId: driverId })
+    });
+  }
+
+  it('queues one push for a new driver assignment and skips a repeated assignment', async () => {
+    mocks.findById.mockReturnValue({ lean: () => ({ exec: async () => eventRow('UPCOMING') }) });
+    mocks.findOneAndUpdate
+      .mockReturnValueOnce({ lean: () => ({ exec: async () => eventRow('UPCOMING') }) })
+      .mockReturnValueOnce({ lean: () => ({ exec: async () => eventRow('UPCOMING', ['user_other', driverId]) }) });
+    expect((await assignDriver()).status).toBe(204);
+    expect((await assignDriver()).status).toBe(204);
+    expect(mocks.findOneAndUpdate).toHaveBeenCalledWith(
+      { _id: expect.anything(), status: { $ne: 'CLOSED' } },
+      { $addToSet: { assignedDriverClerkUserIds: driverId } },
+      { returnDocument: 'before', runValidators: true }
+    );
+    expect(mocks.notifyDrivers).toHaveBeenCalledExactlyOnceWith('driver-assigned', eventId, [driverId]);
+  });
+
+  it('sends no push if the event closes before the guarded assignment write', async () => {
+    mocks.findById.mockReturnValue({ lean: () => ({ exec: async () => eventRow('ACTIVE') }) });
+    expect((await assignDriver()).status).toBe(409);
+    expect(mocks.notifyDrivers).not.toHaveBeenCalled();
+  });
+});
+
 describe('DELETE /:eventId/drivers/:clerkUserId', () => {
   it('removes only the selected driver with one status-conditional write, including legacy upcoming events', async () => {
-    mocks.findOneAndUpdate.mockReturnValue({ lean: () => ({ exec: async () => eventRow() }) });
+    mocks.findOneAndUpdate.mockReturnValue({ lean: () => ({ exec: async () => eventRow(undefined, ['user_other', driverId]) }) });
     const response = await removeDriver();
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({ data: { status: 'UPCOMING', assignedDriverClerkUserIds: ['user_other'] } });
     expect(mocks.findOneAndUpdate).toHaveBeenCalledWith(
       { _id: expect.anything(), $or: [{ status: 'UPCOMING' }, { status: { $exists: false } }] },
       { $pull: { assignedDriverClerkUserIds: driverId } },
-      { returnDocument: 'after', runValidators: true }
+      { returnDocument: 'before', runValidators: true }
     );
     expect(mocks.findById).not.toHaveBeenCalled();
     expect((await removeDriver()).status).toBe(200);
@@ -191,7 +288,7 @@ describe('event input validation', () => {
     mocks.findOneAndUpdate.mockReturnValue({ lean: () => ({ exec: async () => existing }) });
     const response = await sendEvent(`/${eventId}`, 'PATCH', { name: '  Dinner  ', location: '  Updated hall  ', status: 'UPCOMING', startsAt: ` ${startsAt.toISOString()} ` });
     expect(response.status).toBe(200);
-    expect(mocks.findOneAndUpdate).toHaveBeenCalledWith(expect.anything(), { $set: { name: 'Dinner', location: 'Updated hall', status: 'UPCOMING', startsAt } }, { returnDocument: 'after', runValidators: true });
+    expect(mocks.findOneAndUpdate).toHaveBeenCalledWith(expect.anything(), { $set: { name: 'Dinner', location: 'Updated hall', status: 'UPCOMING', startsAt } }, { returnDocument: 'before', runValidators: true });
   });
 
   it('rejects moving an upcoming event to a different past start', async () => {
@@ -241,7 +338,7 @@ describe('event activation', () => {
     expect(mocks.findOneAndUpdate).toHaveBeenCalledWith(
       expect.objectContaining({ 'assignedDriverClerkUserIds.0': { $exists: true } }),
       { $set: { ...input, startsAt: new Date(input.startsAt) } },
-      { returnDocument: 'after', runValidators: true }
+      { returnDocument: 'before', runValidators: true }
     );
   });
 

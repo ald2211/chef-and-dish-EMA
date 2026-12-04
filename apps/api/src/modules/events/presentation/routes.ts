@@ -4,6 +4,9 @@ import { z } from 'zod';
 import { env } from '../../../shared/config/env.js';
 import { AppError } from '../../../shared/errors/app-error.js';
 import { logger } from '../../../shared/logging/logger.js';
+import { indiaEndOfDayExclusive, indiaStartOfDay } from '../../../shared/dates/india-calendar.js';
+import { container } from '../../../container/register.js';
+import type { WorkspacePush } from '../../notifications/application/workspace-push.js';
 import { resolveIdentity } from '../../identity/application/resolve-identity.js';
 import type { AuthorizedIdentityUser } from '../../identity/domain/user.js';
 import { MongooseUserRepository } from '../../identity/infrastructure/mongoose-user-repository.js';
@@ -26,6 +29,7 @@ const users = new MongooseUserRepository();
 const events = new MongooseEventRepository();
 const stock = new MongooseStockUnitOfWork();
 const invoices = new MongooseInvoiceRepository();
+const push = container.resolve<WorkspacePush>('workspacePush');
 const eventIdSchema = z.string().regex(/^[0-9a-fA-F]{24}$/);
 const eventFieldsSchema = z.object({
   name: z.string().trim().min(1).max(160),
@@ -36,11 +40,16 @@ const createEventSchema = eventFieldsSchema.extend({ status: z.enum(eventStatuse
 const updateEventSchema = eventFieldsSchema.extend({ status: z.enum(eventStatuses) });
 const listAdminEventsSchema = z.object({
   search: z.string().trim().max(100).optional(),
+  searchBy: z.literal('name').optional(),
   status: z.enum(eventStatuses).optional(),
+  from: z.iso.date().optional(),
+  to: z.iso.date().optional(),
   limit: z.coerce.number().int().min(1).max(100).default(50),
   after: z.string().regex(/^[0-9a-fA-F]{24}$/).optional(),
   page: z.coerce.number().int().min(1).optional()
-}).strict().refine(({ after, page }) => after === undefined || page === undefined, 'Choose either page or after.');
+}).strict()
+  .refine(({ after, page }) => after === undefined || page === undefined, 'Choose either page or after.')
+  .refine(({ from, to }) => !from || !to || from <= to, { path: ['to'], message: 'The end date must be on or after the start date.' });
 const clerkUserIdSchema = z.string().regex(/^user_[A-Za-z0-9]+$/);
 const assignDriverSchema = z.object({ clerkUserId: clerkUserIdSchema }).strict();
 const unassignDriverParamsSchema = z.object({ eventId: eventIdSchema, clerkUserId: clerkUserIdSchema }).strict();
@@ -77,7 +86,10 @@ eventsRouter.get('/manage', async (request, response) => {
   const page = await events.listForAdmin({
     limit: query.limit,
     ...(query.search ? { search: query.search } : {}),
+    ...(query.searchBy ? { searchNameOnly: true } : {}),
     ...(query.status ? { status: query.status } : {}),
+    ...(query.from ? { startsOnOrAfter: indiaStartOfDay(query.from) } : {}),
+    ...(query.to ? { startsBefore: indiaEndOfDayExclusive(query.to) } : {}),
     ...(query.after ? { after: query.after } : {}),
     ...(query.page === undefined ? {} : { page: query.page })
   });
@@ -103,7 +115,7 @@ eventsRouter.patch('/:eventId', async (request, response) => {
     hasFinalizedReconciliation: async (requestedEventId) => Boolean(await stock.findReconciliationByEvent(requestedEventId)),
     closeEvent: (requestedEventId, next) => events.closeWithStockRelease(requestedEventId, next,
       (session) => stock.execute((transaction) => releaseEventReturns(requestedEventId, actor.clerkUserId, transaction), session))
-  });
+  }, (saved) => push.afterSave(request.id, () => push.notifyDrivers('event-schedule-changed', saved.id, saved.assignedDriverClerkUserIds)));
   response.status(200).json({ data: event });
 });
 
@@ -120,15 +132,19 @@ eventsRouter.post('/:eventId/drivers', async (request, response) => {
   requireAdmin(actor);
   const eventId = eventIdSchema.parse(request.params.eventId);
   const input = assignDriverSchema.parse(request.body);
-  await assignDriver(eventId, input.clerkUserId, users, events);
+  const changed = await assignDriver(eventId, input.clerkUserId, users, events);
   response.status(204).end();
+  if (changed) push.afterSave(request.id, () => push.notifyDrivers('driver-assigned', eventId, [input.clerkUserId]));
 });
 
 eventsRouter.delete('/:eventId/drivers/:clerkUserId', async (request, response) => {
   const actor = await authenticatedUser(request);
   requireAdmin(actor);
   const { eventId, clerkUserId } = unassignDriverParamsSchema.parse(request.params);
-  const event = await unassignDriver(eventId, clerkUserId, events);
+  const { previous, event } = await unassignDriver(eventId, clerkUserId, events);
   logger.info({ requestId: request.id, eventId, actorClerkUserId: actor.clerkUserId, driverClerkUserId: clerkUserId }, 'Driver removal completed');
   response.status(200).json({ data: event });
+  if (previous.assignedDriverClerkUserIds.includes(clerkUserId)) {
+    push.afterSave(request.id, () => push.notifyDrivers('driver-removed', eventId, [clerkUserId]));
+  }
 });

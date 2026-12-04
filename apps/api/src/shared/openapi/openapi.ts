@@ -30,6 +30,39 @@ export const openApiDocument = {
   info: { title: 'Chef & Dish API', version: '0.1.0', description: 'Protected event operations API for inventory, billing, and reporting. Data endpoints return 503 DATABASE_UNAVAILABLE while the database is unreachable.' },
   servers: [{ url: '/api/v1' }],
   paths: {
+    '/notifications/push-config': { get: { summary: 'Get the workspace browser push public key', security: [{ bearerAuth: [] }], responses: {
+      '200': { description: 'Public key or null when workspace push is disabled', content: { 'application/json': { schema: {
+        type: 'object', required: ['data'], properties: { data: {
+          type: 'object', required: ['publicKey'], properties: { publicKey: { type: ['string', 'null'] } }
+        } }
+      } } } },
+      '401': { description: 'Authentication is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+      '403': { description: 'Workspace access is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+      '503': { description: 'Authentication or storage is unavailable', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
+    } } },
+    '/notifications/push-subscription': {
+      put: { summary: 'Register or renew a browser push subscription owned by the workspace user', security: [{ bearerAuth: [] }],
+        requestBody: { required: true, content: { 'application/json': { schema: { $ref: '#/components/schemas/BrowserPushSubscription' } } } },
+        responses: {
+          '204': { description: 'Subscription registered or renewed; the oldest device is dropped above three saved devices' },
+          '400': { description: 'Invalid subscription', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+          '401': { description: 'Authentication is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+          '403': { description: 'Workspace access is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+          '503': { description: 'Browser push, authentication, or storage is unavailable', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
+        }
+      },
+      delete: { summary: 'Remove the signed-in user’s browser push subscription', security: [{ bearerAuth: [] }],
+        requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', additionalProperties: false, required: ['endpoint'], properties: {
+          endpoint: { type: 'string', format: 'uri', maxLength: 2048 }
+        } } } } },
+        responses: {
+          '204': { description: 'Subscription removed or already absent' },
+          '400': { description: 'Invalid endpoint', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+          '401': { description: 'Authentication is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+          '503': { description: 'Authentication or storage is unavailable', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
+        }
+      }
+    },
     '/me': { get: { summary: 'Register first sign-in and return the authorized application identity', security: [{ bearerAuth: [] }], responses: {
       '200': { description: 'Authenticated identity returned', content: { 'application/json': { schema: { $ref: '#/components/schemas/IdentityResponse' } } } },
       '401': { description: 'Authentication is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
@@ -93,13 +126,16 @@ export const openApiDocument = {
     },
     '/events/manage': { get: { summary: 'Search and filter events for administrators', security: [{ bearerAuth: [] }], parameters: [
       { name: 'search', in: 'query', required: false, schema: { type: 'string', maxLength: 100 } },
+      { name: 'searchBy', in: 'query', required: false, description: 'Use name to search event names only. By default, search matches both name and location.', schema: { type: 'string', const: 'name' } },
       { name: 'status', in: 'query', required: false, description: 'Upcoming includes legacy events that have no stored status.', schema: { type: 'string', enum: ['UPCOMING', 'ACTIVE', 'CLOSED'] } },
+      { name: 'from', in: 'query', required: false, description: 'Include events starting on or after this date in Asia/Kolkata.', schema: { type: 'string', format: 'date' } },
+      { name: 'to', in: 'query', required: false, description: 'Include events starting on or before this date in Asia/Kolkata. Must be on or after from when both are provided.', schema: { type: 'string', format: 'date' } },
       { name: 'limit', in: 'query', required: false, schema: { type: 'integer', minimum: 1, maximum: 100, default: 50 } },
-      { name: 'after', in: 'query', required: false, description: 'Use the previous page’s nextCursor with the same search and status filters. Omit when using page.', schema: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' } },
+      { name: 'after', in: 'query', required: false, description: 'Use the previous page’s nextCursor with the same search, status, and date filters. Omit when using page.', schema: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' } },
       { name: 'page', in: 'query', required: false, description: 'One-based page number. Returns page and totalPages for the current filters. Requests beyond the last page return the last page.', schema: { type: 'integer', minimum: 1 } }
     ], responses: {
       '200': { description: 'Filtered event page, ordered by newest event ID first', content: { 'application/json': { schema: { $ref: '#/components/schemas/EventPage' } } } },
-      '400': { description: 'Invalid search, status, or pagination query', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+      '400': { description: 'Invalid search, status, date range, or pagination query', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
       '401': { description: 'Authentication is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
       '403': { description: 'Administrator access is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
     } } },
@@ -246,6 +282,13 @@ export const openApiDocument = {
     },
     '/reports/overview': { get: { summary: 'Get current operations, stock and invoice totals (admin only)', security: [{ bearerAuth: [] }], responses: {
       '200': { description: 'Operations overview totals', content: { 'application/json': { schema: { type: 'object', required: ['data'], properties: { data: { $ref: '#/components/schemas/OperationsOverview' } } } } } },
+      '400': { description: 'Invalid query', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+      '401': { description: 'Authentication is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+      '403': { description: 'Administrator access is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+      '503': { description: 'Authentication is not configured', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
+    } } },
+    '/reports/dashboard': { get: { summary: 'Get seven days of scheduled events, twelve weeks of cash activity, and operational alerts (admin only)', security: [{ bearerAuth: [] }], responses: {
+      '200': { description: 'Dashboard insights in India time, with INR amounts in minor units', content: { 'application/json': { schema: { type: 'object', required: ['data'], properties: { data: { $ref: '#/components/schemas/DashboardInsights' } } } } } },
       '400': { description: 'Invalid query', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
       '401': { description: 'Authentication is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
       '403': { description: 'Administrator access is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
@@ -539,6 +582,12 @@ export const openApiDocument = {
   components: {
     securitySchemes: { bearerAuth: { type: 'http', scheme: 'bearer', bearerFormat: 'JWT' } },
     schemas: {
+      BrowserPushSubscription: { type: 'object', additionalProperties: false, required: ['endpoint', 'keys'], properties: {
+        endpoint: { type: 'string', format: 'uri', maxLength: 2048, description: 'HTTPS endpoint from a supported browser push service' },
+        keys: { type: 'object', additionalProperties: false, required: ['p256dh', 'auth'], properties: {
+          p256dh: { type: 'string', pattern: '^B[A-Za-z0-9_-]{86}$' }, auth: { type: 'string', pattern: '^[A-Za-z0-9_-]{22}$' }
+        } }
+      } },
       IdentityResponse: { type: 'object', required: ['data'], properties: { data: { type: 'object', required: ['clerkUserId', 'role'], properties: { clerkUserId: { type: 'string' }, role: { type: 'string', enum: ['ADMIN', 'DRIVER'] } } } } },
       ProvisionDriverRequest: { type: 'object', additionalProperties: false, required: ['clerkUserId'], properties: { clerkUserId: { type: 'string', pattern: '^user_[A-Za-z0-9]+$' } } },
       InviteUserRequest: { type: 'object', additionalProperties: false, required: ['displayName', 'emailAddress'], properties: { displayName: { type: 'string', minLength: 1, maxLength: 160 }, emailAddress: { type: 'string', format: 'email', maxLength: 254 } } },
@@ -563,6 +612,30 @@ export const openApiDocument = {
       CustomerPage: { type: 'object', required: ['data', 'pagination'], properties: { data: { type: 'array', items: { $ref: '#/components/schemas/Customer' } }, pagination: { type: 'object', required: ['nextCursor'], properties: { nextCursor: { type: ['string', 'null'] } } } } },
       InvoiceFinancialSummary: { type: 'object', required: ['currency', 'issuedCount', 'totalMinor', 'paidMinor', 'creditedMinor', 'dueMinor'], properties: { currency: { type: 'string', const: 'INR' }, issuedCount: { type: 'integer', minimum: 0 }, totalMinor: { type: 'integer', minimum: 0 }, paidMinor: { type: 'integer', minimum: 0 }, creditedMinor: { type: 'integer', minimum: 0 }, dueMinor: { type: 'integer', minimum: 0 } } },
       OperationsOverview: { type: 'object', required: ['generatedAt', 'events', 'stock', 'invoices'], properties: { generatedAt: { type: 'string', format: 'date-time' }, events: { type: 'object', required: ['count'], properties: { count: { type: 'integer', minimum: 0 } } }, stock: { type: 'object', required: ['balanceCount', 'available', 'reserved', 'outOnEvent', 'damaged', 'missing'], properties: { balanceCount: { type: 'integer', minimum: 0 }, available: { type: 'integer', minimum: 0 }, reserved: { type: 'integer', minimum: 0 }, outOnEvent: { type: 'integer', minimum: 0 }, damaged: { type: 'integer', minimum: 0 }, missing: { type: 'integer', minimum: 0 } } }, invoices: { $ref: '#/components/schemas/InvoiceFinancialSummary' } } },
+      DashboardEventGroup: { type: 'object', required: ['count', 'events'], properties: {
+        count: { type: 'integer', minimum: 0 },
+        events: { type: 'array', maxItems: 6, items: { type: 'object', required: ['id', 'name', 'startsAt', 'location', 'status'], properties: {
+          id: { type: 'string' }, name: { type: 'string' }, startsAt: { type: 'string', format: 'date-time' },
+          location: { type: 'string' }, status: { type: 'string', enum: ['UPCOMING', 'ACTIVE', 'CLOSED'] }
+        } } }
+      } },
+      DashboardInsights: { type: 'object', required: ['schedule', 'collections', 'attention'], properties: {
+        schedule: { type: 'array', minItems: 7, maxItems: 7, items: { allOf: [
+          { $ref: '#/components/schemas/DashboardEventGroup' },
+          { type: 'object', required: ['date'], properties: { date: { type: 'string', format: 'date' } } }
+        ] } },
+        collections: { type: 'object', required: ['currency', 'weeks'], properties: {
+          currency: { type: 'string', const: 'INR' },
+          weeks: { type: 'array', minItems: 12, maxItems: 12, items: { type: 'object', required: ['startsOn', 'paidMinor', 'waivedMinor'], properties: {
+            startsOn: { type: 'string', format: 'date', description: 'Monday in India time.' },
+            paidMinor: { type: 'integer', minimum: 0 }, waivedMinor: { type: 'integer', minimum: 0 }
+          } } }
+        } },
+        attention: { type: 'object', required: ['unassigned', 'awaitingReturns', 'readyToReconcile', 'awaitingVerification'], properties: {
+          unassigned: { $ref: '#/components/schemas/DashboardEventGroup' }, awaitingReturns: { $ref: '#/components/schemas/DashboardEventGroup' },
+          readyToReconcile: { $ref: '#/components/schemas/DashboardEventGroup' }, awaitingVerification: { type: 'integer', minimum: 0 }
+        } }
+      } },
       EventMissingStockReport: {
         type: 'object', required: ['status', 'remainingQuantity', 'restoredQuantity', 'items', 'history'],
         properties: {

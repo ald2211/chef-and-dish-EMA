@@ -1,9 +1,10 @@
 import { SignIn, SignUp, useAuth } from '@clerk/react';
-import { createRoute, Navigate } from '@tanstack/react-router';
+import { createRoute, Navigate, useLocation } from '@tanstack/react-router';
 import { useEffect } from 'react';
 import { BrandMark, workspaceLogoUrl } from '../app/brand.js';
 import { LoadingState } from '../shared/components/data-state.js';
 import { ThemeToggle } from '../shared/components/theme-toggle.js';
+import { readNotificationSearch } from '../features/notifications/notification-link.js';
 import { Route as rootRoute } from './__root';
 import './auth.css';
 
@@ -41,6 +42,10 @@ const appearance = {
 
 function AuthPage({ mode }: { mode: 'sign-in' | 'sign-up' }) {
   const { isLoaded, isSignedIn } = useAuth();
+  const search = useLocation({ select: (location) => location.searchStr });
+  const notification = readNotificationSearch(search);
+  const notificationParams = new URLSearchParams(Object.entries(notification));
+  const notificationRedirect = notificationParams.size > 0 ? { forceRedirectUrl: `/?${notificationParams.toString()}` } : {};
   const signingUp = mode === 'sign-up';
   const title = signingUp ? 'Create an account' : 'Sign in';
   const loading = <LoadingState label={signingUp ? 'Loading sign-up' : 'Loading sign-in'} count={3} />;
@@ -51,7 +56,7 @@ function AuthPage({ mode }: { mode: 'sign-in' | 'sign-up' }) {
     return () => { document.title = previousTitle; };
   }, [title]);
 
-  if (isLoaded && isSignedIn) return <Navigate to="/" replace />;
+  if (isLoaded && isSignedIn) return <Navigate to="/" search={notification} replace />;
 
   return <main className="workspace-auth" aria-label={title}>
     <div className="workspace-auth-brand">
@@ -65,8 +70,8 @@ function AuthPage({ mode }: { mode: 'sign-in' | 'sign-up' }) {
       </header>
       <div className="workspace-auth-content">
         {!isLoaded ? loading : signingUp
-          ? <SignUp appearance={appearance} fallback={loading} routing="hash" signInUrl="/sign-in" />
-          : <SignIn appearance={appearance} fallback={loading} routing="hash" signUpUrl="/sign-up" />}
+          ? <SignUp appearance={appearance} fallback={loading} routing="hash" signInUrl="/sign-in" {...notificationRedirect} />
+          : <SignIn appearance={appearance} fallback={loading} routing="hash" signUpUrl="/sign-up" {...notificationRedirect} />}
       </div>
     </section>
   </main>;

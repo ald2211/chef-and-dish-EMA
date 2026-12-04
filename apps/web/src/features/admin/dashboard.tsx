@@ -2,15 +2,17 @@ import { useId, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import { useAuth } from '@clerk/react';
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowUpRight, ChevronRight, PackageCheck, PackageMinus, PackageSearch } from 'lucide-react';
-import { apiRequest, eventAuditResponseSchema, eventMissingStockResponseSchema, eventsResponseSchema, overviewResponseSchema, type EventAudit, type EventMissingStock } from '../../shared/api.js';
+import { apiRequest, dashboardInsightsResponseSchema, eventAuditResponseSchema, eventMissingStockResponseSchema, eventsResponseSchema, overviewResponseSchema, type EventAudit, type EventMissingStock, type EventSummary } from '../../shared/api.js';
 import { ErrorState, LoadingState } from '../../shared/components/data-state.js';
 import { ModalCloseButton } from '../../shared/components/modal.js';
 import { RefreshButton } from '../../shared/components/tooltip.js';
-import { Skeleton } from '../../shared/components/ui.js';
+import { Button, Skeleton } from '../../shared/components/ui.js';
 import { formatStockQuantity } from '../inventory/stock-quantity.js';
 import { AdminBilling } from './billing.js';
 import { AdminUserAccess } from './user-access.js';
 import { OverviewEventPicker } from './overview-event-picker.js';
+import { DashboardChartHeading, DashboardInsightsPanel } from './dashboard-insights.js';
+import type { DashboardEventTab } from './events.js';
 
 function requireToken(token: string | null): string {
   if (!token) throw new Error('Your session expired. Please sign in again.');
@@ -30,21 +32,29 @@ export type AdminSection = 'overview' | 'events' | 'stock-management' | 'user-ac
 const initialActivityCursors = { tripAfter: '', movementAfter: '', invoiceAfter: '', paymentAfter: '' };
 type ActivitySource = keyof typeof initialActivityCursors;
 
-export function AdminDashboard({ section, invoiceEventId, onSelect }: {
-  section: AdminSection; invoiceEventId: string | undefined; onSelect: (section: AdminSection, invoiceEventId?: string) => void
+export function AdminDashboard({ section, invoiceEventId, onSelect, onOpenEvent }: {
+  section: AdminSection; invoiceEventId: string | undefined; onSelect: (section: AdminSection, invoiceEventId?: string) => void;
+  onOpenEvent: (id: string, tab: DashboardEventTab) => void;
 }) {
   const { getToken } = useAuth();
   const queryClient = useQueryClient();
-  const [selectedEventId, setSelectedEventId] = useState('');
+  const [selectedEvent, setSelectedEvent] = useState<EventSummary | null>(null);
+  const selectedEventId = selectedEvent?.id ?? '';
   const [cursors, setCursors] = useState(initialActivityCursors);
 
   const overviewQuery = useQuery({
     queryKey: ['reports', 'overview'],
     queryFn: async () => apiRequest('/reports/overview', requireToken(await getToken()), overviewResponseSchema)
   });
+  const insightsQuery = useQuery({
+    queryKey: ['reports', 'dashboard'],
+    enabled: section === 'overview',
+    queryFn: async ({ signal }) => apiRequest('/reports/dashboard', requireToken(await getToken()), dashboardInsightsResponseSchema, { signal })
+  });
   const eventsQuery = useQuery({
-    queryKey: ['events'],
-    queryFn: async () => apiRequest('/events', requireToken(await getToken()), eventsResponseSchema)
+    queryKey: ['events', 'billing'],
+    enabled: section === 'billing',
+    queryFn: async ({ signal }) => apiRequest('/events', requireToken(await getToken()), eventsResponseSchema, { signal })
   });
   const auditQuery = useQuery({
     queryKey: ['reports', 'event-audit', selectedEventId, cursors],
@@ -57,7 +67,7 @@ export function AdminDashboard({ section, invoiceEventId, onSelect }: {
     }
   });
   const overview = overviewQuery.data?.data;
-  const events = eventsQuery.data?.data ?? [];
+  const events = eventsQuery.data?.data ?? (selectedEvent ? [selectedEvent] : []);
   const audit = auditQuery.data?.data;
   const invoiceSummary = selectedEventId ? audit?.invoiceSummary : overview?.invoices;
   const invoiceQuery = selectedEventId ? auditQuery : overviewQuery;
@@ -68,24 +78,23 @@ export function AdminDashboard({ section, invoiceEventId, onSelect }: {
   return <div className="dashboard-grid">
     {section === 'overview' && <>
     <section className="section-heading">
-      <div><p className="eyebrow">ADMIN WORKSPACE</p><h1>Operations overview</h1><p className="muted">Current stock, invoices, and payments.</p></div>
-      <RefreshButton label="Refresh overview" refreshing={overviewQuery.isFetching || eventsQuery.isFetching || auditQuery.isFetching}
+      <div><p className="eyebrow">ADMIN WORKSPACE</p><h1>Operations overview</h1></div>
+      <RefreshButton label="Refresh overview" refreshing={overviewQuery.isFetching || insightsQuery.isFetching || auditQuery.isFetching}
         onRefresh={() => void queryClient.invalidateQueries({ predicate: (query) => query.queryKey[0] === 'reports' || query.queryKey[0] === 'events' })} />
     </section>
 
     <section className="overview-totals" aria-label="Operations totals">
-      {overviewQuery.isPending && <LoadingState label="Loading operations totals" layout="metrics" className="overview-workspace-metrics" />}
+      {overviewQuery.isPending && <LoadingState label="Loading operations totals" layout="metrics" count={4} className="overview-workspace-metrics" />}
       {overviewQuery.isError && <ErrorState title="Could not load operations totals" message={overviewQuery.error.message} onRetry={() => void overviewQuery.refetch()} retrying={overviewQuery.isFetching} />}
       {overview && <div className="overview-workspace-metrics">
         <Metric label="Events" value={String(overview.events.count)} detail="View events" onClick={() => onSelect('events')} />
         <Metric label="Available stock" value={String(overview.stock.available)} detail="View stock management" onClick={() => onSelect('stock-management')} />
         <Metric label="Out on event" value={String(overview.stock.outOnEvent)} detail="Units out or awaiting event close" />
+        <Metric label="Confirmed missing" value={String(overview.stock.missing)} detail="Pending restore across all events" />
       </div>}
-      <OverviewEventPicker events={events} value={selectedEventId} loading={eventsQuery.isPending}
-        onChange={(id) => { setSelectedEventId(id); setCursors(initialActivityCursors); }} />
-      {eventsQuery.isError && <p className="error-message" role="alert">{eventsQuery.error.message}</p>}
+      <OverviewEventPicker value={audit?.event ?? selectedEvent} onChange={(event) => { setSelectedEvent(event); setCursors(initialActivityCursors); }} />
       <div className="overview-event-metrics">
-        <MissingStockMetric key={selectedEventId} eventId={selectedEventId} eventName={events.find((event) => event.id === selectedEventId)?.name} stockItems={audit?.stock.items} />
+        <MissingStockMetric key={selectedEventId} eventId={selectedEventId} eventName={audit?.event.name ?? selectedEvent?.name} stockItems={audit?.stock.items} />
         <Metric label="Invoice balance due" value={invoiceSummary ? money(invoiceSummary.dueMinor) : '—'} detail={invoiceDetail} loading={invoiceQuery.isPending}
           onClick={() => onSelect('billing', selectedEventId)} />
       </div>
@@ -98,6 +107,12 @@ export function AdminDashboard({ section, invoiceEventId, onSelect }: {
       {auditQuery.isError && <ErrorState title="Could not load event activity" message={auditQuery.error.message} onRetry={() => void auditQuery.refetch()} retrying={auditQuery.isFetching} />}
       {audit && <EventActivity audit={audit} loading={auditQuery.isFetching} onNext={(source, cursor) => setCursors((value) => ({ ...value, [source]: cursor }))} />}
     </section>
+
+    {insightsQuery.isPending && <LoadingState label="Loading dashboard insights" layout="cards" count={3} />}
+    {insightsQuery.isError && <ErrorState title="Could not load dashboard insights" message="The schedule and payment charts could not be loaded."
+      onRetry={() => void insightsQuery.refetch()} retrying={insightsQuery.isFetching} />}
+    {insightsQuery.data && <DashboardInsightsPanel insights={insightsQuery.data.data} onOpenEvent={onOpenEvent}
+      onViewEvents={() => onSelect('events')} onViewUsers={() => onSelect('user-access')} />}
     </>}
     {section === 'user-access' && <AdminUserAccess />}
     {section === 'billing' && <AdminBilling events={events} invoiceEventId={invoiceEventId} />}
@@ -162,6 +177,8 @@ function MissingStockMetric({ eventId, eventName, stockItems = [] }: { eventId: 
     });
   });
   const confirmed = report?.status === 'CONFIRMED';
+  const chartItems = report ? [...report.items].sort((left, right) => right.missingQuantity - left.missingQuantity).slice(0, 6) : [];
+  const maxMissing = Math.max(1, ...chartItems.map(({ missingQuantity }) => missingQuantity));
   const loading = Boolean(eventId) && reportQuery.isPending;
   const counts = [
     { label: 'Total missing', value: report && report.remainingQuantity + report.restoredQuantity, Icon: PackageMinus },
@@ -204,7 +221,25 @@ function MissingStockMetric({ eventId, eventName, stockItems = [] }: { eventId: 
             <h3>{confirmed ? 'Item balances and billing' : 'Reported item balances'}</h3>
             {!confirmed && <p className="muted">Counts are based on reports until reconciliation is finalized.</p>}
             {confirmed && report.items.some((item) => item.invoices.length > 0) && <p className="muted">Payment amounts apply to the entire linked invoice.</p>}
-            <ul className="missing-stock-list">{report.items.map((item) => <li key={item.itemId}>
+            <DashboardChartHeading title="Missing stock by item" heading="h4" explanation={confirmed
+              ? 'Each bar shows the confirmed missing quantity for one item. The solid portion is restored, and the striped portion is pending restore. Select an item to see its details.'
+              : 'Each bar shows the quantity currently reported missing for one item. Reconciliation confirms the final counts. Select an item to see its details.'} />
+            <div className="dashboard-missing-chart" role="group" aria-label={report.items.length > chartItems.length ? 'Six items with the most missing stock' : 'Missing stock by item'}>
+              {chartItems.map((item) => <Button key={item.itemId} variant="ghost" onClick={() => {
+                const details = document.getElementById(`${dialogTitle}-item-${item.itemId}`);
+                details?.focus();
+              }}>
+                <strong>{item.itemName ?? 'Unknown item'}</strong>
+                <span className="dashboard-missing-track" aria-hidden="true">
+                  <span className="dashboard-positive-bar" style={{ width: `${item.restoredQuantity / maxMissing * 100}%` }} />
+                  <span className="dashboard-secondary-bar" style={{ width: `${item.remainingQuantity / maxMissing * 100}%` }} />
+                </span>
+                <small>{confirmed
+                  ? `${item.missingQuantity.toLocaleString('en-IN')} missing · ${item.restoredQuantity.toLocaleString('en-IN')} restored · ${item.remainingQuantity.toLocaleString('en-IN')} pending restore`
+                  : `${item.missingQuantity.toLocaleString('en-IN')} reported missing`}</small>
+              </Button>)}
+            </div>
+            <ul className="missing-stock-list">{report.items.map((item) => <li key={item.itemId} id={`${dialogTitle}-item-${item.itemId}`} tabIndex={-1}>
               <h4>{item.itemName ?? 'Unknown item'}</h4>
               <dl className="missing-stock-counts">
                 <div><dt>Missing</dt><dd>{item.missingQuantity.toLocaleString('en-IN')}</dd></div>

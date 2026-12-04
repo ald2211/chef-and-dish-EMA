@@ -5,7 +5,7 @@ import { toast } from 'sonner';
 import { EmptyState, ErrorState, LoadingState } from '../../shared/components/data-state.js';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
-import { apiRequest, apiRequestNoContent, eventAuditResponseSchema, eventSchema, eventStockLinesSchema, itemPageSchema } from '../../shared/api.js';
+import { ApiError, apiRequest, apiRequestNoContent, eventAuditResponseSchema, eventSchema, eventStockLinesSchema, itemPageSchema } from '../../shared/api.js';
 import { WorkspaceBreadcrumb } from '../../shared/components/workspace-breadcrumb.js';
 import { SearchablePicker } from '../../shared/components/searchable-picker.js';
 import { EventTripEntry } from '../inventory/event-trip-entry.js';
@@ -15,6 +15,7 @@ import { Button, Skeleton, Spinner } from '../../shared/components/ui.js';
 import { AdminEventReconciliation } from './inventory.js';
 import { AdminEventStockAllocation } from './event-stock-allocation.js';
 import { AdminEventInvoices } from './billing.js';
+import { EventDateFilter, formatEventDateRange, type EventDateRange } from './event-date-filter.js';
 
 const statusSchema = z.enum(['UPCOMING', 'ACTIVE', 'CLOSED']);
 const eventFormSchema = z.object({
@@ -45,7 +46,10 @@ const driversSchema = z.object({ data: z.array(z.object({ clerkUserId: z.string(
 const labels = { UPCOMING: 'Upcoming', ACTIVE: 'Active', CLOSED: 'Closed' };
 const eventStatusFilters = ['ALL', ...statusSchema.options] as const;
 type EventStatusFilter = (typeof eventStatusFilters)[number];
-const initialList: { search: string; status: EventStatusFilter; page: number } = { search: '', status: 'ALL', page: 1 };
+const noDateFilter: EventDateRange = { from: '', to: '' };
+const initialList: { search: string; status: EventStatusFilter; dates: EventDateRange; page: number } = {
+  search: '', status: 'ALL', dates: noDateFilter, page: 1
+};
 const eventPageSize = 50;
 const searchDelayMs = 300;
 const eventPageStaleTimeMs = 15_000;
@@ -60,7 +64,32 @@ function isoDate(value: string): string {
   return /^\d{2}\/\d{2}\/\d{4}$/.test(value) ? value.split('/').reverse().join('-') : '';
 }
 
-export function AdminEvents() {
+export type DashboardEventTab = 'overview' | 'drivers' | 'reconciliation';
+
+export function AdminEventFromDashboard({ eventId, tab, onBack, onUnavailable }: {
+  eventId: string; tab: DashboardEventTab; onBack: () => void; onUnavailable?: (() => void) | undefined;
+}) {
+  const { getToken } = useAuth();
+  const query = useQuery({
+    queryKey: ['events', 'detail', eventId],
+    retry: (failures, error) => !(error instanceof ApiError && (error.status === 404 || error.status === 403)) && failures < 2,
+    queryFn: async ({ signal }) => apiRequest(`/events/${eventId}`, tokenOrThrow(await getToken()), eventResponseSchema, { signal })
+  });
+  const unavailable = query.error instanceof ApiError && (query.error.status === 404 || query.error.status === 403);
+  useEffect(() => {
+    if (unavailable) onUnavailable?.();
+  }, [unavailable, onUnavailable]);
+  if (query.isPending) return <LoadingState label="Loading event details" layout="cards" />;
+  if (query.isError) return <div className="dashboard-grid">
+    <ErrorState title="Could not open event" message={query.error.message} onRetry={() => void query.refetch()} retrying={query.isFetching} />
+    <Button variant="outline" onClick={onBack}>Back to events</Button>
+  </div>;
+  return <AdminEvents key={eventId} initialEvent={query.data.data} initialTab={tab} />;
+}
+
+export function AdminEvents({ initialEvent = null, initialTab = 'overview' }: {
+  initialEvent?: z.infer<typeof eventSchema> | null; initialTab?: DashboardEventTab;
+} = {}) {
   const { getToken } = useAuth();
   const client = useQueryClient();
   const [search, setSearch] = useState('');
@@ -69,14 +98,17 @@ export function AdminEvents() {
   const eventSearch = useRef<HTMLInputElement>(null);
   const [modal, setModal] = useState<'create' | 'edit' | 'delete' | null>(null);
   const [selected, setSelected] = useState<z.infer<typeof pageSchema>['data'][number] | null>(null);
-  const [openedEvent, setOpenedEvent] = useState<z.infer<typeof pageSchema>['data'][number] | null>(null);
+  const [openedEvent, setOpenedEvent] = useState<z.infer<typeof pageSchema>['data'][number] | null>(initialEvent);
+  const [openedTab, setOpenedTab] = useState(initialTab);
   const query = useQuery({
-    queryKey: ['events', 'manage', list.search, list.status, list.page],
+    queryKey: ['events', 'manage', list.search, list.status, list.dates, list.page],
     staleTime: eventPageStaleTimeMs,
     queryFn: async ({ signal }) => {
       const params = new URLSearchParams({ limit: String(eventPageSize), page: String(list.page) });
       if (list.search) params.set('search', list.search);
       if (list.status !== 'ALL') params.set('status', list.status);
+      if (list.dates.from) params.set('from', list.dates.from);
+      if (list.dates.to) params.set('to', list.dates.to);
       return apiRequest(`/events/manage?${params}`, tokenOrThrow(await getToken()), pageSchema, { signal });
     }
   });
@@ -88,7 +120,8 @@ export function AdminEvents() {
   const lastPage = pageNumber >= totalPages;
   const previousPage = () => goToPage(pageNumber - 1);
   const nextPage = () => goToPage(pageNumber + 1);
-  const hasFilters = Boolean(list.search) || list.status !== 'ALL';
+  const hasDateFilter = Boolean(list.dates.from || list.dates.to);
+  const hasFilters = Boolean(list.search) || list.status !== 'ALL' || hasDateFilter;
 
   useEffect(() => {
     const term = search.trim();
@@ -179,6 +212,7 @@ export function AdminEvents() {
     onSave={(data) => save.mutate(data)} onClose={() => { setModal(null); setSelected(null); }} />;
   if (openedEvent) return <><EventDetails
     event={openedEvent}
+    initialTab={openedTab}
     driverNames={driverNames}
     drivers={driversQuery.data?.data ?? []}
     assigning={assign.isPending}
@@ -190,6 +224,7 @@ export function AdminEvents() {
     onChangeStatus={(status) => changeStatus.mutate({ event: openedEvent, status })}
     onBack={() => {
       setOpenedEvent(null);
+      setOpenedTab('overview');
       changeStatus.reset();
       assign.reset();
       window.requestAnimationFrame(() => (document.getElementById(`event-card-${openedEvent.id}`) ?? results.current)?.focus());
@@ -213,10 +248,18 @@ export function AdminEvents() {
         }}><X aria-hidden="true" size={16} /></Button></Tooltip>}
       </form>
       <div className="event-toolbar-actions">
-        <EventStatusMenu value={list.status} onChange={(status) => setList({ search: search.trim(), status, page: 1 })} />
+        <EventDateFilter value={list.dates} onChange={(dates) => setList((current) => ({ ...current, search: search.trim(), dates, page: 1 }))} />
+        <EventStatusMenu value={list.status} onChange={(status) => setList((current) => ({ ...current, search: search.trim(), status, page: 1 }))} />
         <Tooltip label="Add event"><Button className="event-add-action" size="icon" aria-label="Add event" onClick={createEvent}><CalendarPlus aria-hidden="true" size={19} /></Button></Tooltip>
       </div>
     </div>
+    {hasDateFilter && <Button variant="outline" className="event-date-filter-chip" aria-label={`Clear date filter for ${formatEventDateRange(list.dates)}`}
+      onClick={() => {
+        setList((current) => ({ ...current, dates: noDateFilter, page: 1 }));
+        eventSearch.current?.focus();
+      }}>
+      <CalendarDays size={15} aria-hidden="true" />{formatEventDateRange(list.dates)}<X size={14} aria-hidden="true" />
+    </Button>}
     <section ref={results} className="event-results" aria-label="Event results" tabIndex={-1}>
       {query.isPending ? <EventListSkeleton />
         : query.isError ? <ErrorState title="Could not load events" message={query.error.message} onRetry={() => void query.refetch()} retrying={query.isFetching} />
@@ -224,7 +267,7 @@ export function AdminEvents() {
           <div role="status">
             <CalendarDays size={23} aria-hidden="true" />
             <h2>No events found</h2>
-            <p className="muted">{hasFilters ? 'Try another name, location, or status.' : 'Add an event to get started.'}</p>
+            <p className="muted">{hasFilters ? 'Try another search or adjust your filters.' : 'Add an event to get started.'}</p>
           </div>
           {hasFilters && <Button variant="outline" onClick={resetFilters}><RotateCcw size={15} aria-hidden="true" />Clear filters</Button>}
         </div>
@@ -502,16 +545,23 @@ function EventStockItems({ totals, names }: { totals: ReadonlyMap<string, EventS
   </>;
 }
 
-function EventDetails({ event, driverNames, drivers, assigning, assignmentError, onAssign, onEventUpdated, statusChanging, statusError, onChangeStatus, onBack, onEdit }: { event: z.infer<typeof pageSchema>['data'][number]; driverNames: Map<string, string>; drivers: z.infer<typeof driversSchema>['data']; assigning: boolean; assignmentError: string | undefined; onAssign: (clerkUserId: string, onSuccess: () => void) => void; onEventUpdated: (event: z.infer<typeof eventSchema>) => void; statusChanging: boolean; statusError: string | undefined; onChangeStatus: (status: 'ACTIVE' | 'CLOSED') => void; onBack: () => void; onEdit: () => void }) {
+function EventDetails({ event, initialTab, driverNames, drivers, assigning, assignmentError, onAssign, onEventUpdated, statusChanging, statusError, onChangeStatus, onBack, onEdit }: { event: z.infer<typeof pageSchema>['data'][number]; initialTab: DashboardEventTab; driverNames: Map<string, string>; drivers: z.infer<typeof driversSchema>['data']; assigning: boolean; assignmentError: string | undefined; onAssign: (clerkUserId: string, onSuccess: () => void) => void; onEventUpdated: (event: z.infer<typeof eventSchema>) => void; statusChanging: boolean; statusError: string | undefined; onChangeStatus: (status: 'ACTIVE' | 'CLOSED') => void; onBack: () => void; onEdit: () => void }) {
   const needsDriver = event.status === 'UPCOMING' && event.assignedDriverClerkUserIds.length === 0;
   const { getToken } = useAuth();
   const heading = useRef<HTMLHeadingElement>(null);
   const tabsId = useId();
   useEffect(() => {
+    if (initialTab !== 'overview') {
+      const selectedTab = document.getElementById(`${tabsId}-tab-${initialTab}`);
+      const strip = selectedTab?.parentElement;
+      if (selectedTab && strip) {
+        strip.scrollLeft += selectedTab.getBoundingClientRect().left - strip.getBoundingClientRect().left;
+      }
+    }
     heading.current?.focus({ preventScroll: true });
     window.scrollTo(0, 0);
-  }, []);
-  const [tab, setTab] = useState<'overview' | 'allocation' | 'activity' | 'drivers' | 'invoices' | 'reconciliation'>('overview');
+  }, [initialTab, tabsId]);
+  const [tab, setTab] = useState<'overview' | 'allocation' | 'activity' | 'drivers' | 'invoices' | 'reconciliation'>(initialTab);
   const [confirmClose, setConfirmClose] = useState(false);
   const auditQuery = useQuery({
     queryKey: ['reports', 'event-audit', event.id, 'details'],
@@ -745,7 +795,7 @@ function DriverAssignmentForm({ compact = false, drivers, assigned, busy, assign
     submitEvent.preventDefault();
     if (selected && !busy) onAssign(driverId, () => setDriverId(''));
   }}>
-    {!compact && <h3>Assign a driver</h3>}
+    {!compact && <h2>Assign a driver</h2>}
     <SearchablePicker className="event-driver-picker" options={choices} value={driverId} onChange={setDriverId}
       label="Driver" listLabel="Available drivers" placeholder="Select driver" searchLabel="Search by name or email"
       noMatches="No drivers match your search." disabled={busy || choices.length === 0} />
@@ -785,6 +835,8 @@ function EventDriverAssignments({ event, driverNames, drivers, assigning, error,
   const closeRemoval = () => { if (!removeDriver.isPending) setDriverToRemove(null); };
   const assigned = new Set(event.assignedDriverClerkUserIds);
   return <section className="panel">
+    {event.status !== 'CLOSED' && <DriverAssignmentForm drivers={drivers} assigned={assigned} busy={assigning || removeDriver.isPending}
+      assigning={assigning} error={error} onAssign={onAssign} />}
     <div className="panel-heading event-driver-heading"><div><h2>Assigned drivers</h2><p className="muted">Assigned drivers can see this event in their driver app.</p></div>
       <span className="event-driver-count"><UsersRound size={15} aria-hidden="true" />{assigned.size}</span>
     </div>
@@ -808,9 +860,7 @@ function EventDriverAssignments({ event, driverNames, drivers, assigning, error,
         <button className="button button-danger" type="button" disabled={event.status !== 'UPCOMING' || removeDriver.isPending} aria-busy={removeDriver.isPending} onClick={() => removeDriver.mutate(driverToRemove)}>{removeDriver.isPending && <Spinner />}{removeDriver.isPending ? 'Removing…' : 'Remove driver'}</button>
       </div>
     </Modal>}
-    {event.status === 'CLOSED' ? <p className="muted">This event is closed, so driver assignments can no longer be changed.</p>
-      : <DriverAssignmentForm drivers={drivers} assigned={assigned} busy={assigning || removeDriver.isPending}
-        assigning={assigning} error={error} onAssign={onAssign} />}
+    {event.status === 'CLOSED' && <p className="muted">This event is closed, so driver assignments can no longer be changed.</p>}
   </section>;
 }
 

@@ -23,6 +23,7 @@ import { MongooseItemRepository } from '../infrastructure/mongoose-item-reposito
 import { MongooseEventRepository } from '../../events/infrastructure/mongoose-event-repository.js';
 import { getEvent } from '../../events/application/get-event.js';
 import { MAX_TRACKED_UNITS_PER_ITEM_LOCATION } from '../domain/stock.js';
+import type { WorkspacePush } from '../../notifications/application/workspace-push.js';
 
 export const inventoryRouter = Router();
 
@@ -30,6 +31,19 @@ const users = new MongooseUserRepository();
 const items = new MongooseItemRepository();
 const events = new MongooseEventRepository();
 const stockUnitOfWork = container.resolve<StockUnitOfWork>('stockUnitOfWork');
+const push = container.resolve<WorkspacePush>('workspacePush');
+
+function checkReconciliationPush(request: Request, eventId: string) {
+  push.afterSave(request.id, () => push.notifyReconciliationReady(eventId, {
+    ready: async (id) => {
+      const [unloaded, outstanding, reconciliation] = await Promise.all([
+        stockUnitOfWork.hasUnloadForEvent(id), stockUnitOfWork.listOutstandingForEvent(id), stockUnitOfWork.findReconciliationByEvent(id)
+      ]);
+      return unloaded && !reconciliation && outstanding.every((entry) => entry.remainingToReturnQuantity === 0);
+    },
+    claim: (id) => events.claimReconciliationPush(id)
+  }));
+}
 const createItemSchema = z
   .object({
     name: z.string().trim().min(1).max(160),
@@ -277,6 +291,7 @@ inventoryRouter.post('/unload-trips', async (request, response) => {
     stockUnitOfWork
   );
   response.status(result.replayed ? 200 : 201).json({ data: result.trip });
+  if (!result.replayed) checkReconciliationPush(request, event.id);
 });
 
 const eventReservationSchema = z.object({
@@ -386,6 +401,7 @@ inventoryRouter.post('/trips/:tripId/corrections', async (request, response) => 
     actorRole: actor.role
   }, stockUnitOfWork);
   response.status(result.replayed ? 200 : 201).json({ data: result.trip });
+  if (!result.replayed) checkReconciliationPush(request, event.id);
 });
 
 inventoryRouter.post('/events/:eventId/reconciliation', async (request, response) => {

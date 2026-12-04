@@ -14,17 +14,34 @@ function setup(status: EventRecord['status'], reconciled = false, assignedDriver
     listForActor: async () => [saved],
     findById: async () => saved,
     findAccessibleById: async () => saved,
-    update: async (_id, input) => { saved = { ...saved, ...input, startsAt: input.startsAt.toISOString() }; return saved; },
+    update: async (_id, input) => {
+      const previous = saved;
+      saved = { ...saved, ...input, startsAt: input.startsAt.toISOString() };
+      return { previous, event: saved };
+    },
     delete: async () => true,
-    assignDriver: async () => saved,
-    unassignDriverFromUpcoming: async () => saved,
+    assignDriver: async () => ({ previous: saved, event: saved }),
+    unassignDriverFromUpcoming: async () => ({ previous: saved, event: saved }),
     countAll: async () => 1
   };
-  const closeout = { hasFinalizedReconciliation: async () => reconciled, closeEvent: vi.fn(async (eventId: string, input: NewEvent) => events.update(eventId, input, 'ACTIVE')) };
+  const closeout = {
+    hasFinalizedReconciliation: async () => reconciled,
+    closeEvent: vi.fn(async (eventId: string, input: NewEvent) => (await events.update(eventId, input, 'ACTIVE'))?.event ?? null)
+  };
   return { events, closeout };
 }
 
 describe('updateEvent status transitions', () => {
+  it('reports a saved venue change once and skips title-only edits and repeated saves', async () => {
+    const { events, closeout } = setup('UPCOMING', false, ['user_driver']);
+    const notify = vi.fn();
+    const input = { ...eventInput, status: 'UPCOMING' as const, name: 'New title' };
+    await updateEvent(id, input, events, closeout, notify);
+    await updateEvent(id, { ...input, location: 'New hall' }, events, closeout, notify);
+    await updateEvent(id, { ...input, location: 'New hall' }, events, closeout, notify);
+    expect(notify).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ location: 'New hall', assignedDriverClerkUserIds: ['user_driver'] }));
+  });
+
   it('allows an upcoming event with an assigned driver to become active', async () => {
     const { events, closeout } = setup('UPCOMING', false, ['user_driver']);
     await expect(updateEvent(id, eventInput, events, closeout)).resolves.toMatchObject({ status: 'ACTIVE' });

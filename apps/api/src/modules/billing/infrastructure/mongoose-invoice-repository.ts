@@ -123,6 +123,25 @@ function isDuplicateKeyError(error: unknown): error is { code: number; keyPatter
 }
 
 export class MongooseInvoiceRepository implements InvoiceRepository, CustomerInvoiceReader {
+  async readDashboardCashActivity(start: Date, through: Date, timeZone: string) {
+    const pipeline = [
+      { $match: { createdAt: { $gte: start, $lte: through } } },
+      { $group: {
+        _id: { $dateToString: { date: '$createdAt', format: '%Y-%m-%d', timezone: timeZone } },
+        amountMinor: { $sum: { $toDecimal: '$amountMinor' } }
+      } }
+    ];
+    type AmountRow = { _id: string; amountMinor: Types.Decimal128 };
+    const [payments, waivers] = await Promise.all([
+      InvoicePaymentModel.aggregate<AmountRow>(pipeline).exec(),
+      InvoiceCreditNoteModel.aggregate<AmountRow>(pipeline).exec()
+    ]);
+    const toDailyAmounts = (rows: AmountRow[]) => rows.map(({ _id, amountMinor }) => ({
+      day: _id, amountMinor: decimalToSafeInteger(amountMinor.toString(), 'Dashboard cash amount exceeds the safe integer range.')
+    }));
+    return { payments: toDailyAmounts(payments), waivers: toDailyAmounts(waivers) };
+  }
+
   constructor(private readonly customerBilling: CustomerBillingLock<ClientSession> = new MongooseCustomerRepository()) {}
 
   async findIssuedCustomerIds(customerIds: string[]): Promise<string[]> {

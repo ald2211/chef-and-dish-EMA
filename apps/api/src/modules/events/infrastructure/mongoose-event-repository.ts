@@ -1,5 +1,5 @@
 import mongoose, { Types, type ClientSession } from 'mongoose';
-import type { EventRepository } from '../application/event-repository.js';
+import type { EventRepository, EventWrite } from '../application/event-repository.js';
 import type { EventListQuery, EventPage, EventRecord, NewEvent } from '../domain/event.js';
 import { EventModel } from './event-model.js';
 
@@ -40,13 +40,20 @@ export class MongooseEventRepository implements EventRepository {
 
   async listForAdmin(query: EventListQuery): Promise<EventPage> {
     const escapedSearch = query.search?.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    let request = EventModel.find();
+    let request = query.startsOnOrAfter || query.startsBefore
+      ? EventModel.find({ startsAt: {
+        ...(query.startsOnOrAfter ? { $gte: query.startsOnOrAfter } : {}),
+        ...(query.startsBefore ? { $lt: query.startsBefore } : {})
+      } })
+      : EventModel.find();
     if (query.status === 'UPCOMING') request = request.and([upcomingStatusFilter]);
     else if (query.status) request = request.where('status').equals(query.status);
-    if (escapedSearch) request = request.or([
-      { name: { $regex: escapedSearch, $options: 'i' } },
-      { location: { $regex: escapedSearch, $options: 'i' } }
-    ]);
+    if (escapedSearch) {
+      const match = { $regex: escapedSearch, $options: 'i' };
+      request = query.searchNameOnly
+        ? request.merge({ name: match })
+        : request.or([{ name: match }, { location: match }]);
+    }
     if (query.page !== undefined) {
       const count = await EventModel.countDocuments(request.getFilter()).exec();
       const totalPages = Math.max(1, Math.ceil(count / query.limit));
@@ -86,7 +93,7 @@ export class MongooseEventRepository implements EventRepository {
     return rows.map(toRecord);
   }
 
-  async update(id: string, event: NewEvent, expectedStatus: EventRecord['status']): Promise<EventRecord | null> {
+  async update(id: string, event: NewEvent, expectedStatus: EventRecord['status']): Promise<EventWrite | null> {
     const statusFilter = expectedStatus === 'UPCOMING'
       ? upcomingStatusFilter
       : { status: expectedStatus };
@@ -96,9 +103,9 @@ export class MongooseEventRepository implements EventRepository {
     const row = await EventModel.findOneAndUpdate(
       { _id: new Types.ObjectId(id), ...statusFilter, ...driverFilter },
       { $set: event },
-      { returnDocument: 'after', runValidators: true }
+      { returnDocument: 'before', runValidators: true }
     ).lean<EventRow>().exec();
-    return row ? toRecord(row) : null;
+    return row ? { previous: toRecord(row), event: toRecord({ ...row, ...event }) } : null;
   }
 
   async closeWithStockRelease(id: string, event: NewEvent, release: (session: ClientSession) => Promise<void>): Promise<EventRecord | null> {
@@ -122,25 +129,49 @@ export class MongooseEventRepository implements EventRepository {
     return result.deletedCount === 1;
   }
 
-  async assignDriver(id: string, clerkUserId: string): Promise<EventRecord | null> {
-    const row = await EventModel.findByIdAndUpdate(
+  async assignDriver(id: string, clerkUserId: string): Promise<EventWrite | null> {
+    const row = await EventModel.findOneAndUpdate(
       { _id: new Types.ObjectId(id), status: { $ne: 'CLOSED' } },
       { $addToSet: { assignedDriverClerkUserIds: clerkUserId } },
-      { new: true, runValidators: true }
+      { returnDocument: 'before', runValidators: true }
     ).lean<EventRow>().exec();
-    return row ? toRecord(row) : null;
+    if (!row) return null;
+    const previous = toRecord(row);
+    return { previous, event: { ...previous, assignedDriverClerkUserIds: [...new Set([...previous.assignedDriverClerkUserIds, clerkUserId])] } };
   }
 
-  async unassignDriverFromUpcoming(id: string, clerkUserId: string): Promise<EventRecord | null> {
+  async unassignDriverFromUpcoming(id: string, clerkUserId: string): Promise<EventWrite | null> {
     const row = await EventModel.findOneAndUpdate(
       { _id: new Types.ObjectId(id), ...upcomingStatusFilter },
       { $pull: { assignedDriverClerkUserIds: clerkUserId } },
-      { returnDocument: 'after', runValidators: true }
+      { returnDocument: 'before', runValidators: true }
     ).lean<EventRow>().exec();
-    return row ? toRecord(row) : null;
+    if (!row) return null;
+    const previous = toRecord(row);
+    return { previous, event: { ...previous, assignedDriverClerkUserIds: previous.assignedDriverClerkUserIds.filter((id) => id !== clerkUserId) } };
+  }
+
+  async claimReconciliationPush(id: string): Promise<boolean> {
+    const result = await EventModel.updateOne(
+      { _id: new Types.ObjectId(id), status: 'ACTIVE', reconciliationPushClaimed: { $ne: true } },
+      { $set: { reconciliationPushClaimed: true } },
+      { timestamps: false }
+    ).exec();
+    return result.modifiedCount === 1;
   }
 
   countAll(): Promise<number> {
     return EventModel.countDocuments({}).exec();
+  }
+
+  async readDashboardEvents(start: Date, end: Date, limit: number) {
+    const unassignedFilter = { ...upcomingStatusFilter, 'assignedDriverClerkUserIds.0': { $exists: false } };
+    const [scheduled, active, unassigned, unassignedCount] = await Promise.all([
+      EventModel.find({ startsAt: { $gte: start, $lt: end } }).sort({ startsAt: 1, _id: 1 }).lean<EventRow[]>().exec(),
+      EventModel.find({ status: 'ACTIVE' }).sort({ startsAt: 1, _id: 1 }).lean<EventRow[]>().exec(),
+      EventModel.find(unassignedFilter).sort({ startsAt: 1, _id: 1 }).limit(limit).lean<EventRow[]>().exec(),
+      EventModel.countDocuments(unassignedFilter).exec()
+    ]);
+    return { scheduled: scheduled.map(toRecord), active: active.map(toRecord), unassigned: unassigned.map(toRecord), unassignedCount };
   }
 }

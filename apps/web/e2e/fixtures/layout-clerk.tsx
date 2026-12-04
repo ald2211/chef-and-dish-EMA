@@ -5,15 +5,15 @@ export function SignOutButton({ children }: PropsWithChildren) { return children
 
 type AuthAppearance = { elements?: Record<string, string> };
 
-export function SignIn({ appearance, signUpUrl }: { appearance?: AuthAppearance; signUpUrl: string }) {
-  return <AuthForm appearance={appearance} switchUrl={signUpUrl} signingUp={false} />;
+export function SignIn({ appearance, signUpUrl, forceRedirectUrl }: { appearance?: AuthAppearance; signUpUrl: string; forceRedirectUrl?: string }) {
+  return <AuthForm appearance={appearance} switchUrl={signUpUrl} signingUp={false} redirectUrl={forceRedirectUrl} />;
 }
 
-export function SignUp({ appearance, signInUrl }: { appearance?: AuthAppearance; signInUrl: string }) {
-  return <AuthForm appearance={appearance} switchUrl={signInUrl} signingUp />;
+export function SignUp({ appearance, signInUrl, forceRedirectUrl }: { appearance?: AuthAppearance; signInUrl: string; forceRedirectUrl?: string }) {
+  return <AuthForm appearance={appearance} switchUrl={signInUrl} signingUp redirectUrl={forceRedirectUrl} />;
 }
 
-function AuthForm({ appearance, switchUrl, signingUp }: { appearance?: AuthAppearance; switchUrl: string; signingUp: boolean }) {
+function AuthForm({ appearance, switchUrl, signingUp, redirectUrl }: { appearance?: AuthAppearance; switchUrl: string; signingUp: boolean; redirectUrl: string | undefined }) {
   const styles = appearance?.elements;
   return <div className={styles?.rootBox}>
     <div className={styles?.cardBox}>
@@ -22,7 +22,13 @@ function AuthForm({ appearance, switchUrl, signingUp }: { appearance?: AuthAppea
           <h1 className={styles?.headerTitle}>{signingUp ? 'Create your account' : 'Sign in to Chef & Dish'}</h1>
           <p className={styles?.headerSubtitle}>Continue to the workspace</p>
         </div>
-        <form onSubmit={(event) => event.preventDefault()} className={styles?.form}>
+        <form onSubmit={(event) => {
+          event.preventDefault();
+          if (redirectUrl) {
+            sessionStorage.removeItem('chef-and-dish-layout-signed-out');
+            window.location.assign(redirectUrl);
+          }
+        }} className={styles?.form}>
           <label>Email address<input name="email" type="email" autoComplete="email" required className={styles?.formFieldInput} /></label>
           <label>Password<input name="password" type="password" autoComplete={signingUp ? 'new-password' : 'current-password'} required className={styles?.formFieldInput} /></label>
           <button type="submit" className={`button ${styles?.formButtonPrimary ?? ''}`}>Continue</button>

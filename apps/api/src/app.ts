@@ -19,6 +19,7 @@ import { inventoryRouter } from './modules/inventory/presentation/routes.js';
 import { customersRouter } from './modules/customers/presentation/routes.js';
 import { billingRouter } from './modules/billing/presentation/routes.js';
 import { reportingRouter } from './modules/reporting/presentation/routes.js';
+import { notificationsRouter } from './modules/notifications/presentation/routes.js';
 
 if (env.SENTRY_DSN) Sentry.init({ dsn: env.SENTRY_DSN, environment: env.NODE_ENV, sendDefaultPii: false, tracesSampleRate: env.NODE_ENV === 'production' ? 0.1 : 0 });
 
@@ -52,6 +53,7 @@ app.use('/api/v1/inventory', inventoryRouter);
 app.use('/api/v1/customers', customersRouter);
 app.use('/api/v1/invoices', billingRouter);
 app.use('/api/v1/reports', reportingRouter);
+app.use('/api/v1/notifications', notificationsRouter);
 if (env.NODE_ENV !== 'production') {
   app.get('/api/openapi.json', (_request, response) => response.json(openApiDocument));
   app.use('/api/docs', swaggerUi.serve, swaggerUi.setup(openApiDocument));

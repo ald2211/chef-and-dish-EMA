@@ -1,6 +1,6 @@
 import type { UserRepository } from '../application/user-repository.js';
 import { nextUserAccess } from '../application/change-user-access.js';
-import type { IdentityUser, SignedInProfile, UserAccessAudit, UserAccessChange } from '../domain/user.js';
+import type { AuthorizedIdentityUser, IdentityUser, SignedInProfile, UserAccessAudit, UserAccessChange } from '../domain/user.js';
 import { UserAccessAuditModel, UserAccessGuardModel, UserModel } from './user-model.js';
 import { AppError } from '../../../shared/errors/app-error.js';
 
@@ -27,6 +27,15 @@ function toUser(record: StoredUser): IdentityUser {
 }
 
 export class MongooseUserRepository implements UserRepository {
+  async listNotificationAdmins(): Promise<AuthorizedIdentityUser[]> {
+    const records = await UserModel.find({ role: 'ADMIN', ...enabledAccess }).select(userProjection).lean<StoredUser[]>().exec();
+    return records.map((record) => ({ ...toUser(record), role: 'ADMIN' }));
+  }
+
+  countAwaitingVerification(): Promise<number> {
+    return UserModel.countDocuments({ verified: false, active: true, blocked: { $ne: true } }).exec();
+  }
+
   async findByClerkUserId(clerkUserId: string): Promise<IdentityUser | null> {
     const record = await UserModel.findOne({ clerkUserId }).select(userProjection).lean<StoredUser>().exec();
     return record ? toUser(record) : null;

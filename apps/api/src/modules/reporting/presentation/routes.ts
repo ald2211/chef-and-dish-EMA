@@ -6,21 +6,22 @@ import { env } from '../../../shared/config/env.js';
 import { AppError } from '../../../shared/errors/app-error.js';
 import { resolveIdentity } from '../../identity/application/resolve-identity.js';
 import type { AuthorizedIdentityUser } from '../../identity/domain/user.js';
-import { MongooseUserRepository } from '../../identity/infrastructure/mongoose-user-repository.js';
-import { MongooseEventRepository } from '../../events/infrastructure/mongoose-event-repository.js';
+import type { UserRepository } from '../../identity/application/user-repository.js';
+import type { EventRepository } from '../../events/application/event-repository.js';
 import type { StockUnitOfWork } from '../../inventory/application/stock-unit-of-work.js';
 import { MongooseItemRepository } from '../../inventory/infrastructure/mongoose-item-repository.js';
-import { MongooseInvoiceRepository } from '../../billing/infrastructure/mongoose-invoice-repository.js';
+import type { InvoiceRepository } from '../../billing/application/invoice-repository.js';
 import { getEventAudit } from '../application/get-event-audit.js';
 import { getEventMissingStock } from '../application/get-event-missing-stock.js';
 import { getOperationsOverview } from '../application/get-operations-overview.js';
+import { getDashboardInsights, type DashboardBillingReader, type DashboardEventReader, type DashboardStockReader, type DashboardUserReader } from '../application/get-dashboard-insights.js';
 
 export const reportingRouter = Router();
-const users = new MongooseUserRepository();
-const events = new MongooseEventRepository();
-const stock = container.resolve<StockUnitOfWork>('stockUnitOfWork');
+const users = container.resolve<UserRepository & DashboardUserReader>('userRepository');
+const events = container.resolve<EventRepository & DashboardEventReader>('eventRepository');
+const stock = container.resolve<StockUnitOfWork & DashboardStockReader>('stockUnitOfWork');
 const items = new MongooseItemRepository();
-const invoices = new MongooseInvoiceRepository();
+const invoices = container.resolve<InvoiceRepository & DashboardBillingReader>('invoiceRepository');
 const eventIdSchema = z.string().regex(/^[0-9a-fA-F]{24}$/).transform((id) => id.toLowerCase());
 const overviewQuery = z.object({}).strict();
 const eventAuditQuery = z.object({
@@ -53,6 +54,13 @@ reportingRouter.get('/overview', async (request, response) => {
   overviewQuery.parse(request.query);
   const overview = await getOperationsOverview(events, stock, invoices);
   response.status(200).json({ data: overview });
+});
+
+reportingRouter.get('/dashboard', async (request, response) => {
+  await authenticatedAdmin(request);
+  overviewQuery.parse(request.query);
+  const insights = await getDashboardInsights(events, stock, invoices, users);
+  response.set('Cache-Control', 'private, no-store').status(200).json({ data: insights });
 });
 
 reportingRouter.get('/events/:eventId/audit', async (request, response) => {

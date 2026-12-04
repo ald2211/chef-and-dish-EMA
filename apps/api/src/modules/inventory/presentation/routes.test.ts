@@ -25,7 +25,8 @@ vi.mock('../../../container/register.js', () => ({
     resolve: () => ({
       listReservationsForEvent: mocks.listReservations,
       listOutstandingForEvent: mocks.listOutstanding,
-      hasUnloadForEvent: mocks.hasUnloadForEvent
+      hasUnloadForEvent: mocks.hasUnloadForEvent,
+      afterSave: vi.fn()
     })
   }
 }));

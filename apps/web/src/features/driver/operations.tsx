@@ -61,10 +61,10 @@ function validateUnloadLine(line: TripLineForm, duplicate: boolean, limit: numbe
   return undefined;
 }
 
-export function DriverOperations() {
+export function DriverOperations({ initialEventId = '', assignmentRemoved = false }: { initialEventId?: string; assignmentRemoved?: boolean }) {
   const { getToken, userId } = useAuth();
   const queryClient = useQueryClient();
-  const [eventId, setEventId] = useState('');
+  const [eventId, setEventId] = useState(initialEventId);
   const [operation, setOperation] = useState<'LOAD' | 'UNLOAD'>('LOAD');
   const [lines, setLines] = useState<TripLineForm[]>([]);
   const [idempotencyKey, setIdempotencyKey] = useState(newIdempotencyKey);
@@ -84,20 +84,21 @@ export function DriverOperations() {
   // Use the same descending event ID order as the admin's Events list.
   const events = useMemo(() => [...(eventsQuery.data?.data ?? [])].sort((left, right) => right.id.localeCompare(left.id)), [eventsQuery.data]);
   const selectedEvent = events.find((event) => event.id === eventId);
+  const accessibleEventId = selectedEvent?.id ?? '';
   const stockRefreshInterval = selectedEvent?.status === 'ACTIVE' ? eventStockRefreshMs : false;
   const itemsQuery = useInfiniteQuery({
     queryKey: ['inventory', 'items'], initialPageParam: 'first',
     queryFn: async ({ pageParam }) => { const params = new URLSearchParams({ limit: '100' }); if (pageParam !== 'first') params.set('after', pageParam); return apiRequest(`/inventory/items?${params}`, requireToken(await getToken()), itemPageSchema); },
     getNextPageParam: (lastPage) => lastPage.pagination.nextCursor ?? undefined
   });
-  const allocationsQuery = useEventAllocations(eventId, selectedEvent?.status === 'CLOSED' ? false : eventStockRefreshMs);
+  const allocationsQuery = useEventAllocations(accessibleEventId, selectedEvent?.status === 'CLOSED' ? false : eventStockRefreshMs);
   const outstandingQuery = useQuery({
-    queryKey: ['inventory', 'outstanding', eventId], enabled: Boolean(eventId),
+    queryKey: ['inventory', 'outstanding', eventId], enabled: Boolean(accessibleEventId),
     refetchInterval: stockRefreshInterval,
     queryFn: async () => apiRequest(`/inventory/events/${eventId}/outstanding`, requireToken(await getToken()), eventStockLinesSchema)
   });
   const tripsQuery = useQuery({
-    queryKey: ['inventory', 'trips', eventId], enabled: Boolean(eventId),
+    queryKey: ['inventory', 'trips', eventId], enabled: Boolean(accessibleEventId),
     refetchInterval: stockRefreshInterval,
     queryFn: async () => apiRequest(`/inventory/events/${eventId}/trips?limit=100`, requireToken(await getToken()), tripListSchema)
   });
@@ -261,8 +262,10 @@ export function DriverOperations() {
     totals.set(line.itemId, total);
   }
 
-  if (!eventId) return <div className="driver-layout driver-workspace">
-    <section className="section-heading driver-heading"><div><p className="eyebrow">DRIVER WORKSPACE</p><h1>Your events</h1><p className="muted">Open an event to load or return equipment and review its trip history.</p></div><span className="driver-live-badge"><i /> Live stock limits</span></section>
+  if (!selectedEvent) return <div className="driver-layout driver-workspace">
+    <section className="section-heading"><div><p className="eyebrow">DRIVER WORKSPACE</p><h1>Your events</h1><p className="muted">Open an event to load or return equipment and review its trip history.</p></div></section>
+    {assignmentRemoved && <p className="muted" role="status">An event assignment was removed.</p>}
+    {eventId && eventsQuery.isSuccess && <p className="muted" role="status">This event is no longer available.</p>}
     {eventsQuery.isPending && <LoadingState label="Loading your assigned events" layout="cards" className="driver-event-list" />}
     {eventsQuery.isError && <section className="panel"><ErrorState title="Could not load your assigned events" message={eventsQuery.error.message} onRetry={() => void eventsQuery.refetch()} retrying={eventsQuery.isFetching} /></section>}
     {!eventsQuery.isPending && !eventsQuery.isError && events.length === 0 && <section className="panel driver-empty"><strong>No events assigned yet</strong><span>Ask your admin to assign you to an event. It will appear here when it is ready.</span></section>}

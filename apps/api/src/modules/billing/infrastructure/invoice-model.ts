@@ -124,6 +124,7 @@ const invoiceCreditNoteSchema = new Schema<InvoiceCreditNoteDocument>({
 invoiceCreditNoteSchema.index({ idempotencyKey: 1 }, { unique: true });
 invoiceCreditNoteSchema.index({ creditNoteNumber: 1 }, { unique: true });
 invoiceCreditNoteSchema.index({ invoiceId: 1, _id: 1 });
+invoiceCreditNoteSchema.index({ createdAt: 1 });
 export const InvoiceCreditNoteModel = model<InvoiceCreditNoteDocument>('InvoiceCreditNote', invoiceCreditNoteSchema);
 
 interface CreditNoteSequenceDocument { year: number; value: number }
@@ -157,5 +158,6 @@ const invoicePaymentSchema = new Schema<InvoicePaymentDocument>({
 
 invoicePaymentSchema.index({ invoiceId: 1, _id: 1 });
 invoicePaymentSchema.index({ eventId: 1, _id: 1 });
+invoicePaymentSchema.index({ createdAt: 1 });
 
 export const InvoicePaymentModel = model<InvoicePaymentDocument>('InvoicePayment', invoicePaymentSchema);

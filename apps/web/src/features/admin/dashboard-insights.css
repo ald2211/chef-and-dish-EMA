@@ -1,0 +1,277 @@
+.dashboard-insights,
+.dashboard-chart-grid {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+
+.dashboard-insight-panel {
+  min-width: 0;
+  padding: clamp(14px, 3vw, 22px);
+}
+
+.dashboard-insight-panel h2 {
+  margin: 0;
+  font-size: 16px;
+}
+
+.dashboard-attention h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.dashboard-count {
+  border-radius: 6px;
+  padding: 2px 7px;
+  background: var(--soft);
+  color: var(--ink-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.dashboard-attention-group,
+.dashboard-attention > .dashboard-attention-trigger {
+  border-top: 1px solid var(--line);
+}
+
+.dashboard-attention .dashboard-attention-trigger {
+  display: grid;
+  grid-template-columns: auto 1fr auto auto;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 46px;
+  padding: 7px 2px;
+  border-radius: 0;
+  color: var(--ink);
+  text-align: start;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.dashboard-attention-trigger:focus-visible,
+.dashboard-chart-column:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.dashboard-attention-trigger svg { color: var(--ink-muted); }
+.dashboard-attention-trigger[aria-expanded="true"] .allocation-editor-chevron { transform: rotate(180deg); }
+
+.dashboard-event-previews {
+  display: grid;
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.dashboard-event-previews li + li {
+  border-top: 1px solid var(--line);
+}
+
+.dashboard-event-previews .button {
+  display: flex;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 46px;
+  gap: 8px;
+  padding: 6px 4px;
+  text-align: start;
+  color: var(--ink);
+}
+
+.dashboard-event-previews .button span,
+.dashboard-event-previews .button small {
+  display: block;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.dashboard-event-previews .button small {
+  color: var(--ink-muted);
+  font-weight: 400;
+}
+
+.dashboard-view-events { min-height: 44px; }
+
+.dashboard-chart-heading {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: "title help" "explanation explanation";
+  align-items: center;
+  column-gap: 6px;
+}
+
+.dashboard-chart-heading-with-controls {
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-template-areas: "title help controls" "explanation explanation explanation";
+}
+
+.dashboard-chart-title { grid-area: title; }
+.dashboard-chart-title h4 { margin: 0; font-size: 13px; }
+.dashboard-chart-controls { grid-area: controls; justify-self: start; }
+
+.dashboard-chart-heading .dashboard-chart-help {
+  grid-area: help;
+  width: 44px;
+  min-height: 44px;
+  color: var(--ink-muted);
+}
+
+.dashboard-chart-heading .dashboard-chart-help[aria-expanded="true"] {
+  background: var(--soft);
+  color: var(--ink);
+}
+
+.dashboard-chart-explanation {
+  grid-area: explanation;
+  margin-top: 6px;
+  padding: 9px 11px;
+  border-radius: 8px;
+  background: var(--soft);
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.dashboard-chart-heading p,
+.dashboard-chart-detail p {
+  margin: 4px 0 0;
+  color: var(--ink-muted);
+  font-size: 12px;
+}
+
+.dashboard-chart-range {
+  display: flex;
+  flex-shrink: 0;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.dashboard-chart-range .button {
+  min-width: 44px;
+  min-height: 40px;
+  padding: 5px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.dashboard-chart-range .button[aria-pressed="true"] {
+  background: var(--soft);
+  color: var(--ink);
+}
+
+.dashboard-bar-chart {
+  display: grid;
+  gap: 2px;
+  margin-top: 12px;
+}
+
+.dashboard-schedule-bars { grid-template-columns: repeat(7, minmax(0, 1fr)); }
+
+.dashboard-bar-chart .dashboard-chart-column {
+  display: grid;
+  grid-template-rows: 76px 24px;
+  justify-items: center;
+  align-items: stretch;
+  gap: 4px;
+  min-width: 0;
+  padding: 4px 0;
+  color: var(--ink-muted);
+}
+
+.dashboard-chart-column[aria-pressed="true"] {
+  background: var(--soft);
+  color: var(--ink);
+}
+
+.dashboard-chart-rail {
+  display: flex;
+  justify-content: center;
+  align-items: flex-end;
+  gap: 2px;
+  width: 100%;
+  border-bottom: 1px solid var(--border);
+}
+
+.dashboard-chart-rail > span {
+  width: min(29%, 13px);
+  border-radius: 3px 3px 0 0;
+}
+
+.dashboard-chart-label {
+  align-self: center;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+  white-space: normal;
+}
+
+.dashboard-positive-bar { background: var(--brand); }
+.dashboard-secondary-bar {
+  background: repeating-linear-gradient(135deg, var(--ink-muted) 0 2px, var(--border) 2px 4px);
+}
+
+.dashboard-chart-detail {
+  margin-top: 12px;
+  font-size: 13px;
+}
+
+.dashboard-chart-values {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 20px;
+  margin: 8px 0 0;
+}
+
+.dashboard-chart-values dt {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--ink-muted);
+  font-size: 11px;
+}
+
+.dashboard-chart-values dt span { width: 9px; height: 9px; border-radius: 2px; }
+.dashboard-chart-values dd { margin: 2px 0 0; font-weight: 700; font-variant-numeric: tabular-nums; }
+
+.dashboard-missing-chart {
+  display: grid;
+  gap: 6px;
+  margin: 8px 0 16px;
+}
+
+.dashboard-missing-chart .button {
+  display: grid;
+  justify-items: stretch;
+  justify-content: stretch;
+  gap: 5px;
+  width: 100%;
+  min-height: 48px;
+  padding: 6px 2px;
+  color: var(--ink);
+  text-align: start;
+  white-space: normal;
+}
+
+.dashboard-missing-track {
+  display: flex;
+  height: 7px;
+  overflow: hidden;
+  border-radius: 4px;
+  background: var(--line);
+}
+
+.dashboard-missing-chart small { color: var(--ink-muted); font-weight: 400; }
+
+@media (min-width: 900px) {
+  .dashboard-chart-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+}
+
+@media (max-width: 380px) {
+  .dashboard-chart-heading-with-controls {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "title help" "explanation explanation" "controls controls";
+    row-gap: 6px;
+  }
+}

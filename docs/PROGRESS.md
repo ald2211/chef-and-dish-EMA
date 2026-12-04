@@ -738,3 +738,35 @@ Immediate next slice: continue Phase 20 with isolated API persistence and browse
 - Web lint, typecheck, production build, 12 unit tests, and 14 Chromium layout checks passed. The browser suite uses a Clerk fixture and covers five viewport widths, keyboard focus, theme switching, invitation redirects, and accounts awaiting verification.
 - Both live Clerk forms rendered without horizontal overflow in the local app. The visual check did not submit credentials or create an account.
 - Tightened the form and footer spacing, aligned controls with the form edge, and replaced overlapping control shadows with a single visible focus outline. Web lint, typecheck, 12 unit tests, and 8 targeted browser checks passed. Confirmed the live forms at phone and desktop widths in light and dark themes.
+
+## Operations dashboard
+
+- Kept Operations Overview as the admin dashboard. Added links from task counts to event details and User Management, a seven-day event schedule, and weekly payments and waivers with 4- and 12-week views.
+- The dashboard uses India-local calendar days and weeks, reads payment and waiver transactions separately, and applies the existing stock return and reconciliation conditions. The event missing stock dialog shows restored and pending quantities by item with links to its details.
+- Added the admin-only `GET /reports/dashboard` contract and date indexes for scheduled events, payments and waivers. Existing data requires no backfill.
+- Verification covers the API date boundaries and access checks, and Chromium fixtures cover five viewport widths, chart selection, event navigation, and invoice and missing-stock shortcuts.
+- Added a touch-sized help control to each dashboard chart. Help explains the data and bar styles inline and closes by tapping the control again or pressing Escape while it has focus.
+- Moved Event Activity below the event selector and metrics and above Needs Attention. Attention rows reuse the workspace disclosure animation and respect reduced-motion preferences.
+
+## Event date filter
+
+- Added a date-range control to the admin Events toolbar. Either boundary can be left blank, and a matching start and end date filters to one day. Applying or clearing dates resets pagination and preserves search and status.
+- The Events API validates `from` and `to` and applies inclusive India-local dates before counting and paging results. The existing date index is reused. Operations Overview keeps its chart-specific period controls.
+- API and web lint and type checks, OpenAPI validation, 27 targeted API tests, 12 web unit tests, and two browser checks passed. Verified the date control at five viewport widths.
+- Operations Overview’s event picker can narrow its existing options to one India-local scheduled date. The compact calendar field has a screen-reader label. Date and name filters work together, and the dashboard keeps its current event until a new choice is made. Web lint, type checking, 12 unit tests, and four browser checks passed, including five picker widths and an India-midnight boundary case.
+- Operations Overview now opens the event picker with up to 50 events from the existing cursor endpoint. Scrolling or Load more fetches the next batch. Debounced search and the selected date apply to the server results, including older events, and preserve the event already used by the dashboard.
+- The cursor endpoint accepts `searchBy=name` for the picker. The Events list continues to search both event name and venue.
+- Lint, type checks, OpenAPI validation, 27 Events API tests, 12 web unit tests, and ten browser checks passed. Picker checks used 1,000 fixture events and covered automatic and manual paging, matches outside loaded pages, and the mobile Load more touch target.
+
+## Workspace push notifications
+
+- Added opt-in Web Push for driver assignment changes, event date or venue changes, and reconciliation readiness. Alerts use generic lock-screen text, and notification links pass through the existing access checks.
+- MongoDB stores up to three device subscriptions per user with expiry and removes invalid subscriptions when delivery returns 404 or 410. There is no saved inbox. One flag on eligible events prevents duplicate reconciliation alerts.
+- Configured the optional VAPID environment variables and documented setup in `docs/DEPLOYMENT.md`. No data backfill is required.
+- Lint, type checks, OpenAPI validation, 150 API tests, 12 web unit tests, and five Chromium checks passed. Verified the TTL index declaration and encrypted push request generation locally. Live delivery still requires configured VAPID keys and an opted-in device.
+- Verified that the Event Details Drivers tab uses the push-enabled assignment endpoint. Corrected its atomic status filter and added regression coverage for new assignments, repeats, and an event closing before the write.
+- Added a `/notification` entry point for push clicks. Valid event links open the event, links without an accessible target fall back to Events, and notification destinations survive sign-in.
+- Push clicks now support both notification URL paths. New push payloads include the title, text, and destination for compatibility with older workers. Opted-in devices refresh the workspace worker on load while keeping their subscription. Verified the replacement and generated notification text in Chromium, along with lint, type checks, nine notification API tests, 12 web unit tests, and six browser checks.
+- The workspace bell toggles push notifications for the current device. It shows a spinner during updates, ignores repeated taps until the request completes, and caches the configured public key for five minutes.
+- Removed the static stock badge from the driver Events page. The stock refresh and quantity checks still run. In admin Event Details, the assignment form now sits above the assigned-driver list.
+- Web lint, type checking, 12 unit tests, and seven Chromium checks passed. Browser coverage includes rapid taps, the bell spinner, device opt-in persistence, and assignment order at five viewport widths.
