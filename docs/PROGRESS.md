@@ -791,3 +791,17 @@ Immediate next slice: continue Phase 20 with isolated API persistence and browse
 ## Hostinger API build
 
 - Added the root `build:api` script for Hostinger's Build script dropdown. It builds the API workspace. Verified the local build and the compiled entry file.
+
+## Dummy data reset
+
+- Reset the Atlas application data in one transaction with explicit approval. Verified that the selected active, verified admin is the only remaining user and all application data collections are empty. The user access safeguard and database indexes remain in place. Resume the Clerk production sign-in check with the selected account.
+
+## Workspace invitation redirects
+
+- New email invitations sent from the workspace specify a redirect to an allowlisted frontend origin. The frontend continues to route the Clerk invitation ticket to sign-in or sign-up, and Clerk-hosted signup uses the configured Account Portal fallback.
+- API lint, type checking, OpenAPI validation, 14 identity route tests, and the browser invitation-parameter check passed locally. Apply the Account Portal fallback in Clerk and verify a fresh invitation after deployment.
+
+## Default role for new accounts
+
+- First sign-in now creates a Driver role with administrator verification pending. Verification enables Driver access for active, unblocked accounts. Existing roles and initial administrator bootstrapping require no migration.
+- Workspace lint, type checking, OpenAPI validation, and 18 identity tests passed.

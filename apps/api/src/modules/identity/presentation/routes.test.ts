@@ -29,7 +29,13 @@ vi.mock('@clerk/express', () => ({
     }
   }
 }));
-vi.mock('../../../shared/config/env.js', () => ({ env: { clerkConfigured: true, initialAdminClerkUserIds: new Set() } }));
+vi.mock('../../../shared/config/env.js', () => ({
+  env: {
+    clerkConfigured: true,
+    initialAdminClerkUserIds: new Set(),
+    corsOrigins: ['https://workspace.example.test', 'https://preview.example.test']
+  }
+}));
 vi.mock('../infrastructure/mongoose-user-repository.js', () => ({
   MongooseUserRepository: class {
     findByClerkUserId = mocks.findById;
@@ -44,7 +50,7 @@ app.use(express.json(), identityRouter, errorHandler);
 const server = createServer(app);
 let baseUrl: string;
 const admin = { clerkUserId: 'user_admin', role: 'ADMIN', verified: true, active: true, blocked: false };
-const pending = { clerkUserId: 'user_new', role: null, verified: false, active: true, blocked: false };
+const pending = { clerkUserId: 'user_new', role: 'DRIVER', verified: false, active: true, blocked: false };
 const signedInAt = Date.UTC(2026, 11, 1);
 const clerkProfile = {
   id: pending.clerkUserId, firstName: 'Taylor', lastName: 'Shah', primaryEmailAddress: { emailAddress: 'taylor@example.test' },
@@ -72,7 +78,7 @@ beforeEach(() => {
 });
 
 describe('sign-in and user management', () => {
-  it('registers a first sign-in without granting access, including an invited account', async () => {
+  it('registers a first sign-in and grants Driver access only after verification', async () => {
     mocks.getAuth.mockReturnValue({ userId: pending.clerkUserId });
     const response = await fetch(baseUrl + '/me');
     expect(response.status).toBe(403);
@@ -81,10 +87,16 @@ describe('sign-in and user management', () => {
       displayName: 'Taylor Shah', emailAddress: 'taylor@example.test'
     });
     expect(mocks.change).not.toHaveBeenCalled();
+
+    mocks.findById.mockResolvedValue({ ...pending, verified: true });
+    const verifiedResponse = await fetch(baseUrl + '/me');
+    expect(verifiedResponse.status).toBe(200);
+    expect(await verifiedResponse.json()).toEqual({ data: { clerkUserId: pending.clerkUserId, role: 'DRIVER' } });
+    expect(mocks.register).toHaveBeenCalledOnce();
   });
 
   it.each([
-    { overrides: { verified: true }, code: 'USER_ROLE_REQUIRED' },
+    { overrides: { verified: true, role: null }, code: 'USER_ROLE_REQUIRED' },
     { overrides: { verified: true, role: 'DRIVER', active: false }, code: 'USER_INACTIVE' },
     { overrides: { verified: true, role: 'DRIVER', blocked: true }, code: 'USER_BLOCKED' }
   ])('denies workspace access with $code', async ({ overrides, code }) => {
@@ -106,7 +118,7 @@ describe('sign-in and user management', () => {
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({
       data: [
-        { ...pending, displayName: 'Taylor Shah', lastSignedInAt: new Date(signedInAt).toISOString() },
+        { ...pending, role: null, displayName: 'Taylor Shah', lastSignedInAt: new Date(signedInAt).toISOString() },
         { ...pending, clerkUserId: 'user_local', verified: true, blocked: true, lastSignedInAt: null }
       ],
       pagination: { nextOffset: 5 }
@@ -142,20 +154,24 @@ describe('workspace email invitations', () => {
   const profile = { displayName: 'Taylor Shah', emailAddress: 'taylor@example.test' };
   const legacy = { id: 'inv_legacy', emailAddress: profile.emailAddress, status: 'pending', publicMetadata: { chefAndDishDriver: { ...profile, role: 'DRIVER' } } };
   const workspace = { ...legacy, id: 'inv_workspace', publicMetadata: { chefAndDishInvitation: profile } };
-  const send = (input: object) => fetch(baseUrl + '/users/invitations', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input)
+  const send = (input: object, origin?: string) => fetch(baseUrl + '/users/invitations', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', ...(origin ? { Origin: origin } : {}) }, body: JSON.stringify(input)
   });
 
-  it('creates a role-free invitation and asks Clerk to email it', async () => {
+  it.each([
+    [undefined, 'https://workspace.example.test/'],
+    ['https://preview.example.test', 'https://preview.example.test/'],
+    ['https://untrusted.example.test', 'https://workspace.example.test/']
+  ])('creates a role-free email invitation with an allowed redirect (%s)', async (origin, redirectUrl) => {
     mocks.getUserList.mockResolvedValue({ data: [] });
     mocks.getInvitationList.mockResolvedValue({ data: [] });
     mocks.createInvitation.mockResolvedValue(workspace);
 
-    const response = await send({ ...profile, emailAddress: 'Taylor@example.test' });
+    const response = await send({ ...profile, emailAddress: 'Taylor@example.test' }, origin);
     expect(response.status).toBe(201);
     expect(await response.json()).toEqual({ data: { id: workspace.id, emailAddress: profile.emailAddress, status: 'pending' } });
     expect(mocks.createInvitation).toHaveBeenCalledWith({
-      emailAddress: profile.emailAddress, notify: true, ignoreExisting: false,
+      emailAddress: profile.emailAddress, notify: true, ignoreExisting: false, redirectUrl,
       publicMetadata: { chefAndDishInvitation: profile }
     });
     expect(mocks.register).not.toHaveBeenCalled();

@@ -206,10 +206,14 @@ identityRouter.post(invitationPaths, invitationWriteLimit, async (request, respo
     next(new AppError(409, 'DRIVER_INVITATION_EXISTS', 'A pending invitation already exists for this email address.'));
     return;
   }
+  const requestOrigin = request.get('Origin');
+  const frontendOrigin = env.corsOrigins.find((origin) => origin === requestOrigin) ?? env.corsOrigins[0];
+  const redirectUrl = frontendOrigin ? URL.parse('/', frontendOrigin)?.href : undefined;
   const invitation = await clerkClient.invitations.createInvitation({
     emailAddress,
     ignoreExisting: false,
     notify: true,
+    ...(redirectUrl ? { redirectUrl } : {}),
     publicMetadata: { chefAndDishInvitation: { displayName: parsedBody.data.displayName, emailAddress } }
   });
   response.status(201).json({ data: { id: invitation.id, emailAddress: invitation.emailAddress, status: invitation.status } });

@@ -63,7 +63,7 @@ export class MongooseUserRepository implements UserRepository {
   }
 
   registerSignedInUser(clerkUserId: string, profile: SignedInProfile): Promise<IdentityUser> {
-    return this.createIfMissing({ clerkUserId, role: null, verified: false, active: true, blocked: false, ...profile });
+    return this.createIfMissing({ clerkUserId, role: 'DRIVER', verified: false, active: true, blocked: false, ...profile });
   }
 
   private async createIfMissing(user: IdentityUser): Promise<IdentityUser> {

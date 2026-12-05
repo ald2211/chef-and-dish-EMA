@@ -1,7 +1,7 @@
 const nullableUserRole = { type: ['string', 'null'], enum: ['ADMIN', 'DRIVER', null] };
 const legacyWarehouseId = { type: 'string', pattern: '^[0-9a-fA-F]{24}$', deprecated: true, description: 'Defaults to WH-ARK. If supplied, it must identify WH-ARK.' };
 
-const invitationOperations = { post: { summary: 'Invite a user by email (admin only)', description: 'The recipient must sign in and be verified by an administrator before they receive a workspace role.', security: [{ bearerAuth: [] }], requestBody: { required: true, content: { 'application/json': { schema: { $ref: '#/components/schemas/InviteUserRequest' } } } }, responses: {
+const invitationOperations = { post: { summary: 'Invite a user by email (admin only)', description: 'The invitation opens the allowed workspace origin that requested it, or the first configured origin. The recipient must sign in and be verified by an administrator before they receive a workspace role.', security: [{ bearerAuth: [] }], requestBody: { required: true, content: { 'application/json': { schema: { $ref: '#/components/schemas/InviteUserRequest' } } } }, responses: {
       '201': { description: 'Workspace invitation sent', content: { 'application/json': { schema: { $ref: '#/components/schemas/UserInvitationResponse' } } } },
       '400': { description: 'Name or email is invalid', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
       '401': { description: 'Authentication is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
@@ -67,7 +67,7 @@ export const openApiDocument = {
         }
       }
     },
-    '/me': { get: { summary: 'Register first sign-in and return the authorized application identity', security: [{ bearerAuth: [] }], responses: {
+    '/me': { get: { summary: 'Register first sign-in and return the authorized application identity', description: 'New users default to the Driver role and require administrator verification before accessing the workspace. Configured initial administrators retain their bootstrap access.', security: [{ bearerAuth: [] }], responses: {
       '200': { description: 'Authenticated identity returned', content: { 'application/json': { schema: { $ref: '#/components/schemas/IdentityResponse' } } } },
       '401': { description: 'Authentication is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
       '403': { description: 'USER_NOT_PROVISIONED, USER_ROLE_REQUIRED, USER_INACTIVE, or USER_BLOCKED', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },

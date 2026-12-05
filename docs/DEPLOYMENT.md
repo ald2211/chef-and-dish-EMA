@@ -51,6 +51,7 @@ The application depends on MongoDB transactions for stock, invoice issuance, and
 ## Release checks still requiring production values
 
 - Add the deployed web origin to the production Clerk instance's allowed origins/redirect configuration and verify sign-in, token refresh, and sign-out.
+- In Clerk Production, set the Account Portal sign-up and sign-in fallback redirects to the frontend's HTTPS URL. Workspace email invitations redirect to the request's allowlisted frontend origin or the first origin in `API_CORS_ORIGINS`.
 - Verify the configured CSP in a browser with Clerk login, bot protection, and API calls; collect browser CSP reports and tighten directives based on observed legitimate resources.
 - Confirm Atlas transaction support, least-privilege credentials, backups, and restore procedures.
 - Confirm the selected API host's Node 24 support, port handling, health-check behavior, logs, TLS egress, and graceful shutdown expectations.

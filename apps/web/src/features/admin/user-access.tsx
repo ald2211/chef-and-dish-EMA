@@ -293,7 +293,7 @@ const actionChanges: Record<Exclude<Action, 'details' | 'role'>, AccessChange> =
   activate: { active: true }, deactivate: { active: false }
 };
 const actionDescriptions: Record<Exclude<Action, 'details' | 'role'>, string> = {
-  verify: 'Verification lets an administrator assign this user a workspace role.',
+  verify: 'After verification, an active, unblocked user can use their assigned workspace role.',
   block: 'Blocking stops this user from accessing the workspace until an administrator unblocks them.',
   unblock: 'Unblocking clears the block. Workspace access still requires an active, verified account with a role.',
   activate: 'Activation clears the inactive state. Workspace access still requires verification, a role, and an unblocked account.',
