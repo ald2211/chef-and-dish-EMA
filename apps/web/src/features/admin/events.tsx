@@ -83,12 +83,13 @@ export function AdminEventFromDashboard({ eventId, tab, onBack, onUnavailable }:
     <ErrorState title="Could not open event" message={query.error.message} onRetry={() => void query.refetch()} retrying={query.isFetching} />
     <Button variant="outline" onClick={onBack}>Back to events</Button>
   </div>;
-  return <AdminEvents key={eventId} initialEvent={query.data.data} initialTab={tab} />;
+  return <AdminEvents key={eventId} initialEvent={query.data.data} initialTab={tab} onBack={onBack} />;
 }
 
-export function AdminEvents({ initialEvent = null, initialTab = 'overview' }: {
-  initialEvent?: z.infer<typeof eventSchema> | null; initialTab?: DashboardEventTab;
-} = {}) {
+export function AdminEvents({ initialEvent, initialTab = 'overview', listEventId, onOpen, onBack }: {
+  initialEvent?: z.infer<typeof eventSchema>; initialTab?: DashboardEventTab;
+  listEventId?: string | undefined; onOpen?: (id: string) => void; onBack: () => void;
+}) {
   const { getToken } = useAuth();
   const client = useQueryClient();
   const [search, setSearch] = useState('');
@@ -97,8 +98,9 @@ export function AdminEvents({ initialEvent = null, initialTab = 'overview' }: {
   const eventSearch = useRef<HTMLInputElement>(null);
   const [modal, setModal] = useState<'create' | 'edit' | 'delete' | null>(null);
   const [selected, setSelected] = useState<z.infer<typeof pageSchema>['data'][number] | null>(null);
-  const [openedEvent, setOpenedEvent] = useState<z.infer<typeof pageSchema>['data'][number] | null>(initialEvent);
-  const [openedTab, setOpenedTab] = useState(initialTab);
+  const [eventUpdate, setEventUpdate] = useState<z.infer<typeof eventSchema> | null>(null);
+  const openedId = initialEvent?.id ?? listEventId;
+  const previousOpenId = useRef(openedId);
   const query = useQuery({
     queryKey: ['events', 'manage', list.search, list.status, list.dates, list.page],
     staleTime: eventPageStaleTimeMs,
@@ -112,6 +114,14 @@ export function AdminEvents({ initialEvent = null, initialTab = 'overview' }: {
     }
   });
   const events = query.data?.data ?? [];
+  const listEvent = events.find((event) => event.id === listEventId);
+  const detail = useQuery({
+    queryKey: ['events', 'detail', listEventId],
+    enabled: Boolean(listEventId && !listEvent),
+    retry: (failures, error) => !(error instanceof ApiError && (error.status === 404 || error.status === 403)) && failures < 2,
+    queryFn: async ({ signal }) => apiRequest(`/events/${listEventId}`, tokenOrThrow(await getToken()), eventResponseSchema, { signal })
+  });
+  const openedEvent = (eventUpdate?.id === openedId ? eventUpdate : null) ?? initialEvent ?? listEvent ?? detail.data?.data;
   const pagingBusy = query.isFetching || search.trim() !== list.search;
   const pageNumber = query.data?.pagination.page ?? list.page;
   const totalPages = query.data?.pagination.totalPages ?? pageNumber;
@@ -121,6 +131,16 @@ export function AdminEvents({ initialEvent = null, initialTab = 'overview' }: {
   const nextPage = () => goToPage(pageNumber + 1);
   const hasDateFilter = Boolean(list.dates.from || list.dates.to);
   const hasFilters = Boolean(list.search) || list.status !== 'ALL' || hasDateFilter;
+
+  useEffect(() => {
+    const previous = previousOpenId.current;
+    previousOpenId.current = openedId;
+    if (!previous || openedId) return;
+    setModal(null);
+    setSelected(null);
+    const frame = window.requestAnimationFrame(() => (document.getElementById(`event-card-${previous}`) ?? results.current)?.focus());
+    return () => window.cancelAnimationFrame(frame);
+  }, [openedId]);
 
   useEffect(() => {
     const term = search.trim();
@@ -143,7 +163,7 @@ export function AdminEvents({ initialEvent = null, initialTab = 'overview' }: {
         setList(initialList);
         focusResults();
       }
-      setOpenedEvent((current) => current?.id === data.id ? data : current);
+      if (openedId === data.id) setEventUpdate(data);
       setModal(null);
       setSelected(null);
       toast.success(selected ? 'Event updated.' : 'Event created.');
@@ -160,14 +180,17 @@ export function AdminEvents({ initialEvent = null, initialTab = 'overview' }: {
       await client.invalidateQueries({ queryKey: ['events'] });
     }
   });
-  const assign = useMutation({ mutationFn: async ({ eventId, clerkUserId }: { eventId: string; clerkUserId: string }) => apiRequestNoContent(`/events/${eventId}/drivers`, tokenOrThrow(await getToken()), { method: 'POST', body: JSON.stringify({ clerkUserId }) }), onSuccess: async (_result, { eventId, clerkUserId }) => { toast.success('Driver assigned.'); setOpenedEvent((current) => current?.id === eventId ? { ...current, assignedDriverClerkUserIds: [...new Set([...current.assignedDriverClerkUserIds, clerkUserId])] } : current); await client.invalidateQueries({ queryKey: ['events'] }); } });
+  const assign = useMutation({ mutationFn: async ({ eventId, clerkUserId }: { eventId: string; clerkUserId: string }) => apiRequestNoContent(`/events/${eventId}/drivers`, tokenOrThrow(await getToken()), { method: 'POST', body: JSON.stringify({ clerkUserId }) }), onSuccess: async (_result, { eventId, clerkUserId }) => { toast.success('Driver assigned.'); setEventUpdate((current) => {
+    const event = current?.id === eventId ? current : openedEvent;
+    return event?.id === eventId ? { ...event, assignedDriverClerkUserIds: [...new Set([...event.assignedDriverClerkUserIds, clerkUserId])] } : current;
+  }); await client.invalidateQueries({ queryKey: ['events'] }); } });
   const changeStatus = useMutation({
     mutationFn: async ({ event, status }: { event: z.infer<typeof pageSchema>['data'][number]; status: 'ACTIVE' | 'CLOSED' }) => apiRequest(
       `/events/${event.id}`, tokenOrThrow(await getToken()), eventResponseSchema,
       { method: 'PATCH', body: JSON.stringify({ name: event.name, startsAt: event.startsAt, location: event.location, status }) }
     ),
     onSuccess: async ({ data }, { event, status }) => {
-      setOpenedEvent((current) => current?.id === data.id ? data : current);
+      if (openedId === data.id) setEventUpdate(data);
       toast.success(`Event ${status === 'ACTIVE' ? 'started' : 'closed'}.`);
       await Promise.all([
         client.invalidateQueries({ queryKey: ['events'] }),
@@ -211,25 +234,27 @@ export function AdminEvents({ initialEvent = null, initialTab = 'overview' }: {
     onSave={(data) => save.mutate(data)} onClose={() => { setModal(null); setSelected(null); }} />;
   if (openedEvent) return <><EventDetails
     event={openedEvent}
-    initialTab={openedTab}
+    initialTab={initialTab}
     driverNames={driverNames}
     drivers={driversQuery.data?.data ?? []}
     assigning={assign.isPending}
     assignmentError={assign.isError ? assign.error.message : undefined}
     onAssign={(clerkUserId, onSuccess) => assign.mutate({ eventId: openedEvent.id, clerkUserId }, { onSuccess })}
-    onEventUpdated={(event) => setOpenedEvent((current) => current?.id === event.id && current.status === 'UPCOMING' ? event : current)}
+    onEventUpdated={(event) => { if (openedEvent.id === event.id && openedEvent.status === 'UPCOMING') setEventUpdate(event); }}
     statusChanging={changeStatus.isPending}
     statusError={changeStatus.isError ? changeStatus.error.message : undefined}
     onChangeStatus={(status) => changeStatus.mutate({ event: openedEvent, status })}
     onBack={() => {
-      setOpenedEvent(null);
-      setOpenedTab('overview');
       changeStatus.reset();
       assign.reset();
-      window.requestAnimationFrame(() => (document.getElementById(`event-card-${openedEvent.id}`) ?? results.current)?.focus());
+      onBack();
     }}
     onEdit={() => editEvent(openedEvent)}
   />{eventForm}</>;
+  if (listEventId) return detail.isError
+    ? <div className="dashboard-grid"><ErrorState title="Could not open event" message={detail.error.message} onRetry={() => void detail.refetch()} retrying={detail.isFetching} />
+      <Button variant="outline" onClick={onBack}>Back to events</Button></div>
+    : <LoadingState label="Loading event details" layout="cards" />;
   return <div className="dashboard-grid admin-events">
     <section className="section-heading"><h1>Events</h1></section>
     <div className="event-filters">
@@ -274,7 +299,7 @@ export function AdminEvents({ initialEvent = null, initialTab = 'overview' }: {
           drivers={driversQuery.data?.data ?? []} assigning={assign.isPending}
           assignmentError={assign.isError && assign.variables?.eventId === event.id ? assign.error.message : undefined}
           onAssign={(clerkUserId, onSuccess) => assign.mutate({ eventId: event.id, clerkUserId }, { onSuccess })}
-          onOpen={() => { assign.reset(); setOpenedEvent(event); }} onEdit={() => editEvent(event)}
+          onOpen={() => { assign.reset(); changeStatus.reset(); setEventUpdate(null); onOpen?.(event.id); }} onEdit={() => editEvent(event)}
           onDelete={() => { remove.reset(); setSelected(event); setModal('delete'); }} />)}</div>}
       {(events.length > 0 || pageNumber > 1) && <nav className="event-pagination" aria-label="Events pagination">
         <Button variant="ghost" size="icon" aria-label="First page" onClick={() => goToPage(1)} disabled={firstPage || pagingBusy}><ChevronsLeft size={17} aria-hidden="true" /></Button>

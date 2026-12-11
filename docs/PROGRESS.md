@@ -810,3 +810,9 @@ Immediate next slice: continue Phase 20 with isolated API persistence and browse
 
 - The Add and Edit Event dialogs use a directly tappable native date input over the calendar icon. The typed date still uses DD/MM/YYYY and existing validation. No API contract or data migration is required.
 - Web lint, type checking, 12 unit tests, and the targeted Chromium Playwright check passed. Verify the native picker on an iPhone after deploying the frontend.
+
+## Installed app back navigation
+
+- Admin sections and Admin and Driver event details now use browser history. In the installed workspace, a rightward swipe starting inside the left edge goes back within the workspace when a previous screen exists.
+- Web lint, type checking, 12 unit tests, and targeted Chromium navigation, notification, and trip checks passed.
+- No API contract or database changes. Verify the gesture on a physical iPhone after deployment.

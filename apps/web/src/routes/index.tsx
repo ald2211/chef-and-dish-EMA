@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect } from 'react';
 import { SignOutButton, UserButton, useAuth } from '@clerk/react';
 import { useQuery } from '@tanstack/react-query';
 import { createRoute, Navigate, useLocation } from '@tanstack/react-router';
@@ -7,9 +7,10 @@ import { BrandMark } from '../app/brand.js';
 import { LoadingState } from '../shared/components/data-state.js';
 import { ThemeToggle } from '../shared/components/theme-toggle.js';
 import { AdminLayout, DriverLayout } from '../app/workspace-layout.js';
+import { useInstalledBackSwipe, useWorkspaceHistory, type WorkspaceView } from '../app/workspace-history.js';
 import { ApiError, apiRequest, identityResponseSchema } from '../shared/api.js';
-import { AdminDashboard, type AdminSection } from '../features/admin/dashboard.js';
-import { AdminEventFromDashboard, AdminEvents, type DashboardEventTab } from '../features/admin/events.js';
+import { AdminDashboard } from '../features/admin/dashboard.js';
+import { AdminEventFromDashboard, AdminEvents } from '../features/admin/events.js';
 import { AdminStockManagement } from '../features/admin/stock-management.js';
 import { DriverOperations } from '../features/driver/operations.js';
 import { clearPushForOtherAccount, PushSettings } from '../features/notifications/push-settings.js';
@@ -73,12 +74,8 @@ function AccessNotice({ state, onRetry }: { state: keyof typeof accessNoticeCopy
 function HomePage() {
   const { getToken, isLoaded, isSignedIn, sessionId, userId } = useAuth();
   const searchStr = useLocation({ select: (location) => location.searchStr });
-  const [notification] = useState(() => readNotificationSearch(searchStr));
-  const [{ section: adminSection, invoiceEventId, eventEntry }, setAdminView] = useState<{
-    section: AdminSection; invoiceEventId?: string; eventEntry?: { id: string; tab: DashboardEventTab; fromNotification?: boolean };
-  }>(() => notification.notificationEvent
-    ? { section: 'events', eventEntry: { id: notification.notificationEvent, tab: notification.notificationTab ?? 'overview', fromNotification: true } }
-    : notification.notice ? { section: 'events' } : { section: 'overview' });
+  const notification = readNotificationSearch(searchStr);
+  const workspace = useWorkspaceHistory();
   useEffect(() => {
     if (!isLoaded) return;
     void clearPushForOtherAccount(isSignedIn ? userId : null).catch(() => {
@@ -95,6 +92,9 @@ function HomePage() {
       return apiRequest('/me', token, identityResponseSchema);
     }
   });
+  const identity = identityQuery.data?.data;
+  const role = identity?.role;
+  useInstalledBackSwipe(Boolean(isSignedIn && !identityQuery.isError && role && workspace.view?.role === role && workspace.canGoBack), workspace.back);
 
   if (!isLoaded) return <main className="auth-screen"><div className="access-card">
     <div className="access-brand"><BrandMark /><span>Chef &amp; Dish</span><ThemeToggle /></div>
@@ -108,8 +108,6 @@ function HomePage() {
 
   if (frontendPreview) return <AccessNotice state="preview" />;
 
-  const identity = identityQuery.data?.data;
-  const role = identity?.role;
   if (identityQuery.isFetching && (!role || identityQuery.isError)) return <AccessNotice state="checking" />;
   if (identityQuery.isError) {
     const code = identityQuery.error instanceof ApiError ? identityQuery.error.code : undefined;
@@ -123,21 +121,43 @@ function HomePage() {
 
   const accountId = identity.clerkUserId;
   const account = <><PushSettings key={accountId} userId={accountId} /><UserButton /></>;
-  if (role === 'ADMIN') return <AdminLayout active={adminSection} onSelect={(section) => setAdminView((current) => current.section === section && !current.eventEntry ? current : { section })} account={account}>
-    {adminSection === 'events' ? eventEntry
-      ? <AdminEventFromDashboard eventId={eventEntry.id} tab={eventEntry.tab} onBack={() => setAdminView({ section: 'events' })}
-        onUnavailable={eventEntry.fromNotification ? () => {
-          setAdminView({ section: 'events' });
-          toast.info('This event is no longer available.', { id: 'notification-event-unavailable' });
-        } : undefined} />
-      : <AdminEvents />
-      : adminSection === 'stock-management' ? <AdminStockManagement /> : <AdminDashboard section={adminSection} invoiceEventId={invoiceEventId}
-        onOpenEvent={(id, tab) => setAdminView({ section: 'events', eventEntry: { id, tab } })} onSelect={(section, eventId) => {
-      setAdminView(eventId === undefined ? { section } : { section, invoiceEventId: eventId });
-      if (eventId === undefined) window.requestAnimationFrame(() => document.getElementById('workspace-main')?.focus());
-    }} />}
-  </AdminLayout>;
+  if (role === 'ADMIN') {
+    const adminView = workspace.view?.role === 'ADMIN' ? workspace.view : undefined;
+    const adminSection = adminView?.section ?? (notification.notificationEvent || notification.notice ? 'events' : 'overview');
+    const eventEntry: Extract<WorkspaceView, { role: 'ADMIN' }>['eventEntry'] = adminView ? adminView.eventEntry : notification.notificationEvent ? {
+      id: notification.notificationEvent, tab: notification.notificationTab ?? 'overview', source: 'notification'
+    } : undefined;
+    const backToEvents = () => {
+      if (eventEntry?.source === 'list' && workspace.canGoBack) workspace.back();
+      else workspace.open({ role: 'ADMIN', section: 'events' }, true);
+    };
+    return <AdminLayout active={adminSection} onSelect={(section) => {
+      if (adminSection === section && eventEntry) backToEvents();
+      else if (adminSection !== section) workspace.open({ role: 'ADMIN', section });
+    }} account={account}>
+      {adminSection === 'events' ? eventEntry && eventEntry.source !== 'list'
+        ? <AdminEventFromDashboard eventId={eventEntry.id} tab={eventEntry.tab} onBack={backToEvents}
+          onUnavailable={eventEntry.source === 'notification' ? () => {
+            backToEvents();
+            toast.info('This event is no longer available.', { id: 'notification-event-unavailable' });
+          } : undefined} />
+        : <AdminEvents listEventId={eventEntry?.id} onBack={backToEvents}
+          onOpen={(id) => workspace.open({ role: 'ADMIN', section: 'events', eventEntry: { id, tab: 'overview', source: 'list' } })} />
+        : adminSection === 'stock-management' ? <AdminStockManagement /> : <AdminDashboard section={adminSection} invoiceEventId={adminView?.invoiceEventId}
+          onOpenEvent={(id, tab) => workspace.open({ role: 'ADMIN', section: 'events', eventEntry: { id, tab, source: 'dashboard' } })}
+          onSelect={(section, eventId) => {
+            workspace.open({ role: 'ADMIN', section, ...(eventId !== undefined && { invoiceEventId: eventId }) });
+            if (eventId === undefined) window.requestAnimationFrame(() => document.getElementById('workspace-main')?.focus());
+          }} />}
+    </AdminLayout>;
+  }
 
-  return <DriverLayout account={account}><DriverOperations initialEventId={notification.notificationEvent ?? ''}
-    assignmentRemoved={notification.notice === 'assignment-removed'} /></DriverLayout>;
+  const driverView = workspace.view?.role === 'DRIVER' ? workspace.view : undefined;
+  return <DriverLayout account={account}><DriverOperations eventId={driverView?.eventId ?? notification.notificationEvent ?? ''}
+    onOpen={(eventId) => workspace.open({ role: 'DRIVER', eventId })}
+    onBack={() => {
+      if (driverView && workspace.canGoBack) workspace.back();
+      else workspace.open({ role: 'DRIVER', eventId: '' }, true);
+    }}
+    assignmentRemoved={!driverView && notification.notice === 'assignment-removed'} /></DriverLayout>;
 }

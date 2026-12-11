@@ -331,6 +331,53 @@ test('the notification worker refreshes and shows a title with a safe workspace 
   ]);
 });
 
+for (const role of ['ADMIN', 'DRIVER'] as const) {
+  test(`workspace back and forward history works for ${role}`, async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.addInitScript(() => {
+      const matchMedia = window.matchMedia.bind(window);
+      window.matchMedia = (query) => {
+        const result = matchMedia(query);
+        if (query === '(display-mode: standalone)') Object.defineProperty(result, 'matches', { value: true });
+        return result;
+      };
+    });
+    await mockWorkspace(page, role);
+    await page.goto('/');
+    if (role === 'ADMIN') await page.getByRole('navigation', { name: 'Quick navigation' }).getByRole('button', { name: 'Events', exact: true }).click();
+    const list = page.getByRole('heading', { name: role === 'ADMIN' ? 'Events' : 'Your events', exact: true });
+    const eventCard = page.getByRole('button', { name: event.name, exact: role === 'ADMIN' });
+    await eventCard.click();
+    const detail = page.getByRole('heading', { name: event.name, exact: true });
+    await expect(detail).toBeVisible();
+
+    await page.evaluate(() => history.back());
+    await expect(list).toBeVisible();
+    await expect(eventCard).toBeFocused();
+    await page.evaluate(() => history.forward());
+    await expect(detail).toBeVisible();
+
+    async function swipe(dx: number, dy: number) {
+      await page.locator('#workspace-main').evaluate((target, movement) => {
+        const touch = (clientX: number, clientY: number) => new Touch({ identifier: 1, target, clientX, clientY });
+        const start = touch(28, 120);
+        const end = touch(28 + movement.dx, 120 + movement.dy);
+        target.dispatchEvent(new TouchEvent('touchstart', { touches: [start], bubbles: true, cancelable: true }));
+        target.dispatchEvent(new TouchEvent('touchmove', { touches: [end], bubbles: true, cancelable: true }));
+        target.dispatchEvent(new TouchEvent('touchend', { changedTouches: [end], bubbles: true, cancelable: true }));
+      }, { dx, dy });
+    }
+    await swipe(10, 110);
+    await expect(detail).toBeVisible();
+    await swipe(120, 10);
+    await expect(list).toBeVisible();
+    if (role === 'ADMIN') {
+      await swipe(120, 10);
+      await expect(page.getByRole('heading', { name: 'Operations overview', exact: true })).toBeVisible();
+    }
+  });
+}
+
 test('notification links without event details open the Events list', async ({ page }) => {
   await mockWorkspace(page, 'ADMIN');
   await page.goto('/notifications');

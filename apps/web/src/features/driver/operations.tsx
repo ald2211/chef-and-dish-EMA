@@ -62,10 +62,12 @@ function validateUnloadLine(line: TripLineForm, duplicate: boolean, limit: numbe
   return undefined;
 }
 
-export function DriverOperations({ initialEventId = '', assignmentRemoved = false }: { initialEventId?: string; assignmentRemoved?: boolean }) {
+export function DriverOperations({ eventId, onOpen, onBack, assignmentRemoved = false }: {
+  eventId: string; onOpen: (id: string) => void; onBack: () => void; assignmentRemoved?: boolean;
+}) {
   const { getToken, userId } = useAuth();
   const queryClient = useQueryClient();
-  const [eventId, setEventId] = useState(initialEventId);
+  const [formEventId, setFormEventId] = useState(eventId);
   const [operation, setOperation] = useState<'LOAD' | 'UNLOAD'>('LOAD');
   const [lines, setLines] = useState<TripLineForm[]>([]);
   const [idempotencyKey, setIdempotencyKey] = useState(newIdempotencyKey);
@@ -75,6 +77,25 @@ export function DriverOperations({ initialEventId = '', assignmentRemoved = fals
   const [correctionReason, setCorrectionReason] = useState('');
   const [correctionConflict, setCorrectionConflict] = useState(false);
   const eventHeading = useRef<HTMLHeadingElement>(null);
+  const previousEventId = useRef(eventId);
+  if (formEventId !== eventId) {
+    setFormEventId(eventId);
+    setOperation('LOAD');
+    setLines([]);
+    setIdempotencyKey(newIdempotencyKey());
+    setFeedback(null);
+    setShowUnloadErrors(false);
+    setCorrectionTripId(null);
+    setCorrectionReason('');
+    setCorrectionConflict(false);
+  }
+  useEffect(() => {
+    const previous = previousEventId.current;
+    previousEventId.current = eventId;
+    if (!previous || eventId) return;
+    const frame = window.requestAnimationFrame(() => document.getElementById(`driver-event-${previous}`)?.focus());
+    return () => window.cancelAnimationFrame(frame);
+  }, [eventId]);
   const eventQuery = useQuery({
     queryKey: ['events', 'driver', 'detail', eventId], enabled: Boolean(eventId),
     queryFn: async ({ signal }) => apiRequest(`/events/${eventId}`, requireToken(await getToken()), eventResponseSchema, { signal }),
@@ -202,13 +223,17 @@ export function DriverOperations({ initialEventId = '', assignmentRemoved = fals
     tripMutation.mutate({ body: parsed.data, correctionTripId, reason: correctionReason.trim(), operation }, {
       onSuccess: async (result) => {
         const missingCount = result.data.lines.reduce((sum, line) => sum + line.missingQuantity, 0);
-        setFeedback(null);
-        setShowUnloadErrors(false);
         const recorded = result.data.operation === 'LOAD' ? 'Load trip recorded.' : 'Unload trip recorded.';
         if (missingCount) toast.success(recorded, { description: `${missingCount} reported missing. An admin will review the report during reconciliation.` });
         else toast.success(recorded);
-        setLines(operation === 'LOAD' ? [] : [blankLine()]); setIdempotencyKey(newIdempotencyKey());
-        setCorrectionTripId(null); setCorrectionReason('');
+        if (previousEventId.current === eventId) {
+          setFeedback(null);
+          setShowUnloadErrors(false);
+          setLines(operation === 'LOAD' ? [] : [blankLine()]);
+          setIdempotencyKey(newIdempotencyKey());
+          setCorrectionTripId(null);
+          setCorrectionReason('');
+        }
         await Promise.all([
           queryClient.invalidateQueries({ queryKey: ['inventory', 'balances'] }),
           queryClient.invalidateQueries({ queryKey: ['inventory', 'event-allocations', eventId] }),
@@ -219,6 +244,10 @@ export function DriverOperations({ initialEventId = '', assignmentRemoved = fals
           queryClient.invalidateQueries({ queryKey: ['reports', 'event-missing-stock', eventId] })
         ]);
       }, onError: (error) => {
+        if (previousEventId.current !== eventId) {
+          toast.error(error.message);
+          return;
+        }
         if (correctionTripId && error instanceof ApiError && error.code === 'TRIP_NOT_LATEST') {
           setCorrectionConflict(true);
           setFeedback(null);
@@ -233,13 +262,6 @@ export function DriverOperations({ initialEventId = '', assignmentRemoved = fals
   }
   function updateLine(rowId: string, field: keyof Omit<TripLineForm, 'rowId'>, value: string) {
     changeForm(() => setLines((current) => current.map((line) => line.rowId === rowId ? { ...line, [field]: value } : line)));
-  }
-  function backToEvents() {
-    setEventId('');
-    setCorrectionTripId(null);
-    setCorrectionReason('');
-    setLines([blankLine()]);
-    window.requestAnimationFrame(() => document.getElementById(`driver-event-${eventId}`)?.focus());
   }
   async function beginCorrection(trip: (typeof tripPage)[number]) {
     const heading = eventHeading.current;
@@ -282,12 +304,12 @@ export function DriverOperations({ initialEventId = '', assignmentRemoved = fals
     {eventUnavailable && <p className="muted" role="status">This event is no longer available.</p>}
     {eventId && !eventUnavailable ? (eventQuery.isError
       ? <section className="panel"><ErrorState title="Could not open the event" message={eventQuery.error.message} onRetry={() => void eventQuery.refetch()} retrying={eventQuery.isFetching} />
-        <Button variant="outline" onClick={backToEvents}>Your events</Button></section>
+        <Button variant="outline" onClick={onBack}>Your events</Button></section>
       : <LoadingState label="Loading event details" layout="cards" className="driver-event-list" />) : <>
     {eventsQuery.isPending && <LoadingState label="Loading your assigned events" layout="cards" className="driver-event-list" />}
     {eventsQuery.isError && !eventsQuery.data && <section className="panel"><ErrorState title="Could not load your assigned events" message={eventsQuery.error.message} onRetry={() => void eventsQuery.refetch()} retrying={eventsQuery.isFetching} /></section>}
     {eventsQuery.isSuccess && events.length === 0 && <section className="panel driver-empty"><strong>No events assigned yet</strong><span>Ask your admin to assign you to an event. It will appear here when it is ready.</span></section>}
-    {events.length > 0 && <section className="driver-event-list">{events.map((event) => <button className="driver-event-card" id={`driver-event-${event.id}`} type="button" key={event.id} onClick={() => { setEventId(event.id); setOperation('LOAD'); setLines([]); setFeedback(null); setIdempotencyKey(newIdempotencyKey()); setCorrectionTripId(null); setCorrectionReason(''); }}>
+    {events.length > 0 && <section className="driver-event-list">{events.map((event) => <button className="driver-event-card" id={`driver-event-${event.id}`} type="button" key={event.id} onClick={() => onOpen(event.id)}>
       <span className={`status-badge ${event.status.toLowerCase()}`}>{event.status === 'UPCOMING' ? 'Upcoming' : event.status === 'ACTIVE' ? 'Active' : 'Closed'}</span><strong>{event.name}</strong><span className="driver-event-meta">{new Date(event.startsAt).toLocaleString()} · {event.location}</span><span className="driver-event-action">Open event <ArrowRight aria-hidden="true" size={17} /></span>
     </button>)}</section>}
     {eventsQuery.hasNextPage && <div className="list-more-row">
@@ -301,7 +323,7 @@ export function DriverOperations({ initialEventId = '', assignmentRemoved = fals
 
   const eventName = selectedEvent?.name ?? 'Event stock';
   return <div className="driver-layout driver-workspace driver-event-detail">
-    <WorkspaceBreadcrumb parentLabel="Events" currentLabel={eventName} backLabel="All events" onBack={backToEvents} disabled={tripMutation.isPending} />
+    <WorkspaceBreadcrumb parentLabel="Events" currentLabel={eventName} backLabel="All events" onBack={onBack} disabled={tripMutation.isPending} />
     <section className="driver-event-summary" aria-labelledby="driver-event-title">
       <div className="driver-event-summary-heading">
         <h1 id="driver-event-title" ref={eventHeading} tabIndex={-1}>{eventName}</h1>
@@ -326,7 +348,7 @@ export function DriverOperations({ initialEventId = '', assignmentRemoved = fals
         <button type="button" aria-pressed={operation === 'LOAD'} disabled={Boolean(correctionTripId) || tripMutation.isPending} className={operation === 'LOAD' ? 'toggle-button selected' : 'toggle-button'} onClick={() => changeOperation('LOAD')}><ArrowUpFromLine aria-hidden="true" size={16} />Load</button>
         <button type="button" aria-pressed={operation === 'UNLOAD'} disabled={Boolean(correctionTripId) || tripMutation.isPending} className={operation === 'UNLOAD' ? 'toggle-button selected' : 'toggle-button'} onClick={() => changeOperation('UNLOAD')}><ArrowDownToLine aria-hidden="true" size={16} />Unload return</button>
       </div></div>
-      <form className="trip-form" noValidate={operation === 'UNLOAD'} onSubmit={submitTrip}>
+      <form className="trip-form" aria-busy={tripMutation.isPending} noValidate={operation === 'UNLOAD'} onSubmit={submitTrip}>
         {choosingLoad && !nothingToLoad && <DriverDisclosure selectedCount={lines.length}>
           <p className="muted">Check the items on this trip and adjust the quantity for partial loads.</p>
           {checklist}
