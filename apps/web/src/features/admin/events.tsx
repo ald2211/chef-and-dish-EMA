@@ -300,7 +300,12 @@ export function AdminEvents({ initialEvent, initialTab = 'overview', listEventId
           assignmentError={assign.isError && assign.variables?.eventId === event.id ? assign.error.message : undefined}
           onAssign={(clerkUserId, onSuccess) => assign.mutate({ eventId: event.id, clerkUserId }, { onSuccess })}
           onOpen={() => { assign.reset(); changeStatus.reset(); setEventUpdate(null); onOpen?.(event.id); }} onEdit={() => editEvent(event)}
-          onDelete={() => { remove.reset(); setSelected(event); setModal('delete'); }} />)}</div>}
+          onDelete={() => {
+            if (event.status === 'CLOSED') return;
+            remove.reset();
+            setSelected(event);
+            setModal('delete');
+          }} />)}</div>}
       {(events.length > 0 || pageNumber > 1) && <nav className="event-pagination" aria-label="Events pagination">
         <Button variant="ghost" size="icon" aria-label="First page" onClick={() => goToPage(1)} disabled={firstPage || pagingBusy}><ChevronsLeft size={17} aria-hidden="true" /></Button>
         <Button variant="ghost" size="icon" aria-label="Previous page" onClick={previousPage} disabled={firstPage || pagingBusy}><ChevronLeft size={17} aria-hidden="true" /></Button>
@@ -688,7 +693,9 @@ function EventDetails({ event, initialTab, driverNames, drivers, assigning, assi
       id={`${tabsId}-panel-${section}`} aria-labelledby={`${tabsId}-tab-${section}`} />)}
     <div className="event-detail-panel" role="tabpanel" tabIndex={0}
       id={`${tabsId}-panel-${tab}`} aria-labelledby={`${tabsId}-tab-${tab}`}>
-    {tab === 'allocation' && <AdminEventStockAllocation key={event.id} eventId={event.id} eventName={event.name} eventStartsAt={event.startsAt} readOnly={event.status === 'CLOSED' || Boolean(audit?.stock.reconciliation)} />}
+    {tab === 'allocation' && <AdminEventStockAllocation key={event.id} eventId={event.id} eventName={event.name} eventStartsAt={event.startsAt}
+      readOnlyReason={event.status === 'CLOSED' ? 'This event is closed. You can review its allocation history.' :
+        audit?.stock.reconciliation ? 'Stock allocation is locked because reconciliation has been finalized.' : undefined} />}
     {tab === 'overview' && <>
       <section className="metric-grid event-detail-metrics">
         <Metric label="Items loaded" value={String(stockProgress.reduce((sum, total) => sum + total.loaded, 0))} detail="Units sent out with drivers" />
@@ -768,7 +775,11 @@ function EventCard({ event, driverNames, drivers, assigning, assignmentError, on
             onClick={() => { setAssignmentOpened(true); setAssignOpen((open) => !open); }}><UserRoundPlus aria-hidden="true" size={17} /></Button>
         </Tooltip>}
         <EventEditButton label={`Edit ${event.name}`} disabled={event.status !== 'UPCOMING'} onClick={onEdit} />
-        <Tooltip label="Delete event"><Button className="event-delete-action" variant="ghost" size="icon" aria-label={`Delete ${event.name}`} onClick={onDelete}><Trash2 aria-hidden="true" size={16} /></Button></Tooltip>
+        <EventActionTooltip label={event.status === 'CLOSED' ? 'Closed events cannot be deleted' : 'Delete event'} disabled={event.status === 'CLOSED'}>
+          <Button className="event-delete-action" variant="ghost" size="icon" aria-label={`Delete ${event.name}`} disabled={event.status === 'CLOSED'} onClick={onDelete}>
+            <Trash2 aria-hidden="true" size={16} />
+          </Button>
+        </EventActionTooltip>
       </div>
     </div>
     <div className="managed-event-metadata">

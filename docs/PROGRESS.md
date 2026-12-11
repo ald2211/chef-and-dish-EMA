@@ -820,3 +820,10 @@ Immediate next slice: continue Phase 20 with isolated API persistence and browse
 ## Driver Activity mobile layout
 
 - Admin event trip rows wrap long correction notes, give item names more space, and align quantities on narrow screens. The collapsible layout was checked in Chromium from 360px through 1440px. No API or database changes.
+
+## Closed event controls
+
+- Admins can allocate stock for upcoming and active events until reconciliation is finalized. The allocation tab explains when changes are locked and keeps the history visible.
+- Closed events keep the existing edit lock. The list disables deletion and the API returns `409 EVENT_CLOSED`. The database delete condition also protects an event that closes during the delete request.
+- Invoices remain visible in event details after close. Drafts, issuance, payments, and waivers remain available in Customers & billing. No migration is required.
+- Workspace lint, type checking, OpenAPI validation, 305 unit and API tests, and five targeted Chromium checks passed.

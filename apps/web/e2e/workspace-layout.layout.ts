@@ -1300,9 +1300,10 @@ test('admin loads event items into an invoice draft and enters one total discoun
   await expect(load).toBeDisabled();
 });
 
-test('admin adds a named missing item to an invoice draft', async ({ page }) => {
+test('admin adds a named missing item to an invoice draft for a closed event', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await mockWorkspace(page, 'ADMIN', { reconciled: true });
+  await page.route('**/api/v1/events/manage?*', (route) => route.fulfill({ json: { data: [{ ...event, status: 'CLOSED' }], pagination: eventPagination } }));
   const customerId = '64b000000000000000000009';
   const description = `${item.name} (missing)`;
   const line = { description, quantity: 2, linePriceMinor: 3000, shortageSource: { itemId, locationId } };
@@ -1332,7 +1333,7 @@ test('admin adds a named missing item to an invoice draft', async ({ page }) => 
   await form.getByRole('spinbutton', { name: 'Line price (INR)' }).fill('30');
   const submission = page.waitForRequest('**/invoices');
   await form.getByRole('button', { name: 'Save invoice draft' }).click();
-  expect((await submission).postDataJSON().lines).toEqual([line]);
+  expect((await submission).postDataJSON()).toMatchObject({ eventId, lines: [line] });
   await expect(page.getByRole('region', { name: /Notifications/ }).getByText('Invoice draft saved.', { exact: false })).toBeVisible();
 });
 
@@ -2075,22 +2076,34 @@ for (const width of widths) {
   });
 }
 
-test('active and closed event edit controls are locked in the list and details', async ({ page }) => {
+test('closed events lock edit, delete, and allocation controls while keeping invoices available', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await mockWorkspace(page, 'ADMIN');
   const closed = { ...upcomingEvent, status: 'CLOSED' };
   await page.route('**/api/v1/events/manage?*', (route) => route.fulfill({ json: { data: [event, closed], pagination: eventPagination } }));
+  await page.route('**/api/v1/invoices?*', (route) => route.fulfill({ json: { data: [], pagination } }));
   await page.goto('/');
   await page.getByRole('navigation', { name: 'Workspace navigation' }).getByRole('button', { name: 'Events', exact: true }).click();
   for (const entry of [event, closed]) {
     await expect(page.getByRole('button', { name: `Edit ${entry.name}`, exact: true })).toBeDisabled();
+    const deleteButton = page.getByRole('button', { name: `Delete ${entry.name}`, exact: true });
+    if (entry.status === 'CLOSED') await expect(deleteButton).toBeDisabled();
+    else await expect(deleteButton).toBeEnabled();
     await page.getByRole('button', { name: entry.name, exact: true }).click();
     await expect(page.getByRole('button', { name: 'Edit event', exact: true })).toBeDisabled();
+    await page.getByRole('tab', { name: 'Stock allocation' }).click();
+    const allocation = page.getByRole('button', { name: 'Manage allocation' });
+    if (entry.status === 'CLOSED') {
+      await expect(allocation).toHaveCount(0);
+      await expect(page.getByText('This event is closed. You can review its allocation history.')).toBeVisible();
+      await page.getByRole('tab', { name: 'Invoices', exact: true }).click();
+      await expect(page.getByRole('heading', { name: `Invoices for ${entry.name}` })).toBeVisible();
+    } else await expect(allocation).toBeEnabled();
     await page.getByRole('navigation', { name: 'Breadcrumb' }).getByRole('button', { name: 'All events' }).click();
   }
 });
 
-test('admin allocates stock and releases unused quantities from event details', async ({ page }, testInfo) => {
+test('admin allocates stock and releases unused quantities for an active event', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await mockWorkspace(page, 'ADMIN');
   await page.goto('/');
@@ -3393,6 +3406,7 @@ for (const width of [390, 1440]) {
     };
     const otherInvoice = { ...invoice, id: '64b000000000000000000013', eventId: upcomingEvent.id, invoiceNumber: 'INV-2026-003' };
     const payment = { id: 'shortcut-payment', amountMinor: 700000, paymentMethod: 'UPI', createdAt: event.startsAt };
+    await page.route('**/api/v1/events/manage?*', (route) => route.fulfill({ json: { data: [{ ...event, status: 'CLOSED' }], pagination: eventPagination } }));
     await page.route('**/customers?*', (route) => route.fulfill({ json: { data: [{ id: customerId, name: 'Riverside' }], pagination } }));
     await page.route('**/invoices?*', (route) => {
       const params = new URL(route.request().url()).searchParams;

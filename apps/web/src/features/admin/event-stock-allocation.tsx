@@ -22,7 +22,10 @@ const quantitySchema = z.string().trim().min(1, 'Enter a quantity.')
   .transform(Number)
   .pipe(z.int('Enter a whole number greater than zero.').min(1, 'Enter a whole number greater than zero.'));
 
-export function AdminEventStockAllocation({ eventId, eventName, eventStartsAt, readOnly }: { eventId: string; eventName: string; eventStartsAt: string; readOnly: boolean }) {
+export function AdminEventStockAllocation({ eventId, eventName, eventStartsAt, readOnlyReason }: {
+  eventId: string; eventName: string; eventStartsAt: string; readOnlyReason: string | undefined;
+}) {
+  const readOnly = readOnlyReason !== undefined;
   const { getToken } = useAuth();
   const client = useQueryClient();
   const allocations = useEventAllocations(eventId, readOnly ? false : 15_000);
@@ -136,7 +139,7 @@ export function AdminEventStockAllocation({ eventId, eventName, eventStartsAt, r
 
   return <section className="panel">
     <div className="panel-heading event-allocation-heading">
-      <div><h2>Stock allocation</h2><p className="muted">Assigned drivers share this checklist. Saved loads update the remaining quantities for everyone.</p></div>
+      <div><h2>Stock allocation</h2><p className="muted">{readOnlyReason ?? 'Assigned drivers share this checklist. Saved loads update the remaining quantities for everyone.'}</p></div>
       {shareUrl && <Tooltip label="Share on WhatsApp"><a className="button button-secondary button-icon event-allocation-share" aria-label="Share on WhatsApp" href={shareUrl} target="_blank" rel="noopener noreferrer"><MessageCircle size={19} aria-hidden="true" /></a></Tooltip>}
     </div>
     {!readOnly && <div className="event-allocation-editor" data-state={editorOpen ? 'open' : 'closed'}>

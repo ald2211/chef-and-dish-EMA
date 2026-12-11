@@ -30,6 +30,25 @@ describe('deleteEvent', () => {
     expect(deps.events.delete).not.toHaveBeenCalled();
   });
 
+  it('preserves a closed event even when it has no operational history', async () => {
+    const deps = dependencies();
+    deps.events.findAccessibleById.mockResolvedValue({ ...event, status: 'CLOSED' });
+    await expect(deleteEvent(event.id, 'user_admin', deps.events, deps.stock, deps.invoices, deps.hasPayrollHistoryForEvent))
+      .rejects.toMatchObject({ code: 'EVENT_CLOSED', statusCode: 409 });
+    expect(deps.stock.listMovementsForEvent).not.toHaveBeenCalled();
+    expect(deps.events.delete).not.toHaveBeenCalled();
+  });
+
+  it('reports a conflict when the event closes before the guarded delete', async () => {
+    const deps = dependencies();
+    deps.events.findAccessibleById.mockResolvedValueOnce({ ...event, status: 'ACTIVE' })
+      .mockResolvedValueOnce({ ...event, status: 'CLOSED' });
+    deps.events.delete.mockResolvedValue(false);
+    await expect(deleteEvent(event.id, 'user_admin', deps.events, deps.stock, deps.invoices, deps.hasPayrollHistoryForEvent))
+      .rejects.toMatchObject({ code: 'EVENT_CLOSED', statusCode: 409 });
+    expect(deps.events.delete).toHaveBeenCalledExactlyOnceWith(event.id);
+  });
+
   it('preserves events linked to legacy payroll records', async () => {
     const deps = dependencies();
     deps.hasPayrollHistoryForEvent.mockResolvedValue(true);

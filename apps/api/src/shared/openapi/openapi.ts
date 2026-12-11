@@ -347,8 +347,8 @@ export const openApiDocument = {
       '403': { description: 'Administrator access is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
       '404': { description: 'Event not found', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
       '409': { description: 'EVENT_EDIT_LOCKED for active or closed event details, invalid status transition, event changed, EVENT_DRIVER_REQUIRED before activation, or event stock reconciliation must be finalized before close', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
-    } }, delete: { summary: 'Delete an event without operational history (admin only)', security: [{ bearerAuth: [] }], parameters: [{ name: 'eventId', in: 'path', required: true, schema: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' } }], responses: {
-      '204': { description: 'Event deleted' }, '403': { description: 'Administrator access is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }, '404': { description: 'Event not found', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }, '409': { description: 'Event has stock, invoice, or payroll history', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
+    } }, delete: { summary: 'Delete an upcoming or active event without operational history (admin only)', security: [{ bearerAuth: [] }], parameters: [{ name: 'eventId', in: 'path', required: true, schema: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' } }], responses: {
+      '204': { description: 'Event deleted' }, '403': { description: 'Administrator access is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }, '404': { description: 'Event not found', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }, '409': { description: 'EVENT_CLOSED or event has stock, invoice, or payroll history', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
     } } },
     '/events/{eventId}/drivers': { post: { summary: 'Assign a provisioned driver to an event (admin only)', security: [{ bearerAuth: [] }], parameters: [{ name: 'eventId', in: 'path', required: true, schema: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' } }], requestBody: { required: true, content: { 'application/json': { schema: { $ref: '#/components/schemas/ProvisionDriverRequest' } } } }, responses: {
       '204': { description: 'Driver assigned' },
@@ -534,7 +534,7 @@ export const openApiDocument = {
         '404': { description: 'Event not found', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
         '503': { description: 'Authentication or WH-ARK is not configured', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
       } },
-      post: { summary: 'Reserve or release event stock (admin only; idempotency required)', security: [{ bearerAuth: [] }], parameters: [
+      post: { summary: 'Reserve or release stock for upcoming or active events before reconciliation is finalized (admin only; idempotency required)', security: [{ bearerAuth: [] }], parameters: [
         { name: 'eventId', in: 'path', required: true, schema: { type: 'string', pattern: '^[0-9a-fA-F]{24}$' } },
         { name: 'Idempotency-Key', in: 'header', required: true, schema: { type: 'string', minLength: 8, maxLength: 128 } }
       ], requestBody: { required: true, content: { 'application/json': { schema: { $ref: '#/components/schemas/EventReservationChangeRequest' } } } }, responses: {
@@ -544,7 +544,7 @@ export const openApiDocument = {
         '401': { description: 'Authentication is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
         '403': { description: 'Administrator access is required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
         '404': { description: 'Event, item, or location not found', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
-        '409': { description: 'Event stock is finalized or the idempotency key was reused', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
+        '409': { description: 'Event is closed, event stock is finalized, or the idempotency key was reused', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } },
         '422': { description: 'Insufficient available stock or event reservation', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
       } }
     },

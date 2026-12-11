@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
   hasUnloadForEvent: vi.fn(),
   listReservations: vi.fn(),
   listBalances: vi.fn(),
+  changeEventReservation: vi.fn(),
   recordLoadTrip: vi.fn(),
   recordUnloadTrip: vi.fn(),
   insertItem: vi.fn<(row: { sku: string }) => Promise<unknown>>()
@@ -38,6 +39,7 @@ vi.mock('../../events/application/get-event.js', () => ({ getEvent: mocks.getEve
 vi.mock('../infrastructure/location-model.js', () => ({ getStockWarehouseId: mocks.getWarehouseId }));
 vi.mock('../infrastructure/item-model.js', () => ({ ItemModel: { create: mocks.insertItem } }));
 vi.mock('../application/record-load-trip.js', () => ({ recordLoadTrip: mocks.recordLoadTrip }));
+vi.mock('../application/change-event-reservation.js', () => ({ changeEventReservation: mocks.changeEventReservation }));
 vi.mock('../application/record-unload-trip.js', () => ({ recordUnloadTrip: mocks.recordUnloadTrip }));
 
 const app = express();
@@ -166,6 +168,24 @@ describe('fixed stock warehouse', () => {
     expect((await fetch(baseUrl + '/locations')).status).toBe(404);
     expect((await submit('/locations', { code: 'OTHER', name: 'Other' })).status).toBe(404);
     expect((await submit(`/locations/${warehouseId}`, { code: 'OTHER', name: 'Other' }, 'PATCH')).status).toBe(404);
+  });
+});
+
+describe('event stock allocation', () => {
+  it.each(['UPCOMING', 'ACTIVE'] as const)('lets an admin allocate stock for an %s event', async (status) => {
+    vi.resetAllMocks();
+    mocks.getAuth.mockReturnValue({ userId: 'user_admin' });
+    mocks.resolveIdentity.mockResolvedValue({ clerkUserId: 'user_admin', role: 'ADMIN' });
+    mocks.getEvent.mockResolvedValue({ status });
+    mocks.getWarehouseId.mockResolvedValue(warehouseId);
+    mocks.changeEventReservation.mockResolvedValue({ movement: { id: 'allocation' }, replayed: false });
+
+    const input = { action: 'RESERVE', itemId, quantity: 2, reason: 'Stock allocation' };
+    const response = await submit(`/events/${eventId}/reservations`, input);
+    expect(response.status).toBe(201);
+    expect(mocks.changeEventReservation).toHaveBeenCalledExactlyOnceWith({
+      ...input, eventId, locationId: warehouseId, idempotencyKey, actorClerkUserId: 'user_admin'
+    }, expect.any(Object));
   });
 });
 

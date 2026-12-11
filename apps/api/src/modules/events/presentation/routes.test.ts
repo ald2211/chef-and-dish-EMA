@@ -374,6 +374,15 @@ describe('event input validation', () => {
   });
 });
 
+describe('DELETE /:eventId', () => {
+  it('returns a conflict for a closed event', async () => {
+    mocks.findOne.mockReturnValue({ lean: () => ({ exec: async () => eventRow('CLOSED') }) });
+    const response = await fetch(`${baseUrl}/${eventId}`, { method: 'DELETE' });
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ error: { code: 'EVENT_CLOSED' } });
+  });
+});
+
 describe('event activation', () => {
   const input = { name: 'Dinner', startsAt: '2026-12-01T18:00:00.000Z', location: 'Hall', status: 'ACTIVE' };
 

@@ -130,7 +130,7 @@ export class MongooseEventRepository implements EventRepository {
   }
 
   async delete(id: string): Promise<boolean> {
-    const result = await EventModel.deleteOne({ _id: new Types.ObjectId(id) }).exec();
+    const result = await EventModel.deleteOne({ _id: new Types.ObjectId(id), status: { $ne: 'CLOSED' } }).exec();
     return result.deletedCount === 1;
   }
 
