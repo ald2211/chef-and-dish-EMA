@@ -11,7 +11,7 @@ import { SearchablePicker } from '../../shared/components/searchable-picker.js';
 import { EventTripEntry } from '../inventory/event-trip-entry.js';
 import { Modal } from '../../shared/components/modal.js';
 import { Tooltip } from '../../shared/components/tooltip.js';
-import { Button, Skeleton, Spinner } from '../../shared/components/ui.js';
+import { Button, Input, Skeleton, Spinner } from '../../shared/components/ui.js';
 import { AdminEventReconciliation } from './inventory.js';
 import { AdminEventStockAllocation } from './event-stock-allocation.js';
 import { AdminEventInvoices } from './billing.js';
@@ -297,13 +297,11 @@ function EventForm({ event, pending, saveError, onSave, onClose }: {
   onSave: (values: EventFormValues) => void; onClose: () => void
 }) {
   const id = useId();
-  const picker = useRef<HTMLInputElement>(null);
   const [errors, setErrors] = useState<Partial<Record<EventFormField, string>>>({});
   const initialStart = localDateTime(event?.startsAt);
   const initialValues = { name: event?.name ?? '', startsAt: displayDate(initialStart), location: event?.location ?? '' };
   const [startDate, setStartDate] = useState(initialValues.startsAt);
   const [startTime, setStartTime] = useState(initialStart.slice(11));
-  const [showNativeDateField, setShowNativeDateField] = useState(false);
   const schema = event ? eventFormSchema.extend({
     startsAt: eventFormSchema.shape.startsAt.refine((value) => localDateTime(value) === initialStart || Date.parse(value) >= Date.now(),
       'Choose a start date and time in the future.')
@@ -325,17 +323,6 @@ function EventForm({ event, pending, saveError, onSave, onClose }: {
     setStartTime(time);
     if (errors.startsAt && schema.shape.startsAt.safeParse(`${isoDate(date)}T${time}`).success) {
       clearError('startsAt');
-    }
-  }
-
-  function openCalendar() {
-    const input = picker.current;
-    if (!input) return;
-    try {
-      input.showPicker();
-    } catch {
-      setShowNativeDateField(true);
-      requestAnimationFrame(() => input.focus());
     }
   }
 
@@ -379,20 +366,14 @@ function EventForm({ event, pending, saveError, onSave, onClose }: {
                 <input id={inputId} name={name} type={type} placeholder={placeholder} maxLength={maxLength}
                   value={startDate} required disabled={pending} aria-invalid={errors[name] && !timeIsMissing ? true : undefined}
                   aria-describedby={errors[name] ? errorId : undefined} onChange={(event) => updateStart(event.currentTarget.value, startTime)} />
-                <Tooltip label="Open calendar">
-                  <Button className="event-calendar-button" variant="ghost" size="icon" aria-label="Open calendar" disabled={pending} onClick={openCalendar}>
-                    <CalendarDays aria-hidden="true" size={17} />
-                  </Button>
-                </Tooltip>
-                <input ref={picker} className={showNativeDateField ? undefined : 'event-native-date'} tabIndex={showNativeDateField ? 0 : -1}
-                  aria-hidden={showNativeDateField ? undefined : true} type="date" aria-label="Choose a date" min={minimumDate}
-                  value={isoDate(startDate)} disabled={pending} onChange={(event) => {
-                    updateStart(displayDate(event.currentTarget.value), startTime);
-                    if (showNativeDateField) {
-                      document.getElementById(inputId)?.focus();
-                      setShowNativeDateField(false);
-                    }
-                  }} />
+                <span className="event-calendar-control">
+                  <CalendarDays aria-hidden="true" size={17} />
+                  <Tooltip label="Open calendar">
+                    <Input className="event-native-date" type="date" aria-label="Choose a date from the calendar" min={minimumDate}
+                      value={isoDate(startDate)} disabled={pending}
+                      onChange={(event) => updateStart(displayDate(event.currentTarget.value), startTime)} />
+                  </Tooltip>
+                </span>
               </div>
             </div>
             <div className="event-form-field">

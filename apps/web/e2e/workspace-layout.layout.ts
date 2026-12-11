@@ -945,14 +945,18 @@ test('add and edit event validate each field and preserve values after a failed 
   await add.getByRole('button', { name: 'Save event' }).click();
   await expect(start).toHaveAccessibleDescription('Choose a start date and time in the future.');
   expect(createRequests).toBe(0);
-  await add.locator('input[type="date"]').evaluate((input, date) => {
-    Object.defineProperty(input, 'showPicker', { value: () => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, date);
-      input.dispatchEvent(new Event('input', { bubbles: true }));
-      input.dispatchEvent(new Event('change', { bubbles: true }));
-    } });
-  }, futureDate);
-  await add.getByRole('button', { name: 'Open calendar' }).click();
+  const calendar = add.getByLabel('Choose a date from the calendar');
+  // Some iOS versions expose showPicker() without opening the native date picker.
+  await calendar.evaluate((input) => {
+    Object.defineProperty(input, 'showPicker', { value: () => {} });
+    input.addEventListener('click', (event) => {
+      event.preventDefault();
+      input.dataset.directClick = String(event.isTrusted);
+    }, { once: true });
+  });
+  await add.locator('.event-calendar-control').click();
+  await expect(calendar).toHaveAttribute('data-direct-click', 'true');
+  await calendar.fill(futureDate);
   await expect(start).toHaveValue(futureStart);
   await add.getByRole('button', { name: 'Save event' }).click();
   try {
@@ -977,6 +981,7 @@ test('add and edit event validate each field and preserve values after a failed 
   const editStart = edit.getByLabel('Start date', { exact: true });
   const originalStart = await editStart.inputValue();
   expect(originalStart).toBe('29/02/2024');
+  await expect(edit.getByLabel('Choose a date from the calendar')).toHaveValue('2024-02-29');
   const editLocation = edit.getByLabel('Location');
   await editLocation.fill('   ');
   await edit.getByRole('button', { name: 'Save event' }).click();

@@ -805,3 +805,8 @@ Immediate next slice: continue Phase 20 with isolated API persistence and browse
 
 - First sign-in now creates a Driver role with administrator verification pending. Verification enables Driver access for active, unblocked accounts. Existing roles and initial administrator bootstrapping require no migration.
 - Workspace lint, type checking, OpenAPI validation, and 18 identity tests passed.
+
+## iPhone event calendar
+
+- The Add and Edit Event dialogs use a directly tappable native date input over the calendar icon. The typed date still uses DD/MM/YYYY and existing validation. No API contract or data migration is required.
+- Web lint, type checking, 12 unit tests, and the targeted Chromium Playwright check passed. Verify the native picker on an iPhone after deploying the frontend.
