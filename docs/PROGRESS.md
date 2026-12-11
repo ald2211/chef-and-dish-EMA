@@ -816,3 +816,7 @@ Immediate next slice: continue Phase 20 with isolated API persistence and browse
 - Admin sections and Admin and Driver event details now use browser history. In the installed workspace, a rightward swipe starting inside the left edge goes back within the workspace when a previous screen exists.
 - Web lint, type checking, 12 unit tests, and targeted Chromium navigation, notification, and trip checks passed.
 - No API contract or database changes. Verify the gesture on a physical iPhone after deployment.
+
+## Driver Activity mobile layout
+
+- Admin event trip rows wrap long correction notes, give item names more space, and align quantities on narrow screens. The collapsible layout was checked in Chromium from 360px through 1440px. No API or database changes.

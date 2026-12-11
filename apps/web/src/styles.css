@@ -657,6 +657,7 @@ input::placeholder { color: var(--border-strong); }
 .event-trip-content ul { margin: 0; padding: 0; list-style: none; }
 .event-trip-content li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; padding-block: 7px; border-top: 1px solid var(--border); overflow-wrap: anywhere; }
 .event-trip-content li small { flex-basis: 100%; }
+.event-driver-activity .event-trip-content p { overflow-wrap: anywhere; }
 @media (prefers-reduced-motion: reduce) { .event-trip-chevron { transition: none; } }
 @media (max-width: 900px) {
   .metric-grid.event-detail-metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -1384,6 +1385,13 @@ input.event-native-date::-webkit-calendar-picker-indicator { position: absolute;
   .event-detail-actions { grid-column: 1 / -1; grid-row: 3; }
   .event-detail-actions > *, .event-detail-actions .event-status-action { width: 100%; }
   .event-detail-tabs [role="tab"] { padding-inline: 10px; }
+  .event-driver-activity .event-trip summary { display: grid; grid-template-columns: 30px minmax(0, 1fr) auto; gap: 4px 8px; }
+  .event-driver-activity .event-trip-chevron { grid-column: 3; grid-row: 1; }
+  .event-driver-activity .driver-correction-tag { grid-column: 2; justify-self: start; }
+  .event-driver-activity .event-trip-content { padding-inline: 4px; }
+  .event-driver-activity .event-trip-content li { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+  .event-driver-activity .event-trip-content li > span { font-variant-numeric: tabular-nums; }
+  .event-driver-activity .event-trip-content li small { grid-column: 1 / -1; }
   .event-detail-panel { gap: 12px; }
   .event-detail-panel .data-empty-centered { min-height: 112px; gap: 7px; padding-block: 16px; }
   .event-detail-panel .inventory-table-wrap { scrollbar-width: none; }

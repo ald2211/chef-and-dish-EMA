@@ -2466,6 +2466,49 @@ for (const width of [390, 1440]) {
   });
 }
 
+test('event driver activity fits long correction details at mobile widths', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 360, height: 844 });
+  await mockWorkspace(page, 'ADMIN');
+  const driverName = 'Alexandria Lakshminarayanan Narayanaswamy';
+  const itemName = 'DinnerPlate'.repeat(12);
+  const reason = 'ReturnReference'.repeat(15);
+  const emptyPage = { data: [], pagination };
+  await page.route(`**/api/v1/reports/events/${eventId}/audit?*`, (route) => route.fulfill({ json: { data: {
+    event,
+    stock: {
+      items: [item],
+      trips: { pagination, data: [{
+        id: 'return-correction', eventId, locationId, actorClerkUserId: 'layout-user', actorDisplayName: driverName,
+        operation: 'UNLOAD', createdAt: event.startsAt, correctsTripId: 'original-return', correctionReason: reason,
+        damageApprovalStatus: 'PENDING', lines: [{ itemId, quantity: 1275, damagedQuantity: 3, missingQuantity: 9 }]
+      }] },
+      movements: emptyPage, reconciliation: null
+    },
+    invoices: emptyPage, payments: emptyPage
+  } } }));
+  await page.route('**/api/v1/inventory/items?*', (route) => route.fulfill({ json: { data: [{ ...item, name: itemName }], pagination } }));
+  await page.goto('/');
+  await page.getByRole('navigation', { name: 'Quick navigation' }).getByRole('button', { name: 'Events', exact: true }).click();
+  await page.getByRole('button', { name: event.name, exact: true }).click();
+  await page.getByRole('tab', { name: 'Driver activity' }).click();
+  const panel = page.getByRole('tabpanel');
+  const trip = panel.locator('.event-trip');
+  const summary = trip.locator('summary');
+  await expect(summary).toContainText(driverName);
+  await expect(summary).toContainText('Correction');
+  await expect(trip.getByText(itemName, { exact: true })).toBeHidden();
+  await summary.press('Enter');
+  await expect(trip.getByText(itemName, { exact: true })).toBeVisible();
+  await expect(trip.getByText('1275 returned', { exact: true })).toBeVisible();
+  await expect(trip.getByText('9 reported missing', { exact: true })).toBeVisible();
+  for (const width of widths) {
+    await page.setViewportSize({ width, height: 844 });
+    await assertNoPageOverflow(page);
+    expect(await panel.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
+    if (width === 390 || width === 1440) await panel.screenshot({ path: testInfo.outputPath(`driver-activity-${width}.png`) });
+  }
+});
+
 test('event overview and reconciliation separate missing reports from returns', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await mockWorkspace(page, 'ADMIN');

@@ -720,7 +720,7 @@ function EventDetails({ event, initialTab, driverNames, drivers, assigning, assi
             : <EventStockItems totals={itemTotals} names={names} />}
       </section>
     </>}
-    {tab === 'activity' && <section className="panel"><div className="panel-heading"><div><p className="eyebrow">DRIVER ACTIVITY</p><h2>Loads and returns</h2><p className="muted">Driver updates and corrections recorded for this event.</p></div></div>
+    {tab === 'activity' && <section className="panel event-driver-activity"><div className="panel-heading"><div><p className="eyebrow">DRIVER ACTIVITY</p><h2>Loads and returns</h2><p className="muted">Driver updates and corrections recorded for this event.</p></div></div>
       {auditQuery.isPending ? <LoadingState label="Loading event history" /> : auditQuery.isError ? <p className="error-message" role="alert">{auditQuery.error.message}</p> : !trips.length ? <EmptyState centered title="No trips recorded for this event yet." /> : <div className="event-trip-list">{[...trips].reverse().map((trip) => <EventTripEntry key={trip.id} trip={trip} dateLabel={dateTime(trip.createdAt)}
         itemName={(id) => names.get(id) ?? id} showDamageReview />)}</div>}
     </section>}
